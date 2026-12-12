@@ -3,17 +3,47 @@
 #include "coreclient.h"
 
 #include "buildinfo.h"
-#include "ipc.qpb.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QLoggingCategory>
+
+#include <utility>
 
 Q_LOGGING_CATEGORY(lcCore, "dirhatch.core")
 
 namespace dirhatch {
 
 using namespace std::chrono_literals;
+
+namespace {
+
+ipc::Response errorResponse(const QString &code, const QString &message)
+{
+    ipc::Error error;
+    error.setCode(code);
+    error.setMessage(message);
+    ipc::Response response;
+    response.setError(error);
+    return response;
+}
+
+} // namespace
+
+CoreCall::CoreCall(CoreClient *client, quint64 id)
+    : QObject(client)
+    , m_client(client)
+    , m_id(id)
+{}
+
+void CoreCall::cancel()
+{
+    if (m_cancelled)
+        return;
+    m_cancelled = true;
+    if (m_client && m_client->m_calls.contains(m_id))
+        m_client->sendCancel(m_id);
+}
 
 CoreClient::CoreClient(QString program, QObject *parent)
     : QObject(parent)
@@ -57,6 +87,7 @@ void CoreClient::start()
     m_coreVersion.clear();
     m_errorString.clear();
     setState(State::Starting);
+    abandonCalls(CodeCoreLost, tr("The core was restarted."));
 
     m_process = new QProcess(this);
     m_process->setProgram(m_program);
@@ -90,6 +121,39 @@ void CoreClient::setHeartbeat(std::chrono::milliseconds interval, std::chrono::m
     m_heartbeatTimeout = timeout;
 }
 
+CoreCall *CoreClient::call(const ipc::Request &request)
+{
+    if (m_state != State::Ready) {
+        auto *call = new CoreCall(this, 0);
+        QTimer::singleShot(0, call, [this, call] {
+            finishCall(call, errorResponse(CodeNotReady, tr("The core is not ready.")));
+        });
+        return call;
+    }
+    const quint64 id = send(request);
+    auto *call = new CoreCall(this, id);
+    m_calls.insert(id, call);
+    return call;
+}
+
+void CoreClient::finishCall(CoreCall *call, const ipc::Response &response)
+{
+    m_calls.remove(call->id());
+    if (!call->m_cancelled)
+        emit call->finished(response);
+    call->deleteLater();
+}
+
+void CoreClient::abandonCalls(const QString &code, const QString &message)
+{
+    const auto calls = std::exchange(m_calls, {});
+    for (CoreCall *call : calls) {
+        if (!call->m_cancelled)
+            emit call->finished(errorResponse(code, message));
+        call->deleteLater();
+    }
+}
+
 quint64 CoreClient::send(const ipc::Request &request)
 {
     const quint64 id = m_nextId++;
@@ -99,6 +163,15 @@ quint64 CoreClient::send(const ipc::Request &request)
     if (m_process)
         m_process->write(encodeFrame(envelope.serialize(&m_serializer)));
     return id;
+}
+
+void CoreClient::sendCancel(quint64 id)
+{
+    ipc::Envelope envelope;
+    envelope.setId_proto(id);
+    envelope.setCancel(ipc::Cancel());
+    if (m_process)
+        m_process->write(encodeFrame(envelope.serialize(&m_serializer)));
 }
 
 void CoreClient::onStdout()
@@ -134,10 +207,21 @@ void CoreClient::onStderr()
 
 void CoreClient::handleEnvelope(const ipc::Envelope &envelope)
 {
+    const quint64 id = envelope.id_proto();
+    if (envelope.hasEvent()) {
+        CoreCall *call = m_calls.value(id);
+        if (call && !call->m_cancelled)
+            emit call->eventReceived(envelope.event());
+        return;
+    }
     if (!envelope.hasResponse())
         return;
-    const quint64 id = envelope.id_proto();
     const ipc::Response &response = envelope.response();
+
+    if (CoreCall *call = m_calls.value(id)) {
+        finishCall(call, response);
+        return;
+    }
 
     if (id == m_helloId) {
         if (response.hasHello()) {
@@ -200,6 +284,7 @@ void CoreClient::fail(const QString &message)
     discardProcess();
     m_errorString = message;
     setState(State::Failed);
+    abandonCalls(CodeCoreLost, message);
 }
 
 void CoreClient::discardProcess()

@@ -3,8 +3,10 @@
 #pragma once
 
 #include "framing.h"
+#include "ipc.qpb.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
@@ -13,12 +15,35 @@
 
 #include <chrono>
 
-namespace dirhatch::ipc {
-class Envelope;
-class Request;
-} // namespace dirhatch::ipc
-
 namespace dirhatch {
+
+class CoreClient;
+
+// One request to the core. It emits the request's events and then exactly one
+// finished(), and deletes itself after that. If the core stops before
+// answering, finished() carries an error with code CoreClient::CodeCoreLost.
+class CoreCall : public QObject
+{
+    Q_OBJECT
+
+public:
+    quint64 id() const { return m_id; }
+
+    // Asks the core to stop. No more signals are emitted after this.
+    void cancel();
+
+signals:
+    void eventReceived(const dirhatch::ipc::Event &event);
+    void finished(const dirhatch::ipc::Response &response);
+
+private:
+    friend class CoreClient;
+    CoreCall(CoreClient *client, quint64 id);
+
+    QPointer<CoreClient> m_client;
+    quint64 m_id;
+    bool m_cancelled = false;
+};
 
 // Runs the Go core as a child process and talks to it over its stdin and
 // stdout. Nothing here waits for the core on the UI thread: every answer
@@ -37,6 +62,12 @@ public:
     };
     Q_ENUM(State)
 
+    // Error code of calls that ended because the core stopped or restarted.
+    // Their result is unknown.
+    static inline const QString CodeCoreLost = QStringLiteral("core_lost");
+    // Error code of calls made while the core is not ready.
+    static inline const QString CodeNotReady = QStringLiteral("core_not_ready");
+
     explicit CoreClient(QString program, QObject *parent = nullptr);
     ~CoreClient() override;
 
@@ -54,10 +85,15 @@ public:
 
     void setHeartbeat(std::chrono::milliseconds interval, std::chrono::milliseconds timeout);
 
+    // Sends a request. The returned call is owned by the client.
+    CoreCall *call(const ipc::Request &request);
+
 signals:
     void stateChanged(dirhatch::CoreClient::State state);
 
 private:
+    friend class CoreCall;
+
     void onStdout();
     void onStderr();
     void onFinished(int exitCode, QProcess::ExitStatus status);
@@ -65,7 +101,10 @@ private:
     void onHeartbeat();
 
     quint64 send(const ipc::Request &request);
+    void sendCancel(quint64 id);
     void handleEnvelope(const ipc::Envelope &envelope);
+    void finishCall(CoreCall *call, const ipc::Response &response);
+    void abandonCalls(const QString &code, const QString &message);
     void setState(State state);
     void fail(const QString &message);
     void discardProcess();
@@ -81,6 +120,7 @@ private:
     QElapsedTimer m_pingSent;
     quint64 m_pendingPingId = 0;
 
+    QHash<quint64, CoreCall *> m_calls;
     quint64 m_helloId = 0;
     quint64 m_nextId = 1;
     State m_state = State::Stopped;

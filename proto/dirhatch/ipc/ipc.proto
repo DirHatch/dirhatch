@@ -16,14 +16,15 @@ option go_package = "github.com/DirHatch/dirhatch/core/internal/ipcpb;ipcpb";
 
 // Envelope wraps every message sent in either direction.
 message Envelope {
-  // Request ID chosen by the UI. A response and a cancel carry the ID of
-  // the request they belong to.
+  // Request ID chosen by the UI. Events, the response, and a cancel carry the
+  // ID of the request they belong to.
   uint64 id = 1;
 
   oneof kind {
     Request request = 2;
     Response response = 3;
     Cancel cancel = 4;
+    Event event = 5;
   }
 }
 
@@ -32,19 +33,31 @@ message Request {
   oneof body {
     HelloRequest hello = 1;
     PingRequest ping = 2;
+    ListDirRequest list_dir = 3;
   }
 }
 
-// Response is sent by the core, exactly once per request.
+// Event is sent by the core while a request runs, before its response.
+message Event {
+  oneof body {
+    ListDirStarted list_dir_started = 1;
+    ListDirPage list_dir_page = 2;
+  }
+}
+
+// Response is sent by the core, exactly once per request, after all of the
+// request's events.
 message Response {
   oneof body {
     HelloResponse hello = 1;
     PingResponse ping = 2;
+    ListDirResponse list_dir = 3;
     Error error = 15;
   }
 }
 
-// Cancel asks the core to stop the request with the same ID.
+// Cancel asks the core to stop the request with the same ID. The core still
+// sends a response, usually an Error with code "cancelled".
 message Cancel {}
 
 // HelloRequest must be the first request.
@@ -62,8 +75,56 @@ message PingRequest {}
 
 message PingResponse {}
 
+// ListDirRequest lists a folder on the local disk. The folder is `path`
+// joined with `child`, so the UI never has to build paths itself: use
+// child "" for `path` itself and ".." for its parent. An empty path means
+// the user's home folder.
+message ListDirRequest {
+  string path = 1;
+  string child = 2;
+}
+
+// ListDirStarted is the first event. It is sent once the folder is open.
+message ListDirStarted {
+  // Absolute, cleaned path of the folder.
+  string path = 1;
+  // False for a root folder.
+  bool has_parent = 2;
+}
+
+// ListDirPage holds the next entries, in no particular order. The first page
+// is small so the UI can show rows quickly.
+message ListDirPage {
+  repeated DirEntry entries = 1;
+}
+
+message ListDirResponse {
+  // Number of entries sent in all pages.
+  uint64 count = 1;
+}
+
+message DirEntry {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    TYPE_FILE = 1;
+    TYPE_DIRECTORY = 2;
+    TYPE_SYMLINK = 3;
+    TYPE_OTHER = 4;
+  }
+
+  string name = 1;
+  Type type = 2;
+  // For a symlink: the type of what it points to (TYPE_UNSPECIFIED if the
+  // target is missing). Unused for other types.
+  Type target_type = 3;
+  uint64 size = 4;
+  int64 modified_unix_ms = 5;
+  // Unix permission bits (for example 0755). Zero where not available.
+  uint32 permissions = 6;
+}
+
 message Error {
-  // Stable machine-readable code, for example "build_mismatch".
+  // Stable machine-readable code, for example "not_found".
   string code = 1;
   // Human-readable details for logs.
   string message = 2;

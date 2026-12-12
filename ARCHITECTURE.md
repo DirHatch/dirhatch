@@ -31,9 +31,12 @@ DirHatch runs as two processes:
   [`proto/dirhatch/ipc/ipc.proto`](proto/dirhatch/ipc/ipc.proto)), prefixed
   with its size as a 4-byte big-endian integer. One message is at most 16 MiB;
   bigger data is sent in pages.
-- Kinds of messages: request (app → core), response (core → app, exactly one
-  per request), and cancel (app → core). Every request has an ID, so many can
+- Kinds of messages: request (app → core), events (core → app, zero or more
+  while a request runs), response (core → app, exactly one per request, after
+  its events), and cancel (app → core). Every request has an ID, so many can
   run at the same time.
+- In the app, `CoreClient::call()` sends a request and returns a `CoreCall`
+  that emits the request's events and then its response.
 - The first request is `hello`. It carries the app's build ID, and the core
   refuses to work with an app from a different build. Both sides always ship
   together, so this protocol has no compatibility version.
@@ -49,6 +52,27 @@ DirHatch runs as two processes:
   answer within 15 seconds, the app reports it as not responding and offers
   to restart it.
 - If the core crashes, the app shows an error and offers a restart.
+- Requests that were running when the core stopped end with the error code
+  `core_lost`: their result is unknown. After a restart both panels reload.
+
+## File panels
+
+- Each panel shows one folder through a `DirectoryModel`. The model sends a
+  `list_dir` request; the core answers with a `list_dir_started` event once the
+  folder is open, then the entries in pages (a small first page so rows appear
+  at once, then larger ones), then the response.
+- The model merges each page into sorted order (folders first, then names
+  ignoring case) without moving the current row to another entry.
+- The panel switches to a new folder only when the core reports it opened.
+  If opening fails, the previous folder stays on screen with the error in the
+  status line.
+- Opening another folder cancels the listing that is still running.
+- The core builds all paths (`path` + `child`, where `child` may be `..`),
+  so the app never joins paths itself.
+
+`apps/desktop/tests/bench_listing` measures a panel with a 100,000-entry
+folder: time to first rows, the longest UI freeze, and how fast it switches
+away while loading. Run it from a release build.
 
 ## Repository layout
 
@@ -56,6 +80,7 @@ DirHatch runs as two processes:
 |---|---|
 | `apps/desktop/` | Qt Widgets desktop app (C++) and its tests |
 | `core/` | Go core; the program is `core/cmd/dirhatch-core` |
+| `core/internal/localfs/` | Reading folders on the local disk |
 | `proto/` | Protobuf schemas shared by C++ and Go |
 | `scripts/` | Helper scripts used by CI |
 | `version.txt` | Product version, the only place it is stored |

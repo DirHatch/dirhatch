@@ -4,8 +4,11 @@ package ipc
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -37,6 +40,16 @@ func startServer(t *testing.T) *testClient {
 
 func (c *testClient) call(id uint64, req *ipcpb.Request) *ipcpb.Response {
 	c.t.Helper()
+	resp, events := c.callCollect(id, req)
+	if len(events) != 0 {
+		c.t.Fatalf("unexpected events %v", events)
+	}
+	return resp
+}
+
+// callCollect sends a request and reads its events until the response.
+func (c *testClient) callCollect(id uint64, req *ipcpb.Request) (*ipcpb.Response, []*ipcpb.Event) {
+	c.t.Helper()
 	payload, err := proto.Marshal(&ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Request{Request: req}})
 	if err != nil {
 		c.t.Fatal(err)
@@ -44,18 +57,25 @@ func (c *testClient) call(id uint64, req *ipcpb.Request) *ipcpb.Response {
 	if err := WriteFrame(c.toCore, payload); err != nil {
 		c.t.Fatal(err)
 	}
-	frame, err := ReadFrame(c.fromUI)
-	if err != nil {
-		c.t.Fatal(err)
+	var events []*ipcpb.Event
+	for {
+		frame, err := ReadFrame(c.fromUI)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		env := &ipcpb.Envelope{}
+		if err := proto.Unmarshal(frame, env); err != nil {
+			c.t.Fatal(err)
+		}
+		if env.GetId() != id {
+			c.t.Fatalf("message id %d, want %d", env.GetId(), id)
+		}
+		if ev := env.GetEvent(); ev != nil {
+			events = append(events, ev)
+			continue
+		}
+		return env.GetResponse(), events
 	}
-	env := &ipcpb.Envelope{}
-	if err := proto.Unmarshal(frame, env); err != nil {
-		c.t.Fatal(err)
-	}
-	if env.GetId() != id {
-		c.t.Fatalf("response id %d, want %d", env.GetId(), id)
-	}
-	return env.GetResponse()
 }
 
 func hello(buildID string) *ipcpb.Request {
@@ -106,5 +126,42 @@ func TestServeStopsWhenInputCloses(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not stop after input closed")
+	}
+}
+
+func listDirRequest(path, child string) *ipcpb.Request {
+	return &ipcpb.Request{Body: &ipcpb.Request_ListDir{ListDir: &ipcpb.ListDirRequest{Path: path, Child: child}}}
+}
+
+func TestListDir(t *testing.T) {
+	dir := t.TempDir()
+	const files = 450 // more than one page
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := startServer(t)
+	c.call(1, hello("build-1"))
+
+	resp, events := c.callCollect(2, listDirRequest(filepath.Dir(dir), filepath.Base(dir)))
+	if got := resp.GetListDir().GetCount(); got != files {
+		t.Fatalf("count %d, want %d (response %v)", got, files, resp)
+	}
+	started := events[0].GetListDirStarted()
+	if started == nil || started.GetPath() != dir || !started.GetHasParent() {
+		t.Fatalf("first event %v, want started for %s", events[0], dir)
+	}
+	received := 0
+	for _, ev := range events[1:] {
+		received += len(ev.GetListDirPage().GetEntries())
+	}
+	if received != files || len(events) < 3 {
+		t.Fatalf("got %d entries in %d pages, want %d in several", received, len(events)-1, files)
+	}
+
+	resp, events = c.callCollect(3, listDirRequest(dir, "missing"))
+	if resp.GetError().GetCode() != "not_found" || len(events) != 0 {
+		t.Fatalf("missing folder: response %v, events %v", resp, events)
 	}
 }
