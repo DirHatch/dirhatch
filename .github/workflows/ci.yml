@@ -72,6 +72,10 @@ jobs:
             preset: dev
           - os: windows-latest
             preset: dev
+            # aqtinstall 3.3.0 cannot find Qt 6.11+ for Windows (new repository
+            # layout). The fix is merged but not released yet; use the merged code.
+            # TODO: remove when aqtinstall 3.4 is released.
+            aqtsource: "git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4"
           - os: macos-latest
             preset: macos-universal
     runs-on: ${{ matrix.os }}
@@ -88,6 +92,7 @@ jobs:
           version: ${{ env.QT_VERSION }}
           modules: qtgrpc
           cache: true
+          aqtsource: ${{ matrix.aqtsource }}
       - name: Install build tools (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build protobuf-compiler libgl1-mesa-dev libxkbcommon-dev
