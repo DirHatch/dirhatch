@@ -109,7 +109,9 @@ func (s *Server) handleRequest(ctx context.Context, id uint64, req *ipcpb.Reques
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		resp := s.dispatch(reqCtx, req)
+		resp := s.dispatch(reqCtx, req, func(ev *ipcpb.Event) {
+			s.send(&ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Event{Event: ev}})
+		})
 		s.mu.Lock()
 		delete(s.inflight, id)
 		s.mu.Unlock()
@@ -130,12 +132,15 @@ func (s *Server) hello(req *ipcpb.HelloRequest) *ipcpb.Response {
 	}}}
 }
 
-// dispatch runs one request. Long-running handlers must stop when ctx is
+// dispatch runs one request. Handlers may send events with emit before
+// they return the response. Long-running handlers must stop when ctx is
 // cancelled.
-func (s *Server) dispatch(_ context.Context, req *ipcpb.Request) *ipcpb.Response {
-	switch req.GetBody().(type) {
+func (s *Server) dispatch(ctx context.Context, req *ipcpb.Request, emit func(*ipcpb.Event)) *ipcpb.Response {
+	switch body := req.GetBody().(type) {
 	case *ipcpb.Request_Ping:
 		return &ipcpb.Response{Body: &ipcpb.Response_Ping{Ping: &ipcpb.PingResponse{}}}
+	case *ipcpb.Request_ListDir:
+		return listDir(ctx, body.ListDir, emit)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}
@@ -151,16 +156,19 @@ func (s *Server) cancel(id uint64) {
 }
 
 func (s *Server) reply(id uint64, resp *ipcpb.Response) {
-	env := &ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Response{Response: resp}}
+	s.send(&ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Response{Response: resp}})
+}
+
+func (s *Server) send(env *ipcpb.Envelope) {
 	payload, err := proto.Marshal(env)
 	if err != nil {
-		s.log.Error("encode response", "id", id, "err", err)
+		s.log.Error("encode message", "id", env.GetId(), "err", err)
 		return
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := WriteFrame(s.out, payload); err != nil {
-		s.log.Error("write response", "id", id, "err", err)
+		s.log.Error("write message", "id", env.GetId(), "err", err)
 	}
 }
 

@@ -31,17 +31,73 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type DirEntry_Type int32
+
+const (
+	DirEntry_TYPE_UNSPECIFIED DirEntry_Type = 0
+	DirEntry_TYPE_FILE        DirEntry_Type = 1
+	DirEntry_TYPE_DIRECTORY   DirEntry_Type = 2
+	DirEntry_TYPE_SYMLINK     DirEntry_Type = 3
+	DirEntry_TYPE_OTHER       DirEntry_Type = 4
+)
+
+// Enum value maps for DirEntry_Type.
+var (
+	DirEntry_Type_name = map[int32]string{
+		0: "TYPE_UNSPECIFIED",
+		1: "TYPE_FILE",
+		2: "TYPE_DIRECTORY",
+		3: "TYPE_SYMLINK",
+		4: "TYPE_OTHER",
+	}
+	DirEntry_Type_value = map[string]int32{
+		"TYPE_UNSPECIFIED": 0,
+		"TYPE_FILE":        1,
+		"TYPE_DIRECTORY":   2,
+		"TYPE_SYMLINK":     3,
+		"TYPE_OTHER":       4,
+	}
+)
+
+func (x DirEntry_Type) Enum() *DirEntry_Type {
+	p := new(DirEntry_Type)
+	*p = x
+	return p
+}
+
+func (x DirEntry_Type) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DirEntry_Type) Descriptor() protoreflect.EnumDescriptor {
+	return file_dirhatch_ipc_ipc_proto_enumTypes[0].Descriptor()
+}
+
+func (DirEntry_Type) Type() protoreflect.EnumType {
+	return &file_dirhatch_ipc_ipc_proto_enumTypes[0]
+}
+
+func (x DirEntry_Type) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DirEntry_Type.Descriptor instead.
+func (DirEntry_Type) EnumDescriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{13, 0}
+}
+
 // Envelope wraps every message sent in either direction.
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Request ID chosen by the UI. A response and a cancel carry the ID of
-	// the request they belong to.
+	// Request ID chosen by the UI. Events, the response, and a cancel carry the
+	// ID of the request they belong to.
 	Id uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*Envelope_Request
 	//	*Envelope_Response
 	//	*Envelope_Cancel
+	//	*Envelope_Event
 	Kind          isEnvelope_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -118,6 +174,15 @@ func (x *Envelope) GetCancel() *Cancel {
 	return nil
 }
 
+func (x *Envelope) GetEvent() *Event {
+	if x != nil {
+		if x, ok := x.Kind.(*Envelope_Event); ok {
+			return x.Event
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Kind interface {
 	isEnvelope_Kind()
 }
@@ -134,11 +199,17 @@ type Envelope_Cancel struct {
 	Cancel *Cancel `protobuf:"bytes,4,opt,name=cancel,proto3,oneof"`
 }
 
+type Envelope_Event struct {
+	Event *Event `protobuf:"bytes,5,opt,name=event,proto3,oneof"`
+}
+
 func (*Envelope_Request) isEnvelope_Kind() {}
 
 func (*Envelope_Response) isEnvelope_Kind() {}
 
 func (*Envelope_Cancel) isEnvelope_Kind() {}
+
+func (*Envelope_Event) isEnvelope_Kind() {}
 
 // Request is sent by the UI.
 type Request struct {
@@ -147,6 +218,7 @@ type Request struct {
 	//
 	//	*Request_Hello
 	//	*Request_Ping
+	//	*Request_ListDir
 	Body          isRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -207,6 +279,15 @@ func (x *Request) GetPing() *PingRequest {
 	return nil
 }
 
+func (x *Request) GetListDir() *ListDirRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_ListDir); ok {
+			return x.ListDir
+		}
+	}
+	return nil
+}
+
 type isRequest_Body interface {
 	isRequest_Body()
 }
@@ -219,17 +300,108 @@ type Request_Ping struct {
 	Ping *PingRequest `protobuf:"bytes,2,opt,name=ping,proto3,oneof"`
 }
 
+type Request_ListDir struct {
+	ListDir *ListDirRequest `protobuf:"bytes,3,opt,name=list_dir,json=listDir,proto3,oneof"`
+}
+
 func (*Request_Hello) isRequest_Body() {}
 
 func (*Request_Ping) isRequest_Body() {}
 
-// Response is sent by the core, exactly once per request.
+func (*Request_ListDir) isRequest_Body() {}
+
+// Event is sent by the core while a request runs, before its response.
+type Event struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*Event_ListDirStarted
+	//	*Event_ListDirPage
+	Body          isEvent_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Event) Reset() {
+	*x = Event{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Event) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Event) ProtoMessage() {}
+
+func (x *Event) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Event.ProtoReflect.Descriptor instead.
+func (*Event) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Event) GetBody() isEvent_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *Event) GetListDirStarted() *ListDirStarted {
+	if x != nil {
+		if x, ok := x.Body.(*Event_ListDirStarted); ok {
+			return x.ListDirStarted
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetListDirPage() *ListDirPage {
+	if x != nil {
+		if x, ok := x.Body.(*Event_ListDirPage); ok {
+			return x.ListDirPage
+		}
+	}
+	return nil
+}
+
+type isEvent_Body interface {
+	isEvent_Body()
+}
+
+type Event_ListDirStarted struct {
+	ListDirStarted *ListDirStarted `protobuf:"bytes,1,opt,name=list_dir_started,json=listDirStarted,proto3,oneof"`
+}
+
+type Event_ListDirPage struct {
+	ListDirPage *ListDirPage `protobuf:"bytes,2,opt,name=list_dir_page,json=listDirPage,proto3,oneof"`
+}
+
+func (*Event_ListDirStarted) isEvent_Body() {}
+
+func (*Event_ListDirPage) isEvent_Body() {}
+
+// Response is sent by the core, exactly once per request, after all of the
+// request's events.
 type Response struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Body:
 	//
 	//	*Response_Hello
 	//	*Response_Ping
+	//	*Response_ListDir
 	//	*Response_Error
 	Body          isResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
@@ -238,7 +410,7 @@ type Response struct {
 
 func (x *Response) Reset() {
 	*x = Response{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[2]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -250,7 +422,7 @@ func (x *Response) String() string {
 func (*Response) ProtoMessage() {}
 
 func (x *Response) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[2]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -263,7 +435,7 @@ func (x *Response) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Response.ProtoReflect.Descriptor instead.
 func (*Response) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{2}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Response) GetBody() isResponse_Body {
@@ -291,6 +463,15 @@ func (x *Response) GetPing() *PingResponse {
 	return nil
 }
 
+func (x *Response) GetListDir() *ListDirResponse {
+	if x != nil {
+		if x, ok := x.Body.(*Response_ListDir); ok {
+			return x.ListDir
+		}
+	}
+	return nil
+}
+
 func (x *Response) GetError() *Error {
 	if x != nil {
 		if x, ok := x.Body.(*Response_Error); ok {
@@ -312,6 +493,10 @@ type Response_Ping struct {
 	Ping *PingResponse `protobuf:"bytes,2,opt,name=ping,proto3,oneof"`
 }
 
+type Response_ListDir struct {
+	ListDir *ListDirResponse `protobuf:"bytes,3,opt,name=list_dir,json=listDir,proto3,oneof"`
+}
+
 type Response_Error struct {
 	Error *Error `protobuf:"bytes,15,opt,name=error,proto3,oneof"`
 }
@@ -320,9 +505,12 @@ func (*Response_Hello) isResponse_Body() {}
 
 func (*Response_Ping) isResponse_Body() {}
 
+func (*Response_ListDir) isResponse_Body() {}
+
 func (*Response_Error) isResponse_Body() {}
 
-// Cancel asks the core to stop the request with the same ID.
+// Cancel asks the core to stop the request with the same ID. The core still
+// sends a response, usually an Error with code "cancelled".
 type Cancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -331,7 +519,7 @@ type Cancel struct {
 
 func (x *Cancel) Reset() {
 	*x = Cancel{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[3]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -343,7 +531,7 @@ func (x *Cancel) String() string {
 func (*Cancel) ProtoMessage() {}
 
 func (x *Cancel) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[3]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -356,7 +544,7 @@ func (x *Cancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancel.ProtoReflect.Descriptor instead.
 func (*Cancel) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{3}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{4}
 }
 
 // HelloRequest must be the first request.
@@ -369,7 +557,7 @@ type HelloRequest struct {
 
 func (x *HelloRequest) Reset() {
 	*x = HelloRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[4]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -381,7 +569,7 @@ func (x *HelloRequest) String() string {
 func (*HelloRequest) ProtoMessage() {}
 
 func (x *HelloRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[4]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -394,7 +582,7 @@ func (x *HelloRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloRequest.ProtoReflect.Descriptor instead.
 func (*HelloRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{4}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *HelloRequest) GetBuildId() string {
@@ -414,7 +602,7 @@ type HelloResponse struct {
 
 func (x *HelloResponse) Reset() {
 	*x = HelloResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[5]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -426,7 +614,7 @@ func (x *HelloResponse) String() string {
 func (*HelloResponse) ProtoMessage() {}
 
 func (x *HelloResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[5]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -439,7 +627,7 @@ func (x *HelloResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloResponse.ProtoReflect.Descriptor instead.
 func (*HelloResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{5}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HelloResponse) GetBuildId() string {
@@ -465,7 +653,7 @@ type PingRequest struct {
 
 func (x *PingRequest) Reset() {
 	*x = PingRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[6]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -477,7 +665,7 @@ func (x *PingRequest) String() string {
 func (*PingRequest) ProtoMessage() {}
 
 func (x *PingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[6]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -490,7 +678,7 @@ func (x *PingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
 func (*PingRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{6}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{7}
 }
 
 type PingResponse struct {
@@ -501,7 +689,7 @@ type PingResponse struct {
 
 func (x *PingResponse) Reset() {
 	*x = PingResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[7]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -513,7 +701,7 @@ func (x *PingResponse) String() string {
 func (*PingResponse) ProtoMessage() {}
 
 func (x *PingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[7]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -526,12 +714,301 @@ func (x *PingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingResponse.ProtoReflect.Descriptor instead.
 func (*PingResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{7}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{8}
+}
+
+// ListDirRequest lists a folder on the local disk. The folder is `path`
+// joined with `child`, so the UI never has to build paths itself: use
+// child "" for `path` itself and ".." for its parent. An empty path means
+// the user's home folder.
+type ListDirRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Child         string                 `protobuf:"bytes,2,opt,name=child,proto3" json:"child,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDirRequest) Reset() {
+	*x = ListDirRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDirRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDirRequest) ProtoMessage() {}
+
+func (x *ListDirRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDirRequest.ProtoReflect.Descriptor instead.
+func (*ListDirRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ListDirRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ListDirRequest) GetChild() string {
+	if x != nil {
+		return x.Child
+	}
+	return ""
+}
+
+// ListDirStarted is the first event. It is sent once the folder is open.
+type ListDirStarted struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Absolute, cleaned path of the folder.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// False for a root folder.
+	HasParent     bool `protobuf:"varint,2,opt,name=has_parent,json=hasParent,proto3" json:"has_parent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDirStarted) Reset() {
+	*x = ListDirStarted{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDirStarted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDirStarted) ProtoMessage() {}
+
+func (x *ListDirStarted) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDirStarted.ProtoReflect.Descriptor instead.
+func (*ListDirStarted) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ListDirStarted) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ListDirStarted) GetHasParent() bool {
+	if x != nil {
+		return x.HasParent
+	}
+	return false
+}
+
+// ListDirPage holds the next entries, in no particular order. The first page
+// is small so the UI can show rows quickly.
+type ListDirPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Entries       []*DirEntry            `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDirPage) Reset() {
+	*x = ListDirPage{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDirPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDirPage) ProtoMessage() {}
+
+func (x *ListDirPage) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDirPage.ProtoReflect.Descriptor instead.
+func (*ListDirPage) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListDirPage) GetEntries() []*DirEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+type ListDirResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Number of entries sent in all pages.
+	Count         uint64 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDirResponse) Reset() {
+	*x = ListDirResponse{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDirResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDirResponse) ProtoMessage() {}
+
+func (x *ListDirResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDirResponse.ProtoReflect.Descriptor instead.
+func (*ListDirResponse) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListDirResponse) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type DirEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Type  DirEntry_Type          `protobuf:"varint,2,opt,name=type,proto3,enum=dirhatch.ipc.DirEntry_Type" json:"type,omitempty"`
+	// For a symlink: the type of what it points to (TYPE_UNSPECIFIED if the
+	// target is missing). Unused for other types.
+	TargetType     DirEntry_Type `protobuf:"varint,3,opt,name=target_type,json=targetType,proto3,enum=dirhatch.ipc.DirEntry_Type" json:"target_type,omitempty"`
+	Size           uint64        `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	ModifiedUnixMs int64         `protobuf:"varint,5,opt,name=modified_unix_ms,json=modifiedUnixMs,proto3" json:"modified_unix_ms,omitempty"`
+	// Unix permission bits (for example 0755). Zero where not available.
+	Permissions   uint32 `protobuf:"varint,6,opt,name=permissions,proto3" json:"permissions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DirEntry) Reset() {
+	*x = DirEntry{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DirEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DirEntry) ProtoMessage() {}
+
+func (x *DirEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DirEntry.ProtoReflect.Descriptor instead.
+func (*DirEntry) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *DirEntry) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DirEntry) GetType() DirEntry_Type {
+	if x != nil {
+		return x.Type
+	}
+	return DirEntry_TYPE_UNSPECIFIED
+}
+
+func (x *DirEntry) GetTargetType() DirEntry_Type {
+	if x != nil {
+		return x.TargetType
+	}
+	return DirEntry_TYPE_UNSPECIFIED
+}
+
+func (x *DirEntry) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *DirEntry) GetModifiedUnixMs() int64 {
+	if x != nil {
+		return x.ModifiedUnixMs
+	}
+	return 0
+}
+
+func (x *DirEntry) GetPermissions() uint32 {
+	if x != nil {
+		return x.Permissions
+	}
+	return 0
 }
 
 type Error struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Stable machine-readable code, for example "build_mismatch".
+	// Stable machine-readable code, for example "not_found".
 	Code string `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
 	// Human-readable details for logs.
 	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
@@ -541,7 +1018,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[8]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -553,7 +1030,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[8]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -566,7 +1043,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{8}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Error) GetCode() string {
@@ -587,20 +1064,27 @@ var File_dirhatch_ipc_ipc_proto protoreflect.FileDescriptor
 
 const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\n" +
-	"\x16dirhatch/ipc/ipc.proto\x12\fdirhatch.ipc\"\xbb\x01\n" +
+	"\x16dirhatch/ipc/ipc.proto\x12\fdirhatch.ipc\"\xe8\x01\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x121\n" +
 	"\arequest\x18\x02 \x01(\v2\x15.dirhatch.ipc.RequestH\x00R\arequest\x124\n" +
 	"\bresponse\x18\x03 \x01(\v2\x16.dirhatch.ipc.ResponseH\x00R\bresponse\x12.\n" +
-	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancelB\x06\n" +
-	"\x04kind\"v\n" +
+	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancel\x12+\n" +
+	"\x05event\x18\x05 \x01(\v2\x13.dirhatch.ipc.EventH\x00R\x05eventB\x06\n" +
+	"\x04kind\"\xb1\x01\n" +
 	"\aRequest\x122\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1a.dirhatch.ipc.HelloRequestH\x00R\x05hello\x12/\n" +
-	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04pingB\x06\n" +
-	"\x04body\"\xa6\x01\n" +
+	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04ping\x129\n" +
+	"\blist_dir\x18\x03 \x01(\v2\x1c.dirhatch.ipc.ListDirRequestH\x00R\alistDirB\x06\n" +
+	"\x04body\"\x9a\x01\n" +
+	"\x05Event\x12H\n" +
+	"\x10list_dir_started\x18\x01 \x01(\v2\x1c.dirhatch.ipc.ListDirStartedH\x00R\x0elistDirStarted\x12?\n" +
+	"\rlist_dir_page\x18\x02 \x01(\v2\x19.dirhatch.ipc.ListDirPageH\x00R\vlistDirPageB\x06\n" +
+	"\x04body\"\xe2\x01\n" +
 	"\bResponse\x123\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1b.dirhatch.ipc.HelloResponseH\x00R\x05hello\x120\n" +
-	"\x04ping\x18\x02 \x01(\v2\x1a.dirhatch.ipc.PingResponseH\x00R\x04ping\x12+\n" +
+	"\x04ping\x18\x02 \x01(\v2\x1a.dirhatch.ipc.PingResponseH\x00R\x04ping\x12:\n" +
+	"\blist_dir\x18\x03 \x01(\v2\x1d.dirhatch.ipc.ListDirResponseH\x00R\alistDir\x12+\n" +
 	"\x05error\x18\x0f \x01(\v2\x13.dirhatch.ipc.ErrorH\x00R\x05errorB\x06\n" +
 	"\x04body\"\b\n" +
 	"\x06Cancel\")\n" +
@@ -610,7 +1094,33 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bbuild_id\x18\x01 \x01(\tR\abuildId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\"\r\n" +
 	"\vPingRequest\"\x0e\n" +
-	"\fPingResponse\"5\n" +
+	"\fPingResponse\":\n" +
+	"\x0eListDirRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
+	"\x05child\x18\x02 \x01(\tR\x05child\"C\n" +
+	"\x0eListDirStarted\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
+	"\n" +
+	"has_parent\x18\x02 \x01(\bR\thasParent\"?\n" +
+	"\vListDirPage\x120\n" +
+	"\aentries\x18\x01 \x03(\v2\x16.dirhatch.ipc.DirEntryR\aentries\"'\n" +
+	"\x0fListDirResponse\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\x04R\x05count\"\xd0\x02\n" +
+	"\bDirEntry\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12/\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x1b.dirhatch.ipc.DirEntry.TypeR\x04type\x12<\n" +
+	"\vtarget_type\x18\x03 \x01(\x0e2\x1b.dirhatch.ipc.DirEntry.TypeR\n" +
+	"targetType\x12\x12\n" +
+	"\x04size\x18\x04 \x01(\x04R\x04size\x12(\n" +
+	"\x10modified_unix_ms\x18\x05 \x01(\x03R\x0emodifiedUnixMs\x12 \n" +
+	"\vpermissions\x18\x06 \x01(\rR\vpermissions\"a\n" +
+	"\x04Type\x12\x14\n" +
+	"\x10TYPE_UNSPECIFIED\x10\x00\x12\r\n" +
+	"\tTYPE_FILE\x10\x01\x12\x12\n" +
+	"\x0eTYPE_DIRECTORY\x10\x02\x12\x10\n" +
+	"\fTYPE_SYMLINK\x10\x03\x12\x0e\n" +
+	"\n" +
+	"TYPE_OTHER\x10\x04\"5\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessageB8Z6github.com/DirHatch/dirhatch/core/internal/ipcpb;ipcpbb\x06proto3"
@@ -627,32 +1137,48 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 	return file_dirhatch_ipc_ipc_proto_rawDescData
 }
 
-var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
-	(*Envelope)(nil),      // 0: dirhatch.ipc.Envelope
-	(*Request)(nil),       // 1: dirhatch.ipc.Request
-	(*Response)(nil),      // 2: dirhatch.ipc.Response
-	(*Cancel)(nil),        // 3: dirhatch.ipc.Cancel
-	(*HelloRequest)(nil),  // 4: dirhatch.ipc.HelloRequest
-	(*HelloResponse)(nil), // 5: dirhatch.ipc.HelloResponse
-	(*PingRequest)(nil),   // 6: dirhatch.ipc.PingRequest
-	(*PingResponse)(nil),  // 7: dirhatch.ipc.PingResponse
-	(*Error)(nil),         // 8: dirhatch.ipc.Error
+	(DirEntry_Type)(0),      // 0: dirhatch.ipc.DirEntry.Type
+	(*Envelope)(nil),        // 1: dirhatch.ipc.Envelope
+	(*Request)(nil),         // 2: dirhatch.ipc.Request
+	(*Event)(nil),           // 3: dirhatch.ipc.Event
+	(*Response)(nil),        // 4: dirhatch.ipc.Response
+	(*Cancel)(nil),          // 5: dirhatch.ipc.Cancel
+	(*HelloRequest)(nil),    // 6: dirhatch.ipc.HelloRequest
+	(*HelloResponse)(nil),   // 7: dirhatch.ipc.HelloResponse
+	(*PingRequest)(nil),     // 8: dirhatch.ipc.PingRequest
+	(*PingResponse)(nil),    // 9: dirhatch.ipc.PingResponse
+	(*ListDirRequest)(nil),  // 10: dirhatch.ipc.ListDirRequest
+	(*ListDirStarted)(nil),  // 11: dirhatch.ipc.ListDirStarted
+	(*ListDirPage)(nil),     // 12: dirhatch.ipc.ListDirPage
+	(*ListDirResponse)(nil), // 13: dirhatch.ipc.ListDirResponse
+	(*DirEntry)(nil),        // 14: dirhatch.ipc.DirEntry
+	(*Error)(nil),           // 15: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
-	1, // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
-	2, // 1: dirhatch.ipc.Envelope.response:type_name -> dirhatch.ipc.Response
-	3, // 2: dirhatch.ipc.Envelope.cancel:type_name -> dirhatch.ipc.Cancel
-	4, // 3: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
-	6, // 4: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
-	5, // 5: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	7, // 6: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	8, // 7: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	2,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
+	4,  // 1: dirhatch.ipc.Envelope.response:type_name -> dirhatch.ipc.Response
+	5,  // 2: dirhatch.ipc.Envelope.cancel:type_name -> dirhatch.ipc.Cancel
+	3,  // 3: dirhatch.ipc.Envelope.event:type_name -> dirhatch.ipc.Event
+	6,  // 4: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
+	8,  // 5: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
+	10, // 6: dirhatch.ipc.Request.list_dir:type_name -> dirhatch.ipc.ListDirRequest
+	11, // 7: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	12, // 8: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	7,  // 9: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	9,  // 10: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	13, // 11: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	15, // 12: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	14, // 13: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	0,  // 14: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 15: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -664,14 +1190,21 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Envelope_Request)(nil),
 		(*Envelope_Response)(nil),
 		(*Envelope_Cancel)(nil),
+		(*Envelope_Event)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[1].OneofWrappers = []any{
 		(*Request_Hello)(nil),
 		(*Request_Ping)(nil),
+		(*Request_ListDir)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[2].OneofWrappers = []any{
+		(*Event_ListDirStarted)(nil),
+		(*Event_ListDirPage)(nil),
+	}
+	file_dirhatch_ipc_ipc_proto_msgTypes[3].OneofWrappers = []any{
 		(*Response_Hello)(nil),
 		(*Response_Ping)(nil),
+		(*Response_ListDir)(nil),
 		(*Response_Error)(nil),
 	}
 	type x struct{}
@@ -679,13 +1212,14 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   9,
+			NumEnums:      1,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_dirhatch_ipc_ipc_proto_goTypes,
 		DependencyIndexes: file_dirhatch_ipc_ipc_proto_depIdxs,
+		EnumInfos:         file_dirhatch_ipc_ipc_proto_enumTypes,
 		MessageInfos:      file_dirhatch_ipc_ipc_proto_msgTypes,
 	}.Build()
 	File_dirhatch_ipc_ipc_proto = out.File
