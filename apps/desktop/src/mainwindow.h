@@ -10,6 +10,7 @@ class QPushButton;
 namespace dirhatch {
 
 class CoreClient;
+class FilePanel;
 
 class MainWindow : public QMainWindow
 {
@@ -18,10 +19,15 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(CoreClient *core, QWidget *parent = nullptr);
 
+    FilePanel *leftPanel() const { return m_left; }
+    FilePanel *rightPanel() const { return m_right; }
+
 private:
     void updateCoreStatus();
 
     CoreClient *m_core;
+    FilePanel *m_left;
+    FilePanel *m_right;
     QLabel *m_coreStatus;
     QPushButton *m_restartCore;
 };

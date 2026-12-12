@@ -21,6 +21,10 @@ configure_file(src/buildinfo.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/buildin
 qt_add_library(dirhatch_desktop STATIC
     src/coreclient.cpp
     src/coreclient.h
+    src/directorymodel.cpp
+    src/directorymodel.h
+    src/filepanel.cpp
+    src/filepanel.h
     src/framing.cpp
     src/framing.h
     src/mainwindow.cpp

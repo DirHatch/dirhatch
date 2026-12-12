@@ -63,6 +63,13 @@ Working only on the Go core? You do not need Qt:
 go test ./...
 ```
 
+Measure how a panel handles a folder with 100,000 files (release build):
+
+```sh
+cmake --preset release && cmake --build --preset release
+build/release/apps/desktop/tests/bench_listing
+```
+
 Other presets: `release`, and `macos-universal` (one app for Apple Silicon
 and Intel; needs a universal Qt, such as the one from the Qt installer).
 
