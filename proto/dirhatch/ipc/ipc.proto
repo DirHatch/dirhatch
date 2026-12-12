@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// Messages between the desktop UI and the Go core process.
+//
+// Both sides always come from the same build, so this protocol has no
+// compatibility version. The Hello exchange checks that the build IDs match.
+//
+// On the wire every Envelope is prefixed with its size as a 4-byte
+// big-endian unsigned integer.
+
+syntax = "proto3";
+
+package dirhatch.ipc;
+
+option go_package = "github.com/DirHatch/dirhatch/core/internal/ipcpb;ipcpb";
+
+// Envelope wraps every message sent in either direction.
+message Envelope {
+  // Request ID chosen by the UI. A response and a cancel carry the ID of
+  // the request they belong to.
+  uint64 id = 1;
+
+  oneof kind {
+    Request request = 2;
+    Response response = 3;
+    Cancel cancel = 4;
+  }
+}
+
+// Request is sent by the UI.
+message Request {
+  oneof body {
+    HelloRequest hello = 1;
+    PingRequest ping = 2;
+  }
+}
+
+// Response is sent by the core, exactly once per request.
+message Response {
+  oneof body {
+    HelloResponse hello = 1;
+    PingResponse ping = 2;
+    Error error = 15;
+  }
+}
+
+// Cancel asks the core to stop the request with the same ID.
+message Cancel {}
+
+// HelloRequest must be the first request.
+message HelloRequest {
+  string build_id = 1;
+}
+
+message HelloResponse {
+  string build_id = 1;
+  string version = 2;
+}
+
+// PingRequest is the UI heartbeat. A core that does not answer is hung.
+message PingRequest {}
+
+message PingResponse {}
+
+message Error {
+  // Stable machine-readable code, for example "build_mismatch".
+  string code = 1;
+  // Human-readable details for logs.
+  string message = 2;
+}
