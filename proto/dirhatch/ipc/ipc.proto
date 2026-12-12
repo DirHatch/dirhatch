@@ -34,6 +34,9 @@ message Request {
     HelloRequest hello = 1;
     PingRequest ping = 2;
     ListDirRequest list_dir = 3;
+    TerminalOpenRequest terminal_open = 4;
+    TerminalInputRequest terminal_input = 5;
+    TerminalResizeRequest terminal_resize = 6;
   }
 }
 
@@ -42,6 +45,8 @@ message Event {
   oneof body {
     ListDirStarted list_dir_started = 1;
     ListDirPage list_dir_page = 2;
+    TerminalStarted terminal_started = 3;
+    TerminalOutput terminal_output = 4;
   }
 }
 
@@ -52,6 +57,8 @@ message Response {
     HelloResponse hello = 1;
     PingResponse ping = 2;
     ListDirResponse list_dir = 3;
+    TerminalExited terminal_exited = 4;
+    TerminalAck terminal_ack = 5;
     Error error = 15;
   }
 }
@@ -122,6 +129,49 @@ message DirEntry {
   // Unix permission bits (for example 0755). Zero where not available.
   uint32 permissions = 6;
 }
+
+// TerminalOpenRequest starts the user's shell in a pseudo-terminal. The
+// request runs until the shell exits: output arrives as TerminalOutput events
+// and the response is TerminalExited. Cancel the request to close the
+// terminal. Other terminal requests refer to it by this request's ID.
+message TerminalOpenRequest {
+  // Folder to start in. Empty means the home folder.
+  string cwd = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+// TerminalInputRequest sends bytes (keys or pasted text) to the shell.
+// Input requests are applied in the order they are sent.
+message TerminalInputRequest {
+  uint64 terminal_id = 1;
+  bytes data = 2;
+}
+
+message TerminalResizeRequest {
+  uint64 terminal_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+// TerminalStarted is the first event: the shell is running and accepts input.
+message TerminalStarted {
+  // Program that was started, for example "/bin/zsh".
+  string shell = 1;
+}
+
+// TerminalOutput holds bytes written by the shell, in order.
+message TerminalOutput {
+  bytes data = 1;
+}
+
+message TerminalExited {
+  // Exit code of the shell, or -1 if it was killed.
+  int32 exit_code = 1;
+}
+
+// TerminalAck answers input and resize requests.
+message TerminalAck {}
 
 message Error {
   // Stable machine-readable code, for example "not_found".

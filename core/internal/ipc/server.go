@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DirHatch/dirhatch/core/internal/ipcpb"
+	"github.com/DirHatch/dirhatch/core/internal/terminal"
 )
 
 // Error codes sent in ipcpb.Error.
@@ -35,9 +36,10 @@ type Server struct {
 
 	writeMu sync.Mutex
 
-	mu       sync.Mutex
-	inflight map[uint64]context.CancelFunc
-	wg       sync.WaitGroup
+	mu        sync.Mutex
+	inflight  map[uint64]context.CancelFunc
+	terminals map[uint64]*terminal.Session
+	wg        sync.WaitGroup
 
 	// Only used by the read loop goroutine.
 	helloDone bool
@@ -46,12 +48,13 @@ type Server struct {
 // NewServer creates a server for one UI connection.
 func NewServer(in io.Reader, out io.Writer, log *slog.Logger, buildID, version string) *Server {
 	return &Server{
-		in:       in,
-		out:      out,
-		log:      log,
-		buildID:  buildID,
-		version:  version,
-		inflight: make(map[uint64]context.CancelFunc),
+		in:        in,
+		out:       out,
+		log:       log,
+		buildID:   buildID,
+		version:   version,
+		inflight:  make(map[uint64]context.CancelFunc),
+		terminals: make(map[uint64]*terminal.Session),
 	}
 }
 
@@ -94,6 +97,15 @@ func (s *Server) handleRequest(ctx context.Context, id uint64, req *ipcpb.Reques
 		s.reply(id, errorResponse(CodeHelloRequired, "the first request must be hello"))
 		return
 	}
+	// Quick requests whose order matters run here, in the order they arrive.
+	switch body := req.GetBody().(type) {
+	case *ipcpb.Request_TerminalInput:
+		s.reply(id, s.terminalInput(body.TerminalInput))
+		return
+	case *ipcpb.Request_TerminalResize:
+		s.reply(id, s.terminalResize(body.TerminalResize))
+		return
+	}
 
 	reqCtx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
@@ -109,7 +121,7 @@ func (s *Server) handleRequest(ctx context.Context, id uint64, req *ipcpb.Reques
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		resp := s.dispatch(reqCtx, req, func(ev *ipcpb.Event) {
+		resp := s.dispatch(reqCtx, id, req, func(ev *ipcpb.Event) {
 			s.send(&ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Event{Event: ev}})
 		})
 		s.mu.Lock()
@@ -135,12 +147,14 @@ func (s *Server) hello(req *ipcpb.HelloRequest) *ipcpb.Response {
 // dispatch runs one request. Handlers may send events with emit before
 // they return the response. Long-running handlers must stop when ctx is
 // cancelled.
-func (s *Server) dispatch(ctx context.Context, req *ipcpb.Request, emit func(*ipcpb.Event)) *ipcpb.Response {
+func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, emit func(*ipcpb.Event)) *ipcpb.Response {
 	switch body := req.GetBody().(type) {
 	case *ipcpb.Request_Ping:
 		return &ipcpb.Response{Body: &ipcpb.Response_Ping{Ping: &ipcpb.PingResponse{}}}
 	case *ipcpb.Request_ListDir:
 		return listDir(ctx, body.ListDir, emit)
+	case *ipcpb.Request_TerminalOpen:
+		return s.terminalOpen(ctx, id, body.TerminalOpen, emit)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}

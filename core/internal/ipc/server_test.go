@@ -165,3 +165,82 @@ func TestListDir(t *testing.T) {
 		t.Fatalf("missing folder: response %v, events %v", resp, events)
 	}
 }
+
+func (c *testClient) send(id uint64, req *ipcpb.Request) {
+	c.t.Helper()
+	payload, err := proto.Marshal(&ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Request{Request: req}})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := WriteFrame(c.toCore, payload); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *testClient) receive() *ipcpb.Envelope {
+	c.t.Helper()
+	frame, err := ReadFrame(c.fromUI)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	env := &ipcpb.Envelope{}
+	if err := proto.Unmarshal(frame, env); err != nil {
+		c.t.Fatal(err)
+	}
+	return env
+}
+
+func TestTerminal(t *testing.T) {
+	c := startServer(t)
+	c.call(1, hello("build-1"))
+
+	c.send(2, &ipcpb.Request{Body: &ipcpb.Request_TerminalOpen{TerminalOpen: &ipcpb.TerminalOpenRequest{
+		Cwd: t.TempDir(), Cols: 80, Rows: 24,
+	}}})
+	first := c.receive()
+	if first.GetId() != 2 || first.GetEvent().GetTerminalStarted() == nil {
+		t.Fatalf("first message %v, want terminal started", first)
+	}
+
+	resize := &ipcpb.Request{Body: &ipcpb.Request_TerminalResize{TerminalResize: &ipcpb.TerminalResizeRequest{
+		TerminalId: 2, Cols: 100, Rows: 30,
+	}}}
+	input := &ipcpb.Request{Body: &ipcpb.Request_TerminalInput{TerminalInput: &ipcpb.TerminalInputRequest{
+		TerminalId: 2, Data: []byte("exit 7\r"),
+	}}}
+	// The test pipe has no buffer: keep reading while these are written.
+	go func() {
+		for id, req := range map[uint64]*ipcpb.Request{3: resize, 4: input} {
+			payload, _ := proto.Marshal(&ipcpb.Envelope{Id: id, Kind: &ipcpb.Envelope_Request{Request: req}})
+			if err := WriteFrame(c.toCore, payload); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+
+	acks := 0
+	for {
+		env := c.receive()
+		switch {
+		case env.GetId() == 3 || env.GetId() == 4:
+			if env.GetResponse().GetTerminalAck() == nil {
+				t.Fatalf("request %d: %v, want ack", env.GetId(), env)
+			}
+			acks++
+		case env.GetId() == 2 && env.GetEvent() != nil:
+			if env.GetEvent().GetTerminalOutput() == nil {
+				t.Fatalf("unexpected event %v", env)
+			}
+		case env.GetId() == 2:
+			if code := env.GetResponse().GetTerminalExited().GetExitCode(); code != 7 || acks != 2 {
+				t.Fatalf("exit code %d (want 7), acks %d (want 2): %v", code, acks, env)
+			}
+			if got := c.call(5, input).GetError().GetCode(); got != "not_found" {
+				t.Fatalf("input after exit: code %q, want not_found", got)
+			}
+			return
+		default:
+			t.Fatalf("unexpected message %v", env)
+		}
+	}
+}
