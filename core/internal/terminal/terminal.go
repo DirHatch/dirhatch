@@ -85,6 +85,14 @@ func Start(opts Options) (*Session, error) {
 	if program == "" {
 		program, args = DefaultShell()
 	}
+	// go-pty does not search PATH on Windows: resolve bare names here.
+	if !strings.ContainsAny(program, `/\`) {
+		path, err := exec.LookPath(program)
+		if err != nil {
+			return nil, err
+		}
+		program = path
+	}
 	dir := opts.Dir
 	if dir == "" {
 		dir, _ = os.UserHomeDir()
