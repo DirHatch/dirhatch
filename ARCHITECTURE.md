@@ -1,0 +1,72 @@
+# Architecture
+
+This page explains how DirHatch is put together. It is kept short and up to
+date; if you change how the parts talk to each other, update it in the same
+pull request.
+
+## Processes
+
+DirHatch runs as two processes:
+
+```
+┌──────────────────────────┐   stdin / stdout    ┌──────────────────────────┐
+│ Desktop app (Qt, C++)    │ ◄─────────────────► │ Core (Go)                │
+│ windows, panels, input   │   framed protobuf   │ file systems, SSH,       │
+│                          │                     │ transfers, background    │
+│                          │ ◄── stderr (logs) ─ │ jobs                     │
+└──────────────────────────┘                     └──────────────────────────┘
+```
+
+- **Desktop app** (`apps/desktop/`): the Qt Widgets user interface. It shows
+  state and sends user actions. It holds no business logic.
+- **Core** (`core/`): a Go program started by the desktop app as a child
+  process. It does all real work: file systems, SSH, copying, and so on.
+  File contents never pass through the desktop app.
+
+### Messages
+
+- The two processes talk over the core's stdin and stdout. No network port
+  or socket is opened.
+- Each message is a protobuf `Envelope` (schema in
+  [`proto/dirhatch/ipc/ipc.proto`](proto/dirhatch/ipc/ipc.proto)), prefixed
+  with its size as a 4-byte big-endian integer. One message is at most 16 MiB;
+  bigger data is sent in pages.
+- Kinds of messages: request (app → core), response (core → app, exactly one
+  per request), and cancel (app → core). Every request has an ID, so many can
+  run at the same time.
+- The first request is `hello`. It carries the app's build ID, and the core
+  refuses to work with an app from a different build. Both sides always ship
+  together, so this protocol has no compatibility version.
+- The core writes logs to stderr. The app adds them to its own log under the
+  `dirhatch.core` category.
+
+### Failures
+
+- The app never waits for the core on the UI thread. Answers arrive as
+  signals.
+- If the app closes stdin (it quit or crashed), the core exits.
+- The app sends a heartbeat `ping` every 5 seconds. If the core does not
+  answer within 15 seconds, the app reports it as not responding and offers
+  to restart it.
+- If the core crashes, the app shows an error and offers a restart.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `apps/desktop/` | Qt Widgets desktop app (C++) and its tests |
+| `core/` | Go core; the program is `core/cmd/dirhatch-core` |
+| `proto/` | Protobuf schemas shared by C++ and Go |
+| `scripts/` | Helper scripts used by CI |
+| `version.txt` | Product version, the only place it is stored |
+
+## Build
+
+CMake is the single entry point. It builds the C++ app and runs `go build`
+for the core, placing `dirhatch-core` next to the app executable (inside the
+app bundle on macOS). Both get the product version and the same build ID.
+
+The Go code can be built and tested without Qt: `go test ./...`.
+
+Generated Go code from `proto/` is committed (run `buf generate` after
+changing a schema). C++ code is generated during the CMake build.

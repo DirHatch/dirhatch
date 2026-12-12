@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # The UI <-> core protocol is internal and has no version suffix.
+    - PACKAGE_VERSION_SUFFIX
+breaking:
+  use:
+    - FILE

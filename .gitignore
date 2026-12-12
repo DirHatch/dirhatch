@@ -1,0 +1,9 @@
+# Build output
+/build/
+
+# Editors and OS
+.DS_Store
+.idea/
+*.user
+.vscode/*
+!.vscode/extensions.json
