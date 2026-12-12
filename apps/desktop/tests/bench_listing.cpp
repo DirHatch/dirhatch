@@ -8,6 +8,7 @@
 // Without --dir, a folder with N empty files (default 100000) is created in
 // the temp folder and kept for later runs.
 
+#include "benchutil.h"
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "filepanel.h"
@@ -15,19 +16,15 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QTableView>
-#include <QTimer>
-
-#include <algorithm>
-#include <cstdio>
-#include <functional>
-#include <vector>
 
 using dirhatch::CoreClient;
 using dirhatch::DirectoryModel;
 using dirhatch::FilePanel;
+using dirhatch::bench::Report;
+using dirhatch::bench::StallMeter;
+using dirhatch::bench::waitUntil;
 
 namespace {
 
@@ -36,47 +33,6 @@ namespace {
 constexpr qint64 FirstRowsTargetMs = 100;
 constexpr qint64 MaxStallTargetMs = 50;
 constexpr qint64 SwitchTargetMs = 150;
-
-void waitUntil(const std::function<bool()> &done, int timeoutMs = 60000)
-{
-    QElapsedTimer timer;
-    timer.start();
-    while (!done() && timer.elapsed() < timeoutMs)
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-    if (!done()) {
-        std::fprintf(stderr, "timed out\n");
-        std::exit(2);
-    }
-}
-
-// Records the longest gap between ticks of a 1 ms timer: the longest time the
-// event loop was busy, during which the window could not react.
-class StallMeter : public QObject
-{
-public:
-    StallMeter()
-    {
-        m_timer.setInterval(1);
-        connect(&m_timer, &QTimer::timeout, this,
-                [this] { m_max = std::max(m_max, m_since.restart()); });
-    }
-    void start()
-    {
-        m_max = 0;
-        m_since.start();
-        m_timer.start();
-    }
-    qint64 stop()
-    {
-        m_timer.stop();
-        return std::max(m_max, m_since.elapsed());
-    }
-
-private:
-    QTimer m_timer;
-    QElapsedTimer m_since;
-    qint64 m_max = 0;
-};
 
 QString prepareFolder(int count)
 {
@@ -160,35 +116,12 @@ int main(int argc, char *argv[])
         switches.push_back(timer.elapsed());
     }
 
-    const auto median = [](std::vector<qint64> v) {
-        std::sort(v.begin(), v.end());
-        return v[v.size() / 2];
-    };
-    bool ok = true;
-    const auto report = [&](const char *name, const std::vector<qint64> &v, qint64 target) {
-        const qint64 m = median(v);
-        const bool pass = target <= 0 || m <= target;
-        ok = ok && pass;
-        std::printf("%-28s median %5lld ms  runs", name, static_cast<long long>(m));
-        for (qint64 x : v)
-            std::printf(" %5lld", static_cast<long long>(x));
-        if (target > 0)
-            std::printf("   target <= %lld ms  %s", static_cast<long long>(target),
-                        pass ? "PASS" : "FAIL");
-        std::printf("\n");
-    };
-
-    std::printf("\nFolder: %s (%d entries)\n", qPrintable(big), bigCount);
-    std::printf("Build: %s\n\n",
-#ifdef NDEBUG
-                "release"
-#else
-                "debug"
-#endif
-    );
-    report("First rows visible", firstRows, FirstRowsTargetMs);
-    report("Longest UI freeze", stalls, MaxStallTargetMs);
-    report("Switch folder while loading", switches, SwitchTargetMs);
-    report("Full folder loaded", total, 0);
-    return ok ? 0 : 1;
+    std::printf("\nFolder: %s (%d entries)\nBuild: %s\n\n", qPrintable(big), bigCount,
+                Report::buildType());
+    Report report;
+    report.add("First rows visible", firstRows, FirstRowsTargetMs);
+    report.add("Longest UI freeze", stalls, MaxStallTargetMs);
+    report.add("Switch folder while loading", switches, SwitchTargetMs);
+    report.add("Full folder loaded", total, 0);
+    return report.ok() ? 0 : 1;
 }

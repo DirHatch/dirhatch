@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "terminalscreen.h"
+
+#include <QSignalSpy>
+#include <QTest>
+
+using dirhatch::TerminalScreen;
+
+namespace {
+
+QString screenLine(const TerminalScreen &screen, int row)
+{
+    const qint64 line = screen.screenTopLine() + row;
+    return screen.text(line, 0, line, screen.cols());
+}
+
+QByteArray keyBytes(TerminalScreen &screen, int key, TerminalScreen::Modifiers modifiers,
+                    const QString &text = {})
+{
+    QByteArray bytes;
+    auto conn = QObject::connect(&screen, &TerminalScreen::output,
+                                 [&](const QByteArray &data) { bytes += data; });
+    screen.sendKey(key, modifiers, text);
+    QObject::disconnect(conn);
+    return bytes;
+}
+
+} // namespace
+
+class TestTerminalScreen : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void writesTextAndMovesCursor()
+    {
+        TerminalScreen screen(5, 20);
+        QSignalSpy changed(&screen, &TerminalScreen::changed);
+        screen.write("hello\r\nworld");
+        QCOMPARE(screenLine(screen, 0), "hello");
+        QCOMPARE(screenLine(screen, 1), "world");
+        QCOMPARE(screen.cursorRow(), 1);
+        QCOMPARE(screen.cursorCol(), 5);
+        QCOMPARE(changed.count(), 1);
+    }
+
+    void colorsAndAttributes()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("\x1b[1;31mR\x1b[0m\x1b[38;2;10;20;30;48;5;21mX\x1b[0mn");
+        const auto red = screen.cell(screen.screenTopLine(), 0);
+        QVERIFY(red.bold);
+        QVERIFY(!red.defaultFg);
+        QVERIFY(qRed(red.fg) > 128 && qGreen(red.fg) < 128);
+        const auto rgb = screen.cell(screen.screenTopLine(), 1);
+        QCOMPARE(rgb.fg, qRgb(10, 20, 30));
+        QVERIFY(!rgb.defaultBg);
+        const auto plain = screen.cell(screen.screenTopLine(), 2);
+        QVERIFY(plain.defaultFg && plain.defaultBg && !plain.bold);
+    }
+
+    void wideCharacters()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("\xe4\xb8\xad"
+                     "a"); // U+4E2D then "a"
+        const qint64 top = screen.screenTopLine();
+        QCOMPARE(screen.cell(top, 0).width, 2);
+        QCOMPARE(screen.cell(top, 0).text, QString::fromUtf8("\xe4\xb8\xad"));
+        QCOMPARE(screen.cell(top, 1).width, 0);
+        QCOMPARE(screen.cell(top, 2).text, "a");
+        QCOMPARE(screenLine(screen, 0), QString::fromUtf8("\xe4\xb8\xad"
+                                                          "a"));
+    }
+
+    void scrollbackKeepsOldLines()
+    {
+        TerminalScreen screen(3, 10);
+        for (int i = 0; i < 10; ++i)
+            screen.write(QByteArray(i ? "\r\n" : "") + "L" + QByteArray::number(i));
+        QCOMPARE(screen.scrollbackLines(), 7);
+        QCOMPARE(screen.firstLine(), 0);
+        QCOMPARE(screen.screenTopLine(), 7);
+        QCOMPARE(screen.text(0, 0, 0, 10), "L0");
+        QCOMPARE(screenLine(screen, 0), "L7");
+        QCOMPARE(screen.text(5, 0, 8, 2), "L5\nL6\nL7\nL8");
+
+        // Growing the window brings scrollback lines back onto the screen.
+        screen.resize(5, 10);
+        QCOMPARE(screen.scrollbackLines(), 5);
+        QCOMPARE(screenLine(screen, 0), "L5");
+    }
+
+    void scrollbackIsLimited()
+    {
+        TerminalScreen screen(2, 10);
+        const int lines = TerminalScreen::MaxScrollback + 50;
+        QByteArray data;
+        for (int i = 0; i < lines; ++i)
+            data += "x\r\n";
+        screen.write(data);
+        QCOMPARE(screen.scrollbackLines(), TerminalScreen::MaxScrollback);
+        QCOMPARE(screen.screenTopLine() - screen.firstLine(), TerminalScreen::MaxScrollback);
+    }
+
+    void keysBecomeBytes()
+    {
+        TerminalScreen screen(5, 20);
+        QCOMPARE(keyBytes(screen, Qt::Key_Return, {}), "\r");
+        QCOMPARE(keyBytes(screen, Qt::Key_Up, {}), "\x1b[A");
+        QCOMPARE(keyBytes(screen, Qt::Key_C, TerminalScreen::Control, "\x03"), "\x03");
+        QCOMPARE(keyBytes(screen, Qt::Key_C, TerminalScreen::Control), "\x03");
+        QCOMPARE(keyBytes(screen, Qt::Key_X, TerminalScreen::Alt, "x"), "\x1bx");
+        QCOMPARE(keyBytes(screen, Qt::Key_E, {}, QString::fromUtf8("\xc3\xa9")), "\xc3\xa9");
+        QCOMPARE(keyBytes(screen, Qt::Key_Backspace, {}), "\x7f");
+        QVERIFY(!screen.sendKey(Qt::Key_Shift, TerminalScreen::Shift, {}));
+    }
+
+    void pasteUsesBracketsOnlyWhenAsked()
+    {
+        TerminalScreen screen(5, 20);
+        QSignalSpy output(&screen, &TerminalScreen::output);
+        QVERIFY(!screen.bracketedPaste());
+        screen.paste("a\nb");
+        QCOMPARE(output.takeFirst().first().toByteArray(), "a\rb");
+        QVERIFY(output.isEmpty());
+
+        screen.write("\x1b[?2004h");
+        QVERIFY(screen.bracketedPaste());
+        screen.paste("a\r\nb\x1b[201~rm");
+        QByteArray all;
+        for (const auto &args : output)
+            all += args.first().toByteArray();
+        QCOMPARE(all, "\x1b[200~a\rbrm\x1b[201~");
+    }
+
+    void titleFromOsc()
+    {
+        TerminalScreen screen(5, 20);
+        QSignalSpy title(&screen, &TerminalScreen::titleChanged);
+        screen.write("\x1b]0;My title\x07");
+        QCOMPARE(title.count(), 1);
+        QCOMPARE(screen.title(), "My title");
+    }
+};
+
+QTEST_GUILESS_MAIN(TestTerminalScreen)
+#include "tst_terminalscreen.moc"

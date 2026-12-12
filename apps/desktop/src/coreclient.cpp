@@ -179,6 +179,18 @@ void CoreClient::onStdout()
     if (!m_process)
         return;
     m_decoder.append(m_process->readAllStandardOutput());
+    processFrames();
+}
+
+void CoreClient::processFrames()
+{
+    // Handle messages for a few milliseconds at most, then let the event loop
+    // paint and handle input before continuing. A flood of terminal output
+    // must not freeze the window.
+    constexpr auto Budget = 8ms;
+    QElapsedTimer timer;
+    timer.start();
+    QPointer<QProcess> process = m_process;
     while (const auto frame = m_decoder.next()) {
         ipc::Envelope envelope;
         if (!envelope.deserialize(&m_serializer, *frame)) {
@@ -186,8 +198,18 @@ void CoreClient::onStdout()
             return;
         }
         handleEnvelope(envelope);
-        if (!m_process)
+        if (!m_process || m_process != process)
             return;
+        if (timer.durationElapsed() > Budget) {
+            if (!m_processScheduled) {
+                m_processScheduled = true;
+                QTimer::singleShot(0, this, [this] {
+                    m_processScheduled = false;
+                    processFrames();
+                });
+            }
+            return;
+        }
     }
     if (m_decoder.hasError())
         fail(tr("The core sent a message that is too large."));

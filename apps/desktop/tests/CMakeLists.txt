@@ -4,13 +4,15 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 
 set(_core_program "$<TARGET_FILE_DIR:dirhatch>/dirhatch-core${CMAKE_EXECUTABLE_SUFFIX}")
 
-qt_add_executable(tst_framing tst_framing.cpp)
-target_compile_options(tst_framing PRIVATE ${DIRHATCH_WARNINGS})
-target_link_libraries(tst_framing PRIVATE dirhatch_desktop Qt6::Test)
-add_test(NAME tst_framing COMMAND tst_framing)
+foreach(_test IN ITEMS tst_framing tst_terminalscreen)
+    qt_add_executable(${_test} ${_test}.cpp)
+    target_compile_options(${_test} PRIVATE ${DIRHATCH_WARNINGS})
+    target_link_libraries(${_test} PRIVATE dirhatch_desktop Qt6::Test)
+    add_test(NAME ${_test} COMMAND ${_test})
+endforeach()
 
 # The tests below run the real Go core built by this project.
-foreach(_test IN ITEMS tst_coreclient tst_directorymodel)
+foreach(_test IN ITEMS tst_coreclient tst_directorymodel tst_terminalsession)
     qt_add_executable(${_test} ${_test}.cpp)
     target_compile_options(${_test} PRIVATE ${DIRHATCH_WARNINGS})
     target_link_libraries(${_test} PRIVATE dirhatch_desktop Qt6::Test)
@@ -18,12 +20,14 @@ foreach(_test IN ITEMS tst_coreclient tst_directorymodel)
     add_dependencies(${_test} dirhatch-core)
     add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
-set_tests_properties(tst_directorymodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(tst_directorymodel tst_terminalsession PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# Large-folder benchmark. Not a ctest test: run it by hand, preferably with a
-# release build: bench_listing --help
-qt_add_executable(bench_listing bench_listing.cpp)
-target_compile_options(bench_listing PRIVATE ${DIRHATCH_WARNINGS})
-target_link_libraries(bench_listing PRIVATE dirhatch_desktop)
-target_compile_definitions(bench_listing PRIVATE DIRHATCH_CORE_PROGRAM="${_core_program}")
-add_dependencies(bench_listing dirhatch-core)
+# Benchmarks. Not ctest tests: run them by hand from a release build, for
+# example bench_listing --help.
+foreach(_bench IN ITEMS bench_listing bench_terminal)
+    qt_add_executable(${_bench} ${_bench}.cpp benchutil.h)
+    target_compile_options(${_bench} PRIVATE ${DIRHATCH_WARNINGS})
+    target_link_libraries(${_bench} PRIVATE dirhatch_desktop)
+    target_compile_definitions(${_bench} PRIVATE DIRHATCH_CORE_PROGRAM="${_core_program}")
+    add_dependencies(${_bench} dirhatch-core)
+endforeach()
