@@ -58,6 +58,8 @@ class TestMainWindow : public QObject
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         core.start();
+        // Opened before that, the panel would be reloaded where it was.
+        QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 15s);
 #ifndef Q_OS_WIN
         QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
