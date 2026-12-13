@@ -158,6 +158,10 @@ message TerminalResizeRequest {
 message TerminalStarted {
   // Program that was started, for example "/bin/zsh".
   string shell = 1;
+  // Script that adds the DirHatch hooks to a zsh or bash started inside the
+  // terminal (for example with sudo -s). Empty if the shell has no hooks.
+  // The hooks report the folder with OSC 7 and mark the prompt with OSC 133.
+  string integration_script = 2;
 }
 
 // TerminalOutput holds bytes written by the shell, in order.

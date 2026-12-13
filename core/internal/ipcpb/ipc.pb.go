@@ -1301,9 +1301,13 @@ func (x *TerminalResizeRequest) GetRows() uint32 {
 type TerminalStarted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Program that was started, for example "/bin/zsh".
-	Shell         string `protobuf:"bytes,1,opt,name=shell,proto3" json:"shell,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Shell string `protobuf:"bytes,1,opt,name=shell,proto3" json:"shell,omitempty"`
+	// Script that adds the DirHatch hooks to a zsh or bash started inside the
+	// terminal (for example with sudo -s). Empty if the shell has no hooks.
+	// The hooks report the folder with OSC 7 and mark the prompt with OSC 133.
+	IntegrationScript string `protobuf:"bytes,2,opt,name=integration_script,json=integrationScript,proto3" json:"integration_script,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *TerminalStarted) Reset() {
@@ -1339,6 +1343,13 @@ func (*TerminalStarted) Descriptor() ([]byte, []int) {
 func (x *TerminalStarted) GetShell() string {
 	if x != nil {
 		return x.Shell
+	}
+	return ""
+}
+
+func (x *TerminalStarted) GetIntegrationScript() string {
+	if x != nil {
+		return x.IntegrationScript
 	}
 	return ""
 }
@@ -1604,9 +1615,10 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\vterminal_id\x18\x01 \x01(\x04R\n" +
 	"terminalId\x12\x12\n" +
 	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
-	"\x04rows\x18\x03 \x01(\rR\x04rows\"'\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rows\"V\n" +
 	"\x0fTerminalStarted\x12\x14\n" +
-	"\x05shell\x18\x01 \x01(\tR\x05shell\"$\n" +
+	"\x05shell\x18\x01 \x01(\tR\x05shell\x12-\n" +
+	"\x12integration_script\x18\x02 \x01(\tR\x11integrationScript\"$\n" +
 	"\x0eTerminalOutput\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"-\n" +
 	"\x0eTerminalExited\x12\x1b\n" +
