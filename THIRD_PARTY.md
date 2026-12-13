@@ -17,4 +17,8 @@ GPL, AGPL, and "source available" or non-commercial licenses are not allowed.
 | [creack/pty](https://github.com/creack/pty) | Core (terminal, macOS and Linux) | MIT | |
 | [u-root termios](https://github.com/u-root/u-root) | Core (terminal, macOS and Linux) | BSD-3-Clause | |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | Core | BSD-3-Clause | |
-| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | Core | BSD-3-Clause | |
+| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | Core (SSH, terminal) | BSD-3-Clause | |
+| [pkg/sftp](https://github.com/pkg/sftp) | Core (servers) | BSD-2-Clause | |
+| [kr/fs](https://github.com/kr/fs) | Core (servers, used by pkg/sftp) | BSD-3-Clause | |
+| [kevinburke/ssh_config](https://github.com/kevinburke/ssh_config) | Core (servers) | MIT | |
+| [Microsoft/go-winio](https://github.com/Microsoft/go-winio) | Core (SSH agent on Windows) | MIT | |

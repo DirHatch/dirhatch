@@ -69,10 +69,77 @@ DirHatch runs as two processes:
 - Opening another folder cancels the listing that is still running.
 - The core builds all paths (`path` + `child`, where `child` may be `..`),
   so the app never joins paths itself.
+- Quick search (Ctrl+S; on macOS the Control key, as for all terminal-style
+  shortcuts, see `apps/desktop/src/keys.h`): a field at the bottom of the
+  panel. The cursor jumps to the first loaded entry whose name starts with
+  the text, ignoring case; Down and Up go to the next and previous match.
+  Enter or Esc closes the field and leaves the cursor there.
 
 `apps/desktop/tests/bench_listing` measures a panel with a 100,000-entry
 folder: time to first rows, the longest UI freeze, and how fast it switches
 away while loading. Run it from a release build.
+
+## Window modes
+
+Ctrl+O switches between two modes (`MainWindow`):
+
+- **Panels mode** (the default): the terminal is hidden and a command line
+  (`CommandLine`) sits under the panels. The panel keeps the keyboard focus;
+  an event filter passes typed text and line editing keys to the command
+  line, while arrows, Page Up/Down, Tab, and Enter, Home, or End on an empty
+  line stay with the panel (Home and End go to the first and last entry).
+  Backspace on an empty line does nothing, so a stray press does not leave
+  the folder. Ctrl+Enter adds the name under the cursor,
+  quoted for the shell.
+  - Enter runs the line in the hidden shell of the active panel's location
+    (`TerminalSession::runCommand`): it is typed at an empty prompt, like a
+    command the user typed, so it is in the shell's history. If the shell is
+    still changing to the panel's folder, the command waits for that prompt.
+    If a program runs or the shell's line has text, nothing is sent and the
+    terminal opens.
+  - The next prompt mark ends the command. If it still runs after a second,
+    the terminal opens in the whole window (an editor, `top`, a password
+    prompt) and closes again when the prompt is back. Shells without hooks
+    give no prompt mark: the terminal opens at once.
+  - `cd` in a command moves the panel through panel sync.
+- **Terminal mode**: the terminal is shown, in the whole window or under the
+  panels (the button in its top right corner). Ctrl+` moves between the
+  panels and the terminal; moving to the panels from a full-window terminal
+  shows them again. Panel sync works both ways, as described below.
+
+## Servers (SSH and SFTP)
+
+A panel can show a folder on a server. The core connects with a pure-Go SSH
+client (`core/internal/remote`) and reads folders over SFTP.
+
+- Settings come from the user's `~/.ssh/config` (with `Include`): `HostName`,
+  `User`, `Port`, `IdentityFile`, `IdentitiesOnly`, `IdentityAgent`,
+  `ProxyJump`, `ForwardAgent`, known hosts files, `StrictHostKeyChecking`,
+  `HashKnownHosts`, `ConnectTimeout`, and `ServerAliveInterval`. `ProxyCommand` is not
+  supported yet.
+- Login order: keys (SSH agent first, then key files), keyboard-interactive,
+  password. A key with a passphrase is only unlocked when the server accepts
+  it, so the user is not asked for keys that do not matter.
+- Host keys are checked against `known_hosts`, like OpenSSH. A new key is
+  shown to the user (or accepted, depending on `StrictHostKeyChecking`) and
+  added to `known_hosts`. A changed or revoked key always stops the
+  connection; there is no way to connect anyway.
+- `connect` runs until the connection is open. When the core needs a
+  password, a passphrase, or a decision about a new host key, it sends a
+  `connect_prompt` event, and the app answers with `connect_answer`. Answers
+  are never logged or stored. The response is a connection ID that
+  `list_dir` uses; 0 means the local disk.
+- Keepalives detect a dead connection; listing then fails with
+  `connection_lost`, and reloading the panel reconnects.
+- In the app, `ConnectionManager` shares one connection per server between
+  the panels and closes it when no panel uses it. `DirectoryModel` holds a
+  destination (empty for the local disk) and switches to a server only once
+  the folder there has opened.
+- The terminal follows the active panel to the server too (see
+  [Terminal on a server](#terminal-on-a-server)).
+
+`core/cmd/dirhatch-test-sshd` is a small SSH and SFTP server used only by
+tests, so they run without a real `sshd`.
 
 ## Terminal
 
@@ -85,6 +152,10 @@ TerminalWidget ── keys, paste ──► TerminalScreen ── bytes ──�
   PTY on macOS and Linux, ConPTY on Windows). On macOS it is a login shell, so
   `PATH` is set up even when the app starts from Finder. The shell gets
   `TERM=xterm-256color`.
+- XON/XOFF flow control is off in DirHatch's terminals, local and on servers
+  (the SSH terminal request asks for `IXON 0`). Otherwise Ctrl+S stops all
+  output until Ctrl+Q, which looks like a frozen terminal and stops panel
+  sync. Ctrl+S reaches the shell instead (forward history search in bash).
 - `terminal_open` runs as long as the shell: output arrives as
   `terminal_output` events, and the response says how the shell exited.
   Cancelling the request closes the terminal. `terminal_input` and
@@ -140,6 +211,41 @@ the terminal follows the active panel, also when you switch panels.
   the hooks into that shell with one command.
 - Other shells (fish, PowerShell, cmd) work without sync for now.
 
+### Terminal on a server
+
+There is one terminal area. It shows the shell for the active panel's
+location: the local shell, or a shell on the server the panel shows. Each
+location has its own shell, started the first time a panel goes there; it
+keeps running in the background while the other location is shown.
+
+- `terminal_open` with a `connection_id` opens the shell over the panel's
+  SSH connection, which the terminal also holds, so closing the panels does
+  not drop the shell.
+- The core asks the server for the user's login shell (`$SHELL`). For zsh and
+  bash it uploads the same hook scripts over SFTP to
+  `~/.cache/dirhatch/shell-integration/<content hash>` on the server (once per
+  version) and starts the shell with them. Other shells start as plain login
+  shells, without sync.
+- Panel sync works as on the local disk, between the panel and the shell of
+  the same location. Folder reports are only accepted from the server the
+  shell started on; an `ssh` to another host inside the terminal is ignored.
+- When the connection drops, the terminal says so; Enter reconnects and
+  starts a new shell.
+- `exit` in a server's shell takes the active panel back to the local disk;
+  the next visit starts a new shell.
+- With `ForwardAgent` on, programs in the shell can use the local SSH agent:
+  each agent connection the server opens gets its own connection to the
+  local agent, as with OpenSSH.
+- `ssh` in the local terminal: a plain `ssh host` (also with `-p port`,
+  `-l user`, or `ssh://user@host:port`) does not run ssh. The hooks define an
+  `ssh` function (only in DirHatch's local shells, marked by `DIRHATCH_SSH`,
+  and only if `ssh` is not a function already) that sends OSC 6973
+  `ssh;<destination>` instead. The active panel opens the server, and the
+  terminal shows DirHatch's shell there, so the panel, the terminal, and
+  panel sync share one connection. Anything else (port forwarding, a jump
+  host on the command line, a remote command, input that is not a terminal)
+  runs the real ssh, as does `command ssh`.
+
 ## Repository layout
 
 | Path | Contents |
@@ -148,6 +254,8 @@ the terminal follows the active panel, also when you switch panels.
 | `core/` | Go core; the program is `core/cmd/dirhatch-core` |
 | `core/internal/localfs/` | Reading folders on the local disk |
 | `core/internal/terminal/` | Running a shell in a pseudo-terminal |
+| `core/internal/remote/` | SSH connections and SFTP folders |
+| `core/internal/testsshd/` | Test SSH server (not shipped) |
 | `third_party/` | Copies of small libraries with their licenses (libvterm) |
 | `proto/` | Protobuf schemas shared by C++ and Go |
 | `scripts/` | Helper scripts used by CI |

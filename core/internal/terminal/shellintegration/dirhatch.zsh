@@ -55,3 +55,43 @@ for __dirhatch_keymap in emacs viins vicmd; do
   bindkey -M $__dirhatch_keymap '\e[5001~' __dirhatch_cd_widget
 done
 unset __dirhatch_keymap
+
+# A plain `ssh host` (also with -p port or -l user) opens the server in
+# DirHatch: the panel connects, and the terminal shows a shell there with
+# panel sync. Other ssh commands run as usual, and `command ssh` always runs
+# the real ssh. Only in DirHatch's local terminal, and only if ssh is not
+# already a function.
+if [[ -n $DIRHATCH_SSH ]] && (( ! $+functions[ssh] )); then
+  ssh() {
+    emulate -L zsh
+    local -a args=("$@")
+    local dest= user= port= REPLY
+    while (( $# )); do
+      case $1 in
+        -p) (( $# >= 2 )) || break; port=$2; shift 2 ;;
+        -p?*) port=${1#-p}; shift ;;
+        -l) (( $# >= 2 )) || break; user=$2; shift 2 ;;
+        -l?*) user=${1#-l}; shift ;;
+        -*) break ;;
+        *) [[ -z $dest ]] || break; dest=$1; shift ;;
+      esac
+    done
+    if [[ $dest == ssh://* ]]; then
+      dest=${${dest#ssh://}%/}
+      if [[ $dest == *:* ]]; then
+        port=${dest##*:}
+        dest=${dest%:*}
+      fi
+    fi
+    [[ $dest == *@* || -z $user ]] || dest=$user@$dest
+    if (( $# == 0 )) && [[ -t 0 && -t 1 && -n $dest && $dest != -* && $dest != *[:/[:space:]]* ]] &&
+       [[ $port != *[^0-9]* ]]; then
+      dest+=${port:+:$port}
+      __dirhatch_urlencode "$dest"
+      printf '\e]6973;ssh;%s\a' "$REPLY"
+      print -r -- "DirHatch: opening $dest"
+      return 0
+    fi
+    command ssh "${args[@]}"
+  }
+fi

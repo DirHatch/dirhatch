@@ -2,44 +2,117 @@
 
 #pragma once
 
+#include <QHash>
 #include <QMainWindow>
+#include <QSet>
 
+#include <memory>
+
+class QKeyEvent;
+class QSplitter;
+class QStackedWidget;
 class QTimer;
+class QToolButton;
 
 class QLabel;
 class QPushButton;
 
 namespace dirhatch {
 
+class CommandLine;
 class CoreClient;
+class ConnectionManager;
+class DialogPromptHandler;
 class FilePanel;
 class TerminalSession;
 class TerminalWidget;
 
+// The window has two modes; Ctrl+O switches between them (Control+O on
+// macOS).
+//
+// Panels mode: the terminal is hidden and a command line sits under the
+// panels. Arrows, Tab, and Enter on an empty line work in the panels (Home
+// and End too, while the line is empty); Backspace only edits the line;
+// typed text goes to the command line, and Enter runs it in the hidden shell of
+// the active panel's location. If the command still runs after a second
+// (an editor, a password prompt), the terminal opens until it is done.
+// Ctrl+Enter adds the name under the cursor to the line.
+//
+// Terminal mode: the terminal is shown under the panels or, with the button
+// in its corner, in the whole window. Ctrl+` moves between the panels and
+// the terminal.
+//
+// A plain `ssh host` in the local shell opens the server in the active
+// panel, and the terminal shows DirHatch's shell there. `exit` in a
+// server's shell takes the active panel back to the local disk.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
 public:
+    enum class Mode { Panels, Terminal };
     explicit MainWindow(CoreClient *core, QWidget *parent = nullptr);
+    ~MainWindow() override;
 
     FilePanel *leftPanel() const { return m_left; }
     FilePanel *rightPanel() const { return m_right; }
-    TerminalWidget *terminal() const { return m_terminal; }
+    // The terminal shown now: the one for the active panel's location.
+    TerminalWidget *terminal() const;
     TerminalSession *terminalSession() const { return m_terminalSession; }
+    ConnectionManager *connections() const { return m_connections; }
+    CommandLine *commandLine() const { return m_commandLine; }
+
+    Mode mode() const { return m_mode; }
+    void setMode(Mode mode);
+    // Terminal mode: true if the terminal fills the window.
+    bool isTerminalFull() const { return m_terminalFull || m_autoShown; }
+    void setTerminalFull(bool full);
+    QWidget *terminalArea() const { return m_terminalArea; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    void applyLayout();
+    void toggleMode();
+    bool handleCommandLineKey(QKeyEvent *event);
+    void runCommandLine();
+    void updatePrompt();
+    void openServer(const QString &destination);
+    void onShellExited(TerminalSession *session);
     void updateCoreStatus();
     void toggleTerminalFocus();
-    void followTerminal(const QString &path);
+    void followTerminal(TerminalSession *session, const QString &path);
+    TerminalSession *sessionFor(const QString &destination);
+    void showTerminalFor(FilePanel *panel);
     void onPanelFolderOpened(FilePanel *panel);
     void updateSyncStatus();
+    void createMenus();
+    void showConnectDialog();
 
     CoreClient *m_core;
+    ConnectionManager *m_connections;
+    std::unique_ptr<DialogPromptHandler> m_promptHandler;
     FilePanel *m_left;
     FilePanel *m_right;
-    TerminalWidget *m_terminal;
-    TerminalSession *m_terminalSession;
+    // One terminal per location (key: destination, empty for the local
+    // disk). Each keeps its shell running while another is shown.
+    QStackedWidget *m_terminals;
+    QWidget *m_terminalArea;
+    QToolButton *m_fullButton;
+    QSplitter *m_panelsArea;
+    CommandLine *m_commandLine;
+    Mode m_mode = Mode::Panels;
+    bool m_terminalFull = true;
+    // Terminal mode because a command from the command line runs long; it
+    // goes back to panels mode when the command is done.
+    bool m_autoShown = false;
+    QTimer *m_runTimer;
+    // The panel opening a server for `ssh` in the terminal.
+    FilePanel *m_serverPanel = nullptr;
+    QHash<QString, TerminalSession *> m_sessions;
+    QSet<TerminalSession *> m_startedSessions;
+    TerminalSession *m_terminalSession = nullptr; // the one shown
     FilePanel *m_lastPanel;
     QLabel *m_coreStatus;
     QPushButton *m_restartCore;

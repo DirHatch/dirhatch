@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "commandline.h"
+
+#include "keys.h"
+
+#include <QFontDatabase>
+#include <QKeyEvent>
+#include <QPainter>
+
+namespace dirhatch {
+
+namespace {
+
+bool isPrintable(const QString &text)
+{
+    if (text.isEmpty())
+        return false;
+    for (const QChar c : text) {
+        if (!c.isPrint())
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+CommandLine::CommandLine(QWidget *parent)
+    : QWidget(parent)
+{
+    setFocusPolicy(Qt::NoFocus);
+    setCursor(Qt::IBeamCursor);
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setStyleHint(QFont::Monospace);
+    setFont(font);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void CommandLine::setPrompt(const QString &prompt)
+{
+    if (m_prompt == prompt)
+        return;
+    m_prompt = prompt;
+    update();
+}
+
+void CommandLine::insert(const QString &text)
+{
+    QString line = text;
+    line.replace(u'\n', u' ').remove(u'\r');
+    m_text.insert(m_cursor, line);
+    m_cursor += int(line.size());
+    update();
+}
+
+void CommandLine::clear()
+{
+    m_text.clear();
+    m_cursor = 0;
+    update();
+}
+
+bool CommandLine::handleKey(const QKeyEvent *event)
+{
+    const auto mods = event->modifiers() & ~(Qt::KeypadModifier | Qt::GroupSwitchModifier);
+    if (isControlKey(event, Qt::Key_A) && !m_text.isEmpty()) {
+        m_cursor = 0;
+    } else if (isControlKey(event, Qt::Key_E) && !m_text.isEmpty()) {
+        m_cursor = int(m_text.size());
+    } else if (isControlKey(event, Qt::Key_U) && !m_text.isEmpty()) {
+        m_text.remove(0, m_cursor);
+        m_cursor = 0;
+    } else if (mods & (Qt::ControlModifier | Qt::MetaModifier)) {
+        // Shortcuts. Shift and Alt (Option on macOS types characters) pass.
+        return false;
+    } else if (m_text.isEmpty() &&
+               (event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete ||
+                event->key() == Qt::Key_Home || event->key() == Qt::Key_End ||
+                event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+        return false;
+    } else {
+        switch (event->key()) {
+        case Qt::Key_Backspace:
+            if (m_cursor > 0)
+                m_text.remove(--m_cursor, 1);
+            break;
+        case Qt::Key_Delete:
+            m_text.remove(m_cursor, 1);
+            break;
+        case Qt::Key_Left:
+            m_cursor = std::max(0, m_cursor - 1);
+            break;
+        case Qt::Key_Right:
+            m_cursor = std::min(int(m_text.size()), m_cursor + 1);
+            break;
+        case Qt::Key_Home:
+            m_cursor = 0;
+            break;
+        case Qt::Key_End:
+            m_cursor = int(m_text.size());
+            break;
+        default:
+            // Space on an empty line belongs to the panel, like other keys
+            // that type nothing useful there.
+            if (!isPrintable(event->text()) || (m_text.isEmpty() && event->text() == u" "))
+                return false;
+            insert(event->text());
+            return true;
+        }
+    }
+    update();
+    return true;
+}
+
+QSize CommandLine::sizeHint() const
+{
+    return {200, fontMetrics().height() + 8};
+}
+
+void CommandLine::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.fillRect(rect(), palette().color(QPalette::Base));
+    const QFontMetrics metrics = fontMetrics();
+    const int baseline = (height() + metrics.ascent() - metrics.descent()) / 2;
+    int x = 4;
+    painter.setPen(palette().color(QPalette::PlaceholderText));
+    painter.drawText(x, baseline, m_prompt);
+    x += metrics.horizontalAdvance(m_prompt);
+
+    // Keep the cursor visible when the line is longer than the widget.
+    const int before = metrics.horizontalAdvance(m_text.left(m_cursor));
+    const int room = width() - x - 8;
+    const int shift = std::max(0, before - room);
+    painter.setClipRect(x, 0, width() - x, height());
+    painter.setPen(palette().color(QPalette::Text));
+    painter.drawText(x - shift, baseline, m_text);
+
+    const int cursorX = x - shift + before;
+    painter.fillRect(cursorX, (height() - metrics.height()) / 2, 2, metrics.height(),
+                     palette().color(QPalette::Text));
+}
+
+} // namespace dirhatch

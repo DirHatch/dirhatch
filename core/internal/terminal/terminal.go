@@ -41,12 +41,10 @@ type Session struct {
 	manualScript string
 
 	closeOnce sync.Once
-
-	inputMu   sync.Mutex
-	inputCond *sync.Cond
-	input     [][]byte
-	inputDone bool
+	input     *InputQueue
 }
+
+var _ Shell = (*Session)(nil)
 
 // DefaultShell returns the user's shell and its arguments.
 func DefaultShell() (string, []string) {
@@ -80,6 +78,8 @@ func Environment(version string) []string {
 		"COLORTERM=truecolor",
 		"TERM_PROGRAM=DirHatch",
 		"TERM_PROGRAM_VERSION=" + version,
+		// The hooks hand a plain `ssh host` to DirHatch (local terminal only).
+		"DIRHATCH_SSH=1",
 	}
 }
 
@@ -119,6 +119,9 @@ func Start(opts Options) (*Session, error) {
 		p.Close()
 		return nil, err
 	}
+	if up, ok := p.(pty.UnixPty); ok {
+		_ = DisableFlowControl(up.Slave())
+	}
 	cmd := p.Command(program, args...)
 	cmd.Dir = dir
 	cmd.Env = mergeEnv(os.Environ(), env)
@@ -132,10 +135,7 @@ func Start(opts Options) (*Session, error) {
 		_ = up.Slave().Close()
 	}
 
-	s := &Session{pty: p, cmd: cmd, program: program, manualScript: manual}
-	s.inputCond = sync.NewCond(&s.inputMu)
-	go s.writeInput()
-	return s, nil
+	return &Session{pty: p, cmd: cmd, program: program, manualScript: manual, input: NewInputQueue(p)}, nil
 }
 
 // Program returns the program that was started.
@@ -148,32 +148,7 @@ func (s *Session) IntegrationScript() string { return s.manualScript }
 // Write queues input for the shell. It never blocks, and input is written in
 // the order it was queued.
 func (s *Session) Write(data []byte) {
-	s.inputMu.Lock()
-	defer s.inputMu.Unlock()
-	if s.inputDone {
-		return
-	}
-	s.input = append(s.input, append([]byte(nil), data...))
-	s.inputCond.Signal()
-}
-
-func (s *Session) writeInput() {
-	for {
-		s.inputMu.Lock()
-		for len(s.input) == 0 && !s.inputDone {
-			s.inputCond.Wait()
-		}
-		if s.inputDone {
-			s.inputMu.Unlock()
-			return
-		}
-		chunk := s.input[0]
-		s.input = s.input[1:]
-		s.inputMu.Unlock()
-		if _, err := s.pty.Write(chunk); err != nil {
-			return
-		}
-	}
+	s.input.Write(data)
 }
 
 // Resize changes the terminal size.
@@ -236,10 +211,7 @@ func (s *Session) Run(ctx context.Context, output func([]byte)) int {
 
 func (s *Session) close() {
 	s.closeOnce.Do(func() {
-		s.inputMu.Lock()
-		s.inputDone = true
-		s.inputCond.Broadcast()
-		s.inputMu.Unlock()
+		s.input.Close()
 		_ = s.pty.Close()
 	})
 }

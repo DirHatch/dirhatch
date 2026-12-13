@@ -20,7 +20,17 @@ foreach(_test IN ITEMS tst_coreclient tst_directorymodel tst_terminalsession tst
     add_dependencies(${_test} dirhatch-core)
     add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
-set_tests_properties(tst_directorymodel tst_terminalsession tst_mainwindow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Remote panels against the test SSH server.
+qt_add_executable(tst_remote tst_remote.cpp)
+target_compile_options(tst_remote PRIVATE ${DIRHATCH_WARNINGS})
+target_link_libraries(tst_remote PRIVATE dirhatch_desktop Qt6::Test)
+target_compile_definitions(tst_remote PRIVATE
+    DIRHATCH_CORE_PROGRAM="${_core_program}"
+    DIRHATCH_TEST_SSHD="${DIRHATCH_TEST_SSHD}")
+add_dependencies(tst_remote dirhatch-core dirhatch-test-sshd)
+add_test(NAME tst_remote COMMAND tst_remote)
+
+set_tests_properties(tst_directorymodel tst_terminalsession tst_mainwindow tst_remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Benchmarks. Not ctest tests: run them by hand from a release build, for
 # example bench_listing --help.

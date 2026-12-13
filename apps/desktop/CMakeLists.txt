@@ -19,6 +19,10 @@ configure_file(src/buildinfo.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/buildin
 
 # Everything except main(), so tests can link it.
 qt_add_library(dirhatch_desktop STATIC
+    src/commandline.cpp
+    src/commandline.h
+    src/connectionmanager.cpp
+    src/connectionmanager.h
     src/coreclient.cpp
     src/coreclient.h
     src/directorymodel.cpp
@@ -27,6 +31,7 @@ qt_add_library(dirhatch_desktop STATIC
     src/filepanel.h
     src/framing.cpp
     src/framing.h
+    src/keys.h
     src/mainwindow.cpp
     src/mainwindow.h
     src/terminalscreen.cpp

@@ -2,6 +2,7 @@
 
 #include "directorymodel.h"
 
+#include "connectionmanager.h"
 #include "coreclient.h"
 
 #include <QDateTime>
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <utility>
 
 namespace dirhatch {
 
@@ -33,6 +35,8 @@ QString errorText(const ipc::Error &error)
         return DirectoryModel::tr("You do not have permission to open this folder.");
     if (code == QLatin1String("not_a_directory"))
         return DirectoryModel::tr("This is not a folder.");
+    if (code == QLatin1String("connection_lost") || code == QLatin1String("not_connected"))
+        return ConnectionManager::errorText(code, error.message());
     if (code == CoreClient::CodeCoreLost)
         return DirectoryModel::tr("Reading the folder was interrupted.");
     if (code == CoreClient::CodeNotReady)
@@ -42,31 +46,96 @@ QString errorText(const ipc::Error &error)
 
 } // namespace
 
-DirectoryModel::DirectoryModel(CoreClient *core, QObject *parent)
+DirectoryModel::DirectoryModel(CoreClient *core, ConnectionManager *connections, QObject *parent)
     : QAbstractTableModel(parent)
     , m_core(core)
+    , m_connections(connections)
+{}
+
+DirectoryModel::DirectoryModel(CoreClient *core, QObject *parent)
+    : DirectoryModel(core, nullptr, parent)
 {}
 
 DirectoryModel::~DirectoryModel()
 {
     cancelCall();
+    releasePending();
+    if (m_connection && m_connections)
+        m_connections->release(m_connection);
 }
 
 void DirectoryModel::open(const QString &path, const QString &child, const QString &selectName)
 {
+    openAt(m_destination, path, child, selectName);
+}
+
+void DirectoryModel::openAt(const QString &destination, const QString &path, const QString &child,
+                            const QString &selectName)
+{
     cancelCall();
+    releasePending();
+    const quint64 serial = ++m_openSerial;
     m_selectName = selectName;
     m_errorString.clear();
+
+    if (destination.isEmpty()) {
+        startListing({}, 0, path, child);
+        return;
+    }
+    if (!m_connections) {
+        m_errorString = tr("Servers are not available here.");
+        setState(State::Failed);
+        return;
+    }
+    setState(State::Connecting);
+    m_connections->connect(
+        destination, this,
+        [this, serial, destination, path, child](quint64 id, const QString &error) {
+            if (serial != m_openSerial)
+                return;
+            if (!id) {
+                m_errorString = error;
+                setState(State::Failed);
+                return;
+            }
+            m_connections->retain(id);
+            m_pendingConnection = id;
+            startListing(destination, id, path, child);
+        });
+}
+
+void DirectoryModel::startListing(const QString &destination, quint64 connection,
+                                  const QString &path, const QString &child)
+{
+    m_pendingDestination = destination;
     setState(State::Loading);
 
     ipc::ListDirRequest list;
     list.setPath(path);
     list.setChild(child);
+    list.setConnectionId(connection);
     ipc::Request request;
     request.setListDir(list);
     m_call = m_core->call(request);
     connect(m_call, &CoreCall::eventReceived, this, &DirectoryModel::onEvent);
     connect(m_call, &CoreCall::finished, this, &DirectoryModel::onFinished);
+}
+
+void DirectoryModel::releasePending()
+{
+    if (m_pendingConnection && m_connections)
+        m_connections->release(m_pendingConnection);
+    m_pendingConnection = 0;
+}
+
+QString DirectoryModel::displayPath() const
+{
+    if (isLocal())
+        return m_path;
+    // A label with a port (user@host:2222) would be ambiguous in scp style.
+    if (m_label.contains(u':'))
+        return QStringLiteral("ssh://") + m_label + m_path;
+    return m_label + u':' + m_path;
 }
 
 void DirectoryModel::openChild(const QString &name)
@@ -98,8 +167,16 @@ void DirectoryModel::cancelCall()
 void DirectoryModel::onEvent(const ipc::Event &event)
 {
     if (event.hasListDirStarted()) {
+        // The new folder is open: from now on the model is where it is.
+        if (m_connection && m_connections)
+            m_connections->release(m_connection);
+        m_connection = std::exchange(m_pendingConnection, 0);
+        m_destination = m_pendingDestination;
+        m_label = m_connections && m_connection ? m_connections->label(m_connection) : QString();
         beginResetModel();
         m_path = event.listDirStarted().path();
+        if (isLocal())
+            m_lastLocalPath = m_path;
         m_hasParent = event.listDirStarted().hasParent();
         m_entries.clear();
         endResetModel();
@@ -172,6 +249,14 @@ void DirectoryModel::onFinished(const ipc::Response &response)
 {
     m_call = nullptr;
     if (response.hasError()) {
+        const QString code = response.error().code();
+        if (code == QLatin1String("connection_lost") || code == QLatin1String("not_connected")) {
+            if (m_connections) {
+                m_connections->markLost(m_pendingConnection);
+                m_connections->markLost(m_connection);
+            }
+        }
+        releasePending();
         m_errorString = errorText(response.error());
         setState(State::Failed);
         return;

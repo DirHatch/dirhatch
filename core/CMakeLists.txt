@@ -52,6 +52,16 @@ add_custom_target(dirhatch-core ALL
 add_dependencies(dirhatch-core dirhatch)
 
 if(BUILD_TESTING)
+    # Test SSH server for the desktop app's tests. Not shipped.
+    set(DIRHATCH_TEST_SSHD "${CMAKE_CURRENT_BINARY_DIR}/dirhatch-test-sshd${CMAKE_EXECUTABLE_SUFFIX}"
+        CACHE INTERNAL "")
+    add_custom_target(dirhatch-test-sshd
+        COMMAND "${CMAKE_COMMAND}" -E env CGO_ENABLED=0
+                "${GO_EXECUTABLE}" build -o "${DIRHATCH_TEST_SSHD}" ./core/cmd/dirhatch-test-sshd
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        COMMENT "Building test SSH server"
+        VERBATIM)
+
     add_test(NAME go-test
         COMMAND "${GO_EXECUTABLE}" test ./...
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

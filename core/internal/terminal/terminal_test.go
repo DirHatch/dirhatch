@@ -133,6 +133,17 @@ func TestSizeAndResize(t *testing.T) {
 	waitExit(t, done)
 }
 
+func TestCtrlSDoesNotStopOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ConPTY has no flow control")
+	}
+	s, out, done := run(t, context.Background(), shell(`read x; echo "after-$x"`))
+	// With XON/XOFF flow control, Ctrl+S would stop all output here.
+	s.Write([]byte("\x13ok\n"))
+	out.waitFor(t, "after-\x13ok")
+	waitExit(t, done)
+}
+
 func TestStartsInFolderWithEnvironment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell")

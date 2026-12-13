@@ -105,6 +105,9 @@ signals:
     void promptStarted(const QString &options);
     // The shell finished drawing its prompt and waits for input (OSC 133 B).
     void promptReady();
+    // The DirHatch hooks ask to open a server instead of running a plain
+    // `ssh destination` (OSC 6973 "ssh;" + percent-encoded destination).
+    void serverRequested(const QString &destination);
 
 private:
     struct Private;

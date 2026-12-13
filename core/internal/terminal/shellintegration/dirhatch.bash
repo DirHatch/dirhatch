@@ -43,3 +43,42 @@ __dirhatch_prompt() {
 
 # Run last, after anything that rebuilds PS1.
 PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }__dirhatch_prompt"
+
+# A plain `ssh host` (also with -p port or -l user) opens the server in
+# DirHatch: the panel connects, and the terminal shows a shell there with
+# panel sync. Other ssh commands run as usual, and `command ssh` always runs
+# the real ssh. Only in DirHatch's local terminal, and only if ssh is not
+# already a function.
+if [[ -n $DIRHATCH_SSH ]] && ! declare -F ssh >/dev/null; then
+  ssh() {
+    local args=("$@") dest= user= port=
+    while (( $# )); do
+      case $1 in
+        -p) (( $# >= 2 )) || break; port=$2; shift 2 ;;
+        -p?*) port=${1#-p}; shift ;;
+        -l) (( $# >= 2 )) || break; user=$2; shift 2 ;;
+        -l?*) user=${1#-l}; shift ;;
+        -*) break ;;
+        *) [[ -z $dest ]] || break; dest=$1; shift ;;
+      esac
+    done
+    if [[ $dest == ssh://* ]]; then
+      dest=${dest#ssh://}
+      dest=${dest%/}
+      if [[ $dest == *:* ]]; then
+        port=${dest##*:}
+        dest=${dest%:*}
+      fi
+    fi
+    [[ $dest == *@* || -z $user ]] || dest=$user@$dest
+    if (( $# == 0 )) && [[ -t 0 && -t 1 && -n $dest && $dest != -* && $dest != *[:/[:space:]]* ]] &&
+       [[ $port != *[!0-9]* ]]; then
+      dest+=${port:+:$port}
+      __dirhatch_urlencode "$dest"
+      printf '\e]6973;ssh;%s\a' "$__dirhatch_reply"
+      printf 'DirHatch: opening %s\n' "$dest"
+      return 0
+    fi
+    command ssh "${args[@]}"
+  }
+fi

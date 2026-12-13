@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -20,9 +21,9 @@ import (
 //go:embed all:shellintegration
 var scripts embed.FS
 
-// manualScriptName is a script for zsh or bash that the user can load in a
+// ManualScriptName is a script for zsh or bash that the user can load in a
 // shell DirHatch did not start (for example after sudo -s).
-const manualScriptName = "dirhatch-integration.sh"
+const ManualScriptName = "dirhatch-integration.sh"
 
 // integration describes how to start a shell with the DirHatch hooks.
 type integration struct {
@@ -38,15 +39,15 @@ func shellIntegration(program string, args []string) (integration, bool) {
 	if runtime.GOOS == "windows" {
 		return integration{}, false
 	}
-	shell := strings.TrimSuffix(filepath.Base(program), ".exe")
-	if shell != "zsh" && shell != "bash" {
+	if !SupportsIntegration(program) {
 		return integration{}, false
 	}
+	shell := strings.TrimSuffix(filepath.Base(program), ".exe")
 	dir, err := installScripts()
 	if err != nil {
 		return integration{}, false
 	}
-	result := integration{manualScript: filepath.Join(dir, manualScriptName)}
+	result := integration{manualScript: filepath.Join(dir, ManualScriptName)}
 
 	switch shell {
 	case "zsh":
@@ -74,9 +75,10 @@ func shellIntegration(program string, args []string) (integration, bool) {
 	return result, true
 }
 
-// installScripts writes the scripts to a folder named after their content,
-// so different DirHatch versions never mix, and returns the folder.
-func installScripts() (string, error) {
+// IntegrationFiles returns the hook scripts (paths relative to the scripts
+// folder, with "/") and a short hash of their content.
+func IntegrationFiles() (map[string][]byte, string, error) {
+	files := map[string][]byte{}
 	hash := sha256.New()
 	err := fs.WalkDir(scripts, "shellintegration", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -88,8 +90,19 @@ func installScripts() (string, error) {
 		}
 		fmt.Fprintf(hash, "%s\x00%d\x00", name, len(data))
 		hash.Write(data)
+		files[strings.TrimPrefix(name, "shellintegration/")] = data
 		return nil
 	})
+	if err != nil {
+		return nil, "", err
+	}
+	return files, hex.EncodeToString(hash.Sum(nil))[:16], nil
+}
+
+// installScripts writes the scripts to a folder named after their content,
+// so different DirHatch versions never mix, and returns the folder.
+func installScripts() (string, error) {
+	files, hash, err := IntegrationFiles()
 	if err != nil {
 		return "", err
 	}
@@ -98,8 +111,8 @@ func installScripts() (string, error) {
 	if err != nil {
 		base = os.TempDir()
 	}
-	dir := filepath.Join(base, "DirHatch", "shell-integration", hex.EncodeToString(hash.Sum(nil))[:16])
-	if _, err := os.Stat(filepath.Join(dir, manualScriptName)); err == nil {
+	dir := filepath.Join(base, "DirHatch", "shell-integration", hash)
+	if _, err := os.Stat(filepath.Join(dir, ManualScriptName)); err == nil {
 		return dir, nil
 	}
 
@@ -116,29 +129,21 @@ func installScripts() (string, error) {
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		return "", err
 	}
-	err = fs.WalkDir(scripts, "shellintegration", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for name, data := range files {
+		target := filepath.Join(tmp, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return "", err
 		}
-		target := filepath.Join(tmp, filepath.FromSlash(strings.TrimPrefix(name, "shellintegration")))
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			return "", err
 		}
-		data, err := scripts.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
-	if err != nil {
-		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, manualScriptName), []byte(manualScript(dir)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, ManualScriptName), []byte(ManualScript(dir, filepath.Join)), 0o644); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		// Another DirHatch process may have installed the same scripts.
-		if _, statErr := os.Stat(filepath.Join(dir, manualScriptName)); statErr == nil {
+		if _, statErr := os.Stat(filepath.Join(dir, ManualScriptName)); statErr == nil {
 			return dir, nil
 		}
 		return "", err
@@ -146,8 +151,10 @@ func installScripts() (string, error) {
 	return dir, nil
 }
 
-func manualScript(dir string) string {
-	quote := func(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
+// ManualScript returns the script that loads the hooks into a zsh or bash
+// started inside the terminal, for scripts installed in dir. join builds
+// paths (filepath.Join locally, path.Join on a server).
+func ManualScript(dir string, join func(...string) string) string {
 	return fmt.Sprintf(`# DirHatch shell integration for a shell started inside the terminal, for
 # example with sudo -s. Load it with:  . %s
 if [ -n "$ZSH_VERSION" ]; then
@@ -155,6 +162,47 @@ if [ -n "$ZSH_VERSION" ]; then
 elif [ -n "$BASH_VERSION" ]; then
   . %s
 fi
-`, quote(filepath.Join(dir, manualScriptName)),
-		quote(filepath.Join(dir, "dirhatch.zsh")), quote(filepath.Join(dir, "dirhatch.bash")))
+`, ShellQuote(join(dir, ManualScriptName)), ShellQuote(join(dir, "dirhatch.zsh")),
+		ShellQuote(join(dir, "dirhatch.bash")))
+}
+
+// ShellQuote quotes s for a POSIX shell.
+func ShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// RemoteCommand returns the command line that starts shell (the user's
+// login shell on a server) in dir, with the hooks from scriptsDir if it is
+// zsh or bash and scriptsDir is set. It is run by the server with
+// "$SHELL -c". It returns "" for shells that cannot run it (csh, tcsh):
+// start those as a plain login shell instead.
+func RemoteCommand(shell, dir, scriptsDir, version string) string {
+	name := path.Base(shell)
+	switch name {
+	case "csh", "tcsh":
+		return ""
+	}
+	var b strings.Builder
+	if dir != "" {
+		fmt.Fprintf(&b, "cd -- %s 2>/dev/null; ", ShellQuote(dir))
+	}
+	env := fmt.Sprintf("TERM_PROGRAM=DirHatch TERM_PROGRAM_VERSION=%s COLORTERM=truecolor ", ShellQuote(version))
+	switch {
+	case scriptsDir != "" && name == "zsh":
+		b.WriteString(`if [ -n "${ZDOTDIR+x}" ]; then DIRHATCH_USER_ZDOTDIR=$ZDOTDIR; ` +
+			`DIRHATCH_ZDOTDIR_WAS_SET=1; export DIRHATCH_USER_ZDOTDIR DIRHATCH_ZDOTDIR_WAS_SET; fi; `)
+		fmt.Fprintf(&b, "%sZDOTDIR=%s exec %s -l", env, ShellQuote(path.Join(scriptsDir, "zsh")), ShellQuote(shell))
+	case scriptsDir != "" && name == "bash":
+		fmt.Fprintf(&b, "%sDIRHATCH_LOGIN=1 exec %s --init-file %s", env, ShellQuote(shell),
+			ShellQuote(path.Join(scriptsDir, "bash-init.sh")))
+	default:
+		fmt.Fprintf(&b, "%sexec %s -l", env, ShellQuote(shell))
+	}
+	return b.String()
+}
+
+// SupportsIntegration reports whether the hooks work in shell.
+func SupportsIntegration(shell string) bool {
+	name := strings.TrimSuffix(path.Base(strings.ReplaceAll(shell, `\`, "/")), ".exe")
+	return name == "zsh" || name == "bash"
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/DirHatch/dirhatch/core/internal/ipcpb"
 	"github.com/DirHatch/dirhatch/core/internal/localfs"
+	"github.com/DirHatch/dirhatch/core/internal/remote"
 	"github.com/DirHatch/dirhatch/core/internal/terminal"
 )
 
@@ -17,16 +18,37 @@ const CodeTerminalStartFailed = "terminal_start_failed"
 
 func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.TerminalOpenRequest,
 	emit func(*ipcpb.Event)) *ipcpb.Response {
-	session, err := terminal.Start(terminal.Options{
-		Dir:  req.GetCwd(),
-		Env:  terminal.Environment(s.version),
-		Cols: int(req.GetCols()),
-		Rows: int(req.GetRows()),
+	var session terminal.Shell
+	var conn *remote.Connection
+	if id := req.GetConnectionId(); id != 0 {
+		var err error
+		if conn, err = s.connection(id); err != nil {
+			return remoteError(err)
+		}
+		shell, err := conn.OpenTerminal(ctx, remote.TerminalOptions{
+			Dir:         req.GetCwd(),
+			Cols:        int(req.GetCols()),
+			Rows:        int(req.GetRows()),
+			Integration: true,
+			Version:     s.version,
+		})
+		if err != nil {
+			return remoteError(err)
+		}
+		session = shell
+	} else {
+		local, err := terminal.Start(terminal.Options{
+			Dir:  req.GetCwd(),
+			Env:  terminal.Environment(s.version),
+			Cols: int(req.GetCols()),
+			Rows: int(req.GetRows()),
 
-		ShellIntegration: true,
-	})
-	if err != nil {
-		return errorResponse(CodeTerminalStartFailed, err.Error())
+			ShellIntegration: true,
+		})
+		if err != nil {
+			return errorResponse(CodeTerminalStartFailed, err.Error())
+		}
+		session = local
 	}
 
 	s.mu.Lock()
@@ -57,12 +79,17 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 	finished = true
 	outMu.Unlock()
 
+	if conn != nil && conn.Lost() && ctx.Err() == nil {
+		return errorResponse(remote.CodeConnectionLost,
+			fmt.Sprintf("the connection to %s was lost", conn.Target.Label()))
+	}
+
 	return &ipcpb.Response{Body: &ipcpb.Response_TerminalExited{TerminalExited: &ipcpb.TerminalExited{
 		ExitCode: int32(code),
 	}}}
 }
 
-func (s *Server) terminalSession(id uint64) (*terminal.Session, *ipcpb.Response) {
+func (s *Server) terminalSession(id uint64) (terminal.Shell, *ipcpb.Response) {
 	s.mu.Lock()
 	session := s.terminals[id]
 	s.mu.Unlock()

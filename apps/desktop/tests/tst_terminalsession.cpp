@@ -81,6 +81,32 @@ private slots:
         QCOMPARE(running.count(), 4);
     }
 
+    void commandWaitsForTheFirstPrompt()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Prompt marks need zsh or bash");
+#endif
+        QTemporaryDir folder;
+        const QString base = canonical(folder.path());
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&m_core, &widget);
+        // Run it the moment the shell has started, before its first prompt.
+        bool sent = false;
+        TerminalSession::RunResult result = TerminalSession::RunResult::Busy;
+        connect(&session, &TerminalSession::syncStateChanged, &session, [&] {
+            if (!sent && session.syncState() == TerminalSession::SyncState::Waiting) {
+                sent = true;
+                result = session.runCommand(QStringLiteral("touch made-at-start"));
+            }
+        });
+        session.start(base);
+        QTRY_VERIFY_WITH_TIMEOUT(sent, 15s);
+        QCOMPARE(result, TerminalSession::RunResult::Started);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(base + QStringLiteral("/made-at-start")), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(!session.isCommandRunning(), 15s);
+    }
+
     void followsFoldersBothWays()
     {
 #ifdef Q_OS_WIN

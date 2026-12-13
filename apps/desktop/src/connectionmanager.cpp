@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "connectionmanager.h"
+
+#include "coreclient.h"
+
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QTimer>
+
+namespace dirhatch {
+
+DialogPromptHandler::DialogPromptHandler(QWidget *parent)
+    : m_parent(parent)
+{}
+
+void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
+                              std::function<void(std::optional<QString>)> reply)
+{
+    // Show the dialog from the event loop, not from inside the code that
+    // reads messages from the core.
+    QTimer::singleShot(0, m_parent, [parent = m_parent, prompt, reply = std::move(reply)] {
+        if (prompt.kind() == ipc::ConnectPrompt::Kind::KIND_HOST_KEY) {
+            const auto answer = QMessageBox::question(
+                parent, QObject::tr("New server key"),
+                QObject::tr("%1\n\nDirHatch has not connected to %2 before. Check that the key "
+                            "fingerprint above is the server's before you trust it.\n\n"
+                            "Trust this server and add its key to known_hosts?")
+                    .arg(prompt.message(), prompt.host()),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+            reply(answer == QMessageBox::Yes ? std::optional<QString>(QStringLiteral("yes"))
+                                             : std::nullopt);
+            return;
+        }
+        QString title;
+        switch (prompt.kind()) {
+        case ipc::ConnectPrompt::Kind::KIND_PASSWORD:
+            title = QObject::tr("Password");
+            break;
+        case ipc::ConnectPrompt::Kind::KIND_PASSPHRASE:
+            title = QObject::tr("Key passphrase");
+            break;
+        default:
+            title = QObject::tr("Sign in to %1").arg(prompt.host());
+            break;
+        }
+        bool ok = false;
+        const QString text =
+            QInputDialog::getText(parent, title, prompt.message(),
+                                  prompt.echo() ? QLineEdit::Normal : QLineEdit::Password, {}, &ok);
+        reply(ok ? std::optional<QString>(text) : std::nullopt);
+    });
+}
+
+ConnectionManager::ConnectionManager(CoreClient *core, QObject *parent)
+    : QObject(parent)
+    , m_core(core)
+{
+    // A new core knows nothing about the old one's connections.
+    QObject::connect(core, &CoreClient::stateChanged, this, [this](CoreClient::State state) {
+        if (state != CoreClient::State::Ready)
+            forgetAll();
+    });
+}
+
+ConnectionManager::~ConnectionManager()
+{
+    for (const QPointer<CoreCall> &call : std::as_const(m_connecting)) {
+        if (call)
+            call->cancel();
+    }
+}
+
+quint64 ConnectionManager::openConnection(const QString &destination) const
+{
+    for (const Connection &c : m_connections) {
+        if (c.destination == destination && !c.lost)
+            return c.id;
+    }
+    return 0;
+}
+
+QString ConnectionManager::label(quint64 id) const
+{
+    return m_connections.value(id).label;
+}
+
+QString ConnectionManager::home(quint64 id) const
+{
+    return m_connections.value(id).home;
+}
+
+void ConnectionManager::connect(const QString &destination, QObject *context, Done done)
+{
+    if (const quint64 id = openConnection(destination)) {
+        QTimer::singleShot(0, context, [done = std::move(done), id] { done(id, {}); });
+        return;
+    }
+    m_waiting[destination].push_back(Waiter{context, std::move(done)});
+    if (m_connecting.contains(destination))
+        return;
+
+    ipc::ConnectRequest connect;
+    connect.setDestination(destination);
+    ipc::Request request;
+    request.setConnect(connect);
+    CoreCall *call = m_core->call(request);
+    m_connecting.insert(destination, call);
+    const quint64 connectId = call->id();
+
+    QObject::connect(call, &CoreCall::eventReceived, this,
+                     [this, connectId](const ipc::Event &event) {
+                         if (!event.hasConnectPrompt())
+                             return;
+                         const ipc::ConnectPrompt prompt = event.connectPrompt();
+                         const quint32 promptId = prompt.promptId();
+                         if (!m_prompts) {
+                             answer(connectId, promptId, std::nullopt);
+                             return;
+                         }
+                         m_prompts->ask(prompt, [self = QPointer(this), connectId,
+                                                 promptId](std::optional<QString> reply) {
+                             if (self)
+                                 self->answer(connectId, promptId, reply);
+                         });
+                     });
+    QObject::connect(
+        call, &CoreCall::finished, this, [this, destination](const ipc::Response &response) {
+            m_connecting.remove(destination);
+            if (response.hasConnect()) {
+                const ipc::ConnectResponse &r = response.connect();
+                const quint64 id = r.connectionId();
+                m_connections.insert(id,
+                                     Connection{id, destination, r.label(), r.home(), 0, false});
+                finishConnect(destination, id, {});
+            } else if (response.hasError()) {
+                finishConnect(destination, 0,
+                              errorText(response.error().code(), response.error().message()));
+            } else {
+                finishConnect(destination, 0, tr("Unexpected answer from the core."));
+            }
+        });
+}
+
+void ConnectionManager::answer(quint64 connectId, quint32 promptId,
+                               const std::optional<QString> &answer)
+{
+    ipc::ConnectAnswerRequest reply;
+    reply.setConnectId(connectId);
+    reply.setPromptId(promptId);
+    reply.setAnswer(answer.value_or(QString()));
+    reply.setCancel(!answer.has_value());
+    ipc::Request request;
+    request.setConnectAnswer(reply);
+    m_core->call(request);
+}
+
+void ConnectionManager::finishConnect(const QString &destination, quint64 id, const QString &error)
+{
+    const std::vector<Waiter> waiters = m_waiting.take(destination);
+    for (const Waiter &w : waiters) {
+        if (w.context)
+            w.done(id, error);
+    }
+    // Nobody used the new connection.
+    if (id && m_connections.value(id).users == 0)
+        close(id);
+}
+
+void ConnectionManager::retain(quint64 id)
+{
+    if (m_connections.contains(id))
+        ++m_connections[id].users;
+}
+
+void ConnectionManager::release(quint64 id)
+{
+    if (!m_connections.contains(id))
+        return;
+    if (--m_connections[id].users <= 0)
+        close(id);
+}
+
+void ConnectionManager::markLost(quint64 id)
+{
+    if (m_connections.contains(id))
+        m_connections[id].lost = true;
+}
+
+void ConnectionManager::close(quint64 id)
+{
+    m_connections.remove(id);
+    ipc::DisconnectRequest disconnect;
+    disconnect.setConnectionId(id);
+    ipc::Request request;
+    request.setDisconnect(disconnect);
+    m_core->call(request);
+}
+
+void ConnectionManager::forgetAll()
+{
+    m_connections.clear();
+}
+
+void ConnectionManager::listHosts(QObject *context, std::function<void(const QStringList &)> done)
+{
+    ipc::Request request;
+    request.setListSshHosts(ipc::ListSshHostsRequest());
+    CoreCall *call = m_core->call(request);
+    QObject::connect(call, &CoreCall::finished, context,
+                     [done = std::move(done)](const ipc::Response &response) {
+                         done(response.hasListSshHosts() ? response.listSshHosts().hosts()
+                                                         : QStringList());
+                     });
+}
+
+QString ConnectionManager::errorText(const QString &code, const QString &message)
+{
+    if (code == QLatin1String("auth_failed"))
+        return tr("Could not sign in: %1").arg(message);
+    if (code == QLatin1String("host_key_changed"))
+        return tr("The server's key has changed, so DirHatch did not connect: someone may be "
+                  "pretending to be the server. If the server was reinstalled, remove the old key "
+                  "with \"ssh-keygen -R <host>\" and try again. Details: %1")
+            .arg(message);
+    if (code == QLatin1String("host_key_revoked"))
+        return tr("The server's key is revoked, so DirHatch did not connect.");
+    if (code == QLatin1String("host_key_unknown"))
+        return tr("The server is not in known_hosts and StrictHostKeyChecking is on.");
+    if (code == QLatin1String("host_key_rejected") || code == QLatin1String("cancelled"))
+        return tr("Connecting was cancelled.");
+    if (code == QLatin1String("connection_lost") || code == QLatin1String("not_connected"))
+        return tr("The connection to the server was lost. Press Ctrl+R to reconnect.");
+    if (code == CoreClient::CodeCoreLost)
+        return tr("Connecting was interrupted.");
+    if (code == CoreClient::CodeNotReady)
+        return tr("The core is not ready.");
+    return tr("Could not connect: %1").arg(message);
+}
+
+} // namespace dirhatch

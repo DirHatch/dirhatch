@@ -235,11 +235,11 @@ struct TerminalScreen::Private
         return 1;
     }
 
-    // OSC sequences libvterm does not handle itself: 7 (current folder) and
-    // 133 (prompt marks).
+    // OSC sequences libvterm does not handle itself: 7 (current folder), 133
+    // (prompt marks), and 6973 (DirHatch's own, from its shell hooks).
     static int onOsc(int command, VTermStringFragment frag, void *user)
     {
-        if (command != 7 && command != 133)
+        if (command != 7 && command != 133 && command != 6973)
             return 0;
         auto *d = static_cast<Private *>(user);
         if (frag.initial)
@@ -253,6 +253,10 @@ struct TerminalScreen::Private
             const QUrl url(QString::fromUtf8(d->oscBuffer), QUrl::StrictMode);
             if (url.isValid() && url.scheme() == QLatin1String("file") && !url.path().isEmpty())
                 emit d->q->directoryReported(url.host(), url.path(QUrl::FullyDecoded));
+        } else if (command == 6973) {
+            if (d->oscBuffer.startsWith("ssh;") && d->oscBuffer.size() > 4)
+                emit d->q->serverRequested(
+                    QUrl::fromPercentEncoding(d->oscBuffer.mid(4)).trimmed());
         } else if (d->oscBuffer.startsWith('A')) {
             emit d->q->promptStarted(QString::fromUtf8(d->oscBuffer.mid(2)));
         } else if (d->oscBuffer.startsWith('B')) {

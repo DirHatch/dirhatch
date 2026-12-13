@@ -160,6 +160,11 @@ private slots:
 
         screen.write("\x1b]133;A;dirhatch=zle\x07");
         QCOMPARE(started.last().first().toString(), "dirhatch=zle");
+
+        QSignalSpy server(&screen, &TerminalScreen::serverRequested);
+        screen.write("\x1b]6973;ssh;bob%40example.org%3A2222\x07\x1b]6973;other\x07");
+        QCOMPARE(server.count(), 1);
+        QCOMPARE(server.first().first().toString(), "bob@example.org:2222");
     }
 
     void eraseLinesMovesTheRestUp()

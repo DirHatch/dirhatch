@@ -75,7 +75,7 @@ int main(int argc, char *argv[])
     core.start();
     waitUntil([&] { return core.state() == CoreClient::State::Ready; });
 
-    FilePanel panel(&core);
+    FilePanel panel(&core, nullptr);
     panel.resize(900, 700);
     panel.show();
     DirectoryModel *model = panel.model();

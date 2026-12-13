@@ -86,6 +86,63 @@ func (DirEntry_Type) EnumDescriptor() ([]byte, []int) {
 	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{13, 0}
 }
 
+type ConnectPrompt_Kind int32
+
+const (
+	ConnectPrompt_KIND_UNSPECIFIED          ConnectPrompt_Kind = 0
+	ConnectPrompt_KIND_PASSWORD             ConnectPrompt_Kind = 1
+	ConnectPrompt_KIND_PASSPHRASE           ConnectPrompt_Kind = 2
+	ConnectPrompt_KIND_KEYBOARD_INTERACTIVE ConnectPrompt_Kind = 3
+	// Trust a new host key: answer "yes" to accept. A changed key is never
+	// asked about; the connection fails with "host_key_changed".
+	ConnectPrompt_KIND_HOST_KEY ConnectPrompt_Kind = 4
+)
+
+// Enum value maps for ConnectPrompt_Kind.
+var (
+	ConnectPrompt_Kind_name = map[int32]string{
+		0: "KIND_UNSPECIFIED",
+		1: "KIND_PASSWORD",
+		2: "KIND_PASSPHRASE",
+		3: "KIND_KEYBOARD_INTERACTIVE",
+		4: "KIND_HOST_KEY",
+	}
+	ConnectPrompt_Kind_value = map[string]int32{
+		"KIND_UNSPECIFIED":          0,
+		"KIND_PASSWORD":             1,
+		"KIND_PASSPHRASE":           2,
+		"KIND_KEYBOARD_INTERACTIVE": 3,
+		"KIND_HOST_KEY":             4,
+	}
+)
+
+func (x ConnectPrompt_Kind) Enum() *ConnectPrompt_Kind {
+	p := new(ConnectPrompt_Kind)
+	*p = x
+	return p
+}
+
+func (x ConnectPrompt_Kind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ConnectPrompt_Kind) Descriptor() protoreflect.EnumDescriptor {
+	return file_dirhatch_ipc_ipc_proto_enumTypes[1].Descriptor()
+}
+
+func (ConnectPrompt_Kind) Type() protoreflect.EnumType {
+	return &file_dirhatch_ipc_ipc_proto_enumTypes[1]
+}
+
+func (x ConnectPrompt_Kind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ConnectPrompt_Kind.Descriptor instead.
+func (ConnectPrompt_Kind) EnumDescriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{22, 0}
+}
+
 // Envelope wraps every message sent in either direction.
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -222,6 +279,10 @@ type Request struct {
 	//	*Request_TerminalOpen
 	//	*Request_TerminalInput
 	//	*Request_TerminalResize
+	//	*Request_Connect
+	//	*Request_ConnectAnswer
+	//	*Request_Disconnect
+	//	*Request_ListSshHosts
 	Body          isRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -318,6 +379,42 @@ func (x *Request) GetTerminalResize() *TerminalResizeRequest {
 	return nil
 }
 
+func (x *Request) GetConnect() *ConnectRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_Connect); ok {
+			return x.Connect
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetConnectAnswer() *ConnectAnswerRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_ConnectAnswer); ok {
+			return x.ConnectAnswer
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetDisconnect() *DisconnectRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_Disconnect); ok {
+			return x.Disconnect
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetListSshHosts() *ListSshHostsRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_ListSshHosts); ok {
+			return x.ListSshHosts
+		}
+	}
+	return nil
+}
+
 type isRequest_Body interface {
 	isRequest_Body()
 }
@@ -346,6 +443,22 @@ type Request_TerminalResize struct {
 	TerminalResize *TerminalResizeRequest `protobuf:"bytes,6,opt,name=terminal_resize,json=terminalResize,proto3,oneof"`
 }
 
+type Request_Connect struct {
+	Connect *ConnectRequest `protobuf:"bytes,7,opt,name=connect,proto3,oneof"`
+}
+
+type Request_ConnectAnswer struct {
+	ConnectAnswer *ConnectAnswerRequest `protobuf:"bytes,8,opt,name=connect_answer,json=connectAnswer,proto3,oneof"`
+}
+
+type Request_Disconnect struct {
+	Disconnect *DisconnectRequest `protobuf:"bytes,9,opt,name=disconnect,proto3,oneof"`
+}
+
+type Request_ListSshHosts struct {
+	ListSshHosts *ListSshHostsRequest `protobuf:"bytes,10,opt,name=list_ssh_hosts,json=listSshHosts,proto3,oneof"`
+}
+
 func (*Request_Hello) isRequest_Body() {}
 
 func (*Request_Ping) isRequest_Body() {}
@@ -358,6 +471,14 @@ func (*Request_TerminalInput) isRequest_Body() {}
 
 func (*Request_TerminalResize) isRequest_Body() {}
 
+func (*Request_Connect) isRequest_Body() {}
+
+func (*Request_ConnectAnswer) isRequest_Body() {}
+
+func (*Request_Disconnect) isRequest_Body() {}
+
+func (*Request_ListSshHosts) isRequest_Body() {}
+
 // Event is sent by the core while a request runs, before its response.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -367,6 +488,7 @@ type Event struct {
 	//	*Event_ListDirPage
 	//	*Event_TerminalStarted
 	//	*Event_TerminalOutput
+	//	*Event_ConnectPrompt
 	Body          isEvent_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -445,6 +567,15 @@ func (x *Event) GetTerminalOutput() *TerminalOutput {
 	return nil
 }
 
+func (x *Event) GetConnectPrompt() *ConnectPrompt {
+	if x != nil {
+		if x, ok := x.Body.(*Event_ConnectPrompt); ok {
+			return x.ConnectPrompt
+		}
+	}
+	return nil
+}
+
 type isEvent_Body interface {
 	isEvent_Body()
 }
@@ -465,6 +596,10 @@ type Event_TerminalOutput struct {
 	TerminalOutput *TerminalOutput `protobuf:"bytes,4,opt,name=terminal_output,json=terminalOutput,proto3,oneof"`
 }
 
+type Event_ConnectPrompt struct {
+	ConnectPrompt *ConnectPrompt `protobuf:"bytes,5,opt,name=connect_prompt,json=connectPrompt,proto3,oneof"`
+}
+
 func (*Event_ListDirStarted) isEvent_Body() {}
 
 func (*Event_ListDirPage) isEvent_Body() {}
@@ -472,6 +607,8 @@ func (*Event_ListDirPage) isEvent_Body() {}
 func (*Event_TerminalStarted) isEvent_Body() {}
 
 func (*Event_TerminalOutput) isEvent_Body() {}
+
+func (*Event_ConnectPrompt) isEvent_Body() {}
 
 // Response is sent by the core, exactly once per request, after all of the
 // request's events.
@@ -484,6 +621,9 @@ type Response struct {
 	//	*Response_ListDir
 	//	*Response_TerminalExited
 	//	*Response_TerminalAck
+	//	*Response_Connect
+	//	*Response_ListSshHosts
+	//	*Response_Ack
 	//	*Response_Error
 	Body          isResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
@@ -572,6 +712,33 @@ func (x *Response) GetTerminalAck() *TerminalAck {
 	return nil
 }
 
+func (x *Response) GetConnect() *ConnectResponse {
+	if x != nil {
+		if x, ok := x.Body.(*Response_Connect); ok {
+			return x.Connect
+		}
+	}
+	return nil
+}
+
+func (x *Response) GetListSshHosts() *ListSshHostsResponse {
+	if x != nil {
+		if x, ok := x.Body.(*Response_ListSshHosts); ok {
+			return x.ListSshHosts
+		}
+	}
+	return nil
+}
+
+func (x *Response) GetAck() *Ack {
+	if x != nil {
+		if x, ok := x.Body.(*Response_Ack); ok {
+			return x.Ack
+		}
+	}
+	return nil
+}
+
 func (x *Response) GetError() *Error {
 	if x != nil {
 		if x, ok := x.Body.(*Response_Error); ok {
@@ -605,6 +772,18 @@ type Response_TerminalAck struct {
 	TerminalAck *TerminalAck `protobuf:"bytes,5,opt,name=terminal_ack,json=terminalAck,proto3,oneof"`
 }
 
+type Response_Connect struct {
+	Connect *ConnectResponse `protobuf:"bytes,6,opt,name=connect,proto3,oneof"`
+}
+
+type Response_ListSshHosts struct {
+	ListSshHosts *ListSshHostsResponse `protobuf:"bytes,7,opt,name=list_ssh_hosts,json=listSshHosts,proto3,oneof"`
+}
+
+type Response_Ack struct {
+	Ack *Ack `protobuf:"bytes,8,opt,name=ack,proto3,oneof"`
+}
+
 type Response_Error struct {
 	Error *Error `protobuf:"bytes,15,opt,name=error,proto3,oneof"`
 }
@@ -618,6 +797,12 @@ func (*Response_ListDir) isResponse_Body() {}
 func (*Response_TerminalExited) isResponse_Body() {}
 
 func (*Response_TerminalAck) isResponse_Body() {}
+
+func (*Response_Connect) isResponse_Body() {}
+
+func (*Response_ListSshHosts) isResponse_Body() {}
+
+func (*Response_Ack) isResponse_Body() {}
 
 func (*Response_Error) isResponse_Body() {}
 
@@ -834,9 +1019,12 @@ func (*PingResponse) Descriptor() ([]byte, []int) {
 // child "" for `path` itself and ".." for its parent. An empty path means
 // the user's home folder.
 type ListDirRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Child         string                 `protobuf:"bytes,2,opt,name=child,proto3" json:"child,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Child string                 `protobuf:"bytes,2,opt,name=child,proto3" json:"child,omitempty"`
+	// Connection from ConnectResponse, or 0 for the local disk. Paths on a
+	// server always use "/".
+	ConnectionId  uint64 `protobuf:"varint,3,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -883,6 +1071,13 @@ func (x *ListDirRequest) GetChild() string {
 		return x.Child
 	}
 	return ""
+}
+
+func (x *ListDirRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
 }
 
 // ListDirStarted is the first event. It is sent once the folder is open.
@@ -1125,9 +1320,13 @@ func (x *DirEntry) GetPermissions() uint32 {
 type TerminalOpenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Folder to start in. Empty means the home folder.
-	Cwd           string `protobuf:"bytes,1,opt,name=cwd,proto3" json:"cwd,omitempty"`
-	Cols          uint32 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
-	Rows          uint32 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	Cwd  string `protobuf:"bytes,1,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Cols uint32 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows uint32 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	// Connection from ConnectResponse to start the user's login shell on that
+	// server, or 0 for a local shell. If the connection is lost, the request
+	// ends with the error "connection_lost".
+	ConnectionId  uint64 `protobuf:"varint,4,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1179,6 +1378,13 @@ func (x *TerminalOpenRequest) GetCols() uint32 {
 func (x *TerminalOpenRequest) GetRows() uint32 {
 	if x != nil {
 		return x.Rows
+	}
+	return 0
+}
+
+func (x *TerminalOpenRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
 	}
 	return 0
 }
@@ -1481,6 +1687,447 @@ func (*TerminalAck) Descriptor() ([]byte, []int) {
 	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{20}
 }
 
+// ConnectRequest opens an SSH connection, using ~/.ssh/config and
+// known_hosts like the ssh command. While it runs, the core may send
+// ConnectPrompt events; answer each with ConnectAnswerRequest. Cancel the
+// request to stop connecting.
+type ConnectRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "alias", "user@host", "user@host:port", or "ssh://user@host:port".
+	Destination   string `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectRequest) Reset() {
+	*x = ConnectRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectRequest) ProtoMessage() {}
+
+func (x *ConnectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectRequest.ProtoReflect.Descriptor instead.
+func (*ConnectRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ConnectRequest) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+// ConnectPrompt asks the user for something the connection needs.
+type ConnectPrompt struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	PromptId uint32                 `protobuf:"varint,1,opt,name=prompt_id,json=promptId,proto3" json:"prompt_id,omitempty"`
+	Kind     ConnectPrompt_Kind     `protobuf:"varint,2,opt,name=kind,proto3,enum=dirhatch.ipc.ConnectPrompt_Kind" json:"kind,omitempty"`
+	// user@host of the server that asks (a jump host or the target).
+	Host    string `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
+	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// True if the answer may be shown while typed.
+	Echo          bool   `protobuf:"varint,5,opt,name=echo,proto3" json:"echo,omitempty"`
+	KeyType       string `protobuf:"bytes,6,opt,name=key_type,json=keyType,proto3" json:"key_type,omitempty"`
+	Fingerprint   string `protobuf:"bytes,7,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectPrompt) Reset() {
+	*x = ConnectPrompt{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectPrompt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectPrompt) ProtoMessage() {}
+
+func (x *ConnectPrompt) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectPrompt.ProtoReflect.Descriptor instead.
+func (*ConnectPrompt) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ConnectPrompt) GetPromptId() uint32 {
+	if x != nil {
+		return x.PromptId
+	}
+	return 0
+}
+
+func (x *ConnectPrompt) GetKind() ConnectPrompt_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return ConnectPrompt_KIND_UNSPECIFIED
+}
+
+func (x *ConnectPrompt) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *ConnectPrompt) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ConnectPrompt) GetEcho() bool {
+	if x != nil {
+		return x.Echo
+	}
+	return false
+}
+
+func (x *ConnectPrompt) GetKeyType() string {
+	if x != nil {
+		return x.KeyType
+	}
+	return ""
+}
+
+func (x *ConnectPrompt) GetFingerprint() string {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return ""
+}
+
+// ConnectAnswerRequest answers a ConnectPrompt. The answer is a secret: the
+// core never logs or stores it.
+type ConnectAnswerRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the ConnectRequest.
+	ConnectId uint64 `protobuf:"varint,1,opt,name=connect_id,json=connectId,proto3" json:"connect_id,omitempty"`
+	PromptId  uint32 `protobuf:"varint,2,opt,name=prompt_id,json=promptId,proto3" json:"prompt_id,omitempty"`
+	Answer    string `protobuf:"bytes,3,opt,name=answer,proto3" json:"answer,omitempty"`
+	// The user cancelled: stop connecting.
+	Cancel        bool `protobuf:"varint,4,opt,name=cancel,proto3" json:"cancel,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectAnswerRequest) Reset() {
+	*x = ConnectAnswerRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectAnswerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectAnswerRequest) ProtoMessage() {}
+
+func (x *ConnectAnswerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectAnswerRequest.ProtoReflect.Descriptor instead.
+func (*ConnectAnswerRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ConnectAnswerRequest) GetConnectId() uint64 {
+	if x != nil {
+		return x.ConnectId
+	}
+	return 0
+}
+
+func (x *ConnectAnswerRequest) GetPromptId() uint32 {
+	if x != nil {
+		return x.PromptId
+	}
+	return 0
+}
+
+func (x *ConnectAnswerRequest) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
+func (x *ConnectAnswerRequest) GetCancel() bool {
+	if x != nil {
+		return x.Cancel
+	}
+	return false
+}
+
+type ConnectResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Use in ListDirRequest and DisconnectRequest. Equals the ConnectRequest ID.
+	ConnectionId uint64 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	// user@host, with :port if not 22.
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// Folder the server starts in, usually the user's home.
+	Home          string `protobuf:"bytes,3,opt,name=home,proto3" json:"home,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectResponse) Reset() {
+	*x = ConnectResponse{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectResponse) ProtoMessage() {}
+
+func (x *ConnectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectResponse.ProtoReflect.Descriptor instead.
+func (*ConnectResponse) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ConnectResponse) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *ConnectResponse) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ConnectResponse) GetHome() string {
+	if x != nil {
+		return x.Home
+	}
+	return ""
+}
+
+type DisconnectRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DisconnectRequest) Reset() {
+	*x = DisconnectRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DisconnectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DisconnectRequest) ProtoMessage() {}
+
+func (x *DisconnectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DisconnectRequest.ProtoReflect.Descriptor instead.
+func (*DisconnectRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *DisconnectRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+// ListSshHostsRequest lists the host names in ~/.ssh/config.
+type ListSshHostsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSshHostsRequest) Reset() {
+	*x = ListSshHostsRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSshHostsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSshHostsRequest) ProtoMessage() {}
+
+func (x *ListSshHostsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSshHostsRequest.ProtoReflect.Descriptor instead.
+func (*ListSshHostsRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{26}
+}
+
+type ListSshHostsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hosts         []string               `protobuf:"bytes,1,rep,name=hosts,proto3" json:"hosts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSshHostsResponse) Reset() {
+	*x = ListSshHostsResponse{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSshHostsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSshHostsResponse) ProtoMessage() {}
+
+func (x *ListSshHostsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSshHostsResponse.ProtoReflect.Descriptor instead.
+func (*ListSshHostsResponse) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ListSshHostsResponse) GetHosts() []string {
+	if x != nil {
+		return x.Hosts
+	}
+	return nil
+}
+
+// Ack answers requests that return nothing.
+type Ack struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Ack) Reset() {
+	*x = Ack{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Ack) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Ack) ProtoMessage() {}
+
+func (x *Ack) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Ack.ProtoReflect.Descriptor instead.
+func (*Ack) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{28}
+}
+
 type Error struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable machine-readable code, for example "not_found".
@@ -1493,7 +2140,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[21]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1505,7 +2152,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[21]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1518,7 +2165,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{21}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Error) GetCode() string {
@@ -1546,27 +2193,38 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bresponse\x18\x03 \x01(\v2\x16.dirhatch.ipc.ResponseH\x00R\bresponse\x12.\n" +
 	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancel\x12+\n" +
 	"\x05event\x18\x05 \x01(\v2\x13.dirhatch.ipc.EventH\x00R\x05eventB\x06\n" +
-	"\x04kind\"\x98\x03\n" +
+	"\x04kind\"\xad\x05\n" +
 	"\aRequest\x122\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1a.dirhatch.ipc.HelloRequestH\x00R\x05hello\x12/\n" +
 	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04ping\x129\n" +
 	"\blist_dir\x18\x03 \x01(\v2\x1c.dirhatch.ipc.ListDirRequestH\x00R\alistDir\x12H\n" +
 	"\rterminal_open\x18\x04 \x01(\v2!.dirhatch.ipc.TerminalOpenRequestH\x00R\fterminalOpen\x12K\n" +
 	"\x0eterminal_input\x18\x05 \x01(\v2\".dirhatch.ipc.TerminalInputRequestH\x00R\rterminalInput\x12N\n" +
-	"\x0fterminal_resize\x18\x06 \x01(\v2#.dirhatch.ipc.TerminalResizeRequestH\x00R\x0eterminalResizeB\x06\n" +
-	"\x04body\"\xaf\x02\n" +
+	"\x0fterminal_resize\x18\x06 \x01(\v2#.dirhatch.ipc.TerminalResizeRequestH\x00R\x0eterminalResize\x128\n" +
+	"\aconnect\x18\a \x01(\v2\x1c.dirhatch.ipc.ConnectRequestH\x00R\aconnect\x12K\n" +
+	"\x0econnect_answer\x18\b \x01(\v2\".dirhatch.ipc.ConnectAnswerRequestH\x00R\rconnectAnswer\x12A\n" +
+	"\n" +
+	"disconnect\x18\t \x01(\v2\x1f.dirhatch.ipc.DisconnectRequestH\x00R\n" +
+	"disconnect\x12I\n" +
+	"\x0elist_ssh_hosts\x18\n" +
+	" \x01(\v2!.dirhatch.ipc.ListSshHostsRequestH\x00R\flistSshHostsB\x06\n" +
+	"\x04body\"\xf5\x02\n" +
 	"\x05Event\x12H\n" +
 	"\x10list_dir_started\x18\x01 \x01(\v2\x1c.dirhatch.ipc.ListDirStartedH\x00R\x0elistDirStarted\x12?\n" +
 	"\rlist_dir_page\x18\x02 \x01(\v2\x19.dirhatch.ipc.ListDirPageH\x00R\vlistDirPage\x12J\n" +
 	"\x10terminal_started\x18\x03 \x01(\v2\x1d.dirhatch.ipc.TerminalStartedH\x00R\x0fterminalStarted\x12G\n" +
-	"\x0fterminal_output\x18\x04 \x01(\v2\x1c.dirhatch.ipc.TerminalOutputH\x00R\x0eterminalOutputB\x06\n" +
-	"\x04body\"\xeb\x02\n" +
+	"\x0fterminal_output\x18\x04 \x01(\v2\x1c.dirhatch.ipc.TerminalOutputH\x00R\x0eterminalOutput\x12D\n" +
+	"\x0econnect_prompt\x18\x05 \x01(\v2\x1b.dirhatch.ipc.ConnectPromptH\x00R\rconnectPromptB\x06\n" +
+	"\x04body\"\x99\x04\n" +
 	"\bResponse\x123\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1b.dirhatch.ipc.HelloResponseH\x00R\x05hello\x120\n" +
 	"\x04ping\x18\x02 \x01(\v2\x1a.dirhatch.ipc.PingResponseH\x00R\x04ping\x12:\n" +
 	"\blist_dir\x18\x03 \x01(\v2\x1d.dirhatch.ipc.ListDirResponseH\x00R\alistDir\x12G\n" +
 	"\x0fterminal_exited\x18\x04 \x01(\v2\x1c.dirhatch.ipc.TerminalExitedH\x00R\x0eterminalExited\x12>\n" +
-	"\fterminal_ack\x18\x05 \x01(\v2\x19.dirhatch.ipc.TerminalAckH\x00R\vterminalAck\x12+\n" +
+	"\fterminal_ack\x18\x05 \x01(\v2\x19.dirhatch.ipc.TerminalAckH\x00R\vterminalAck\x129\n" +
+	"\aconnect\x18\x06 \x01(\v2\x1d.dirhatch.ipc.ConnectResponseH\x00R\aconnect\x12J\n" +
+	"\x0elist_ssh_hosts\x18\a \x01(\v2\".dirhatch.ipc.ListSshHostsResponseH\x00R\flistSshHosts\x12%\n" +
+	"\x03ack\x18\b \x01(\v2\x11.dirhatch.ipc.AckH\x00R\x03ack\x12+\n" +
 	"\x05error\x18\x0f \x01(\v2\x13.dirhatch.ipc.ErrorH\x00R\x05errorB\x06\n" +
 	"\x04body\"\b\n" +
 	"\x06Cancel\")\n" +
@@ -1576,10 +2234,11 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bbuild_id\x18\x01 \x01(\tR\abuildId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\"\r\n" +
 	"\vPingRequest\"\x0e\n" +
-	"\fPingResponse\":\n" +
+	"\fPingResponse\"_\n" +
 	"\x0eListDirRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
-	"\x05child\x18\x02 \x01(\tR\x05child\"C\n" +
+	"\x05child\x18\x02 \x01(\tR\x05child\x12#\n" +
+	"\rconnection_id\x18\x03 \x01(\x04R\fconnectionId\"C\n" +
 	"\x0eListDirStarted\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
@@ -1602,11 +2261,12 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x0eTYPE_DIRECTORY\x10\x02\x12\x10\n" +
 	"\fTYPE_SYMLINK\x10\x03\x12\x0e\n" +
 	"\n" +
-	"TYPE_OTHER\x10\x04\"O\n" +
+	"TYPE_OTHER\x10\x04\"t\n" +
 	"\x13TerminalOpenRequest\x12\x10\n" +
 	"\x03cwd\x18\x01 \x01(\tR\x03cwd\x12\x12\n" +
 	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
-	"\x04rows\x18\x03 \x01(\rR\x04rows\"K\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rows\x12#\n" +
+	"\rconnection_id\x18\x04 \x01(\x04R\fconnectionId\"K\n" +
 	"\x14TerminalInputRequest\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\x04R\n" +
 	"terminalId\x12\x12\n" +
@@ -1623,7 +2283,39 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"-\n" +
 	"\x0eTerminalExited\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"\r\n" +
-	"\vTerminalAck\"5\n" +
+	"\vTerminalAck\"2\n" +
+	"\x0eConnectRequest\x12 \n" +
+	"\vdestination\x18\x01 \x01(\tR\vdestination\"\xd9\x02\n" +
+	"\rConnectPrompt\x12\x1b\n" +
+	"\tprompt_id\x18\x01 \x01(\rR\bpromptId\x124\n" +
+	"\x04kind\x18\x02 \x01(\x0e2 .dirhatch.ipc.ConnectPrompt.KindR\x04kind\x12\x12\n" +
+	"\x04host\x18\x03 \x01(\tR\x04host\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12\x12\n" +
+	"\x04echo\x18\x05 \x01(\bR\x04echo\x12\x19\n" +
+	"\bkey_type\x18\x06 \x01(\tR\akeyType\x12 \n" +
+	"\vfingerprint\x18\a \x01(\tR\vfingerprint\"v\n" +
+	"\x04Kind\x12\x14\n" +
+	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rKIND_PASSWORD\x10\x01\x12\x13\n" +
+	"\x0fKIND_PASSPHRASE\x10\x02\x12\x1d\n" +
+	"\x19KIND_KEYBOARD_INTERACTIVE\x10\x03\x12\x11\n" +
+	"\rKIND_HOST_KEY\x10\x04\"\x82\x01\n" +
+	"\x14ConnectAnswerRequest\x12\x1d\n" +
+	"\n" +
+	"connect_id\x18\x01 \x01(\x04R\tconnectId\x12\x1b\n" +
+	"\tprompt_id\x18\x02 \x01(\rR\bpromptId\x12\x16\n" +
+	"\x06answer\x18\x03 \x01(\tR\x06answer\x12\x16\n" +
+	"\x06cancel\x18\x04 \x01(\bR\x06cancel\"`\n" +
+	"\x0fConnectResponse\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04home\x18\x03 \x01(\tR\x04home\"8\n" +
+	"\x11DisconnectRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\"\x15\n" +
+	"\x13ListSshHostsRequest\",\n" +
+	"\x14ListSshHostsResponse\x12\x14\n" +
+	"\x05hosts\x18\x01 \x03(\tR\x05hosts\"\x05\n" +
+	"\x03Ack\"5\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessageB8Z6github.com/DirHatch/dirhatch/core/internal/ipcpb;ipcpbb\x06proto3"
@@ -1640,62 +2332,80 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 	return file_dirhatch_ipc_ipc_proto_rawDescData
 }
 
-var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(DirEntry_Type)(0),            // 0: dirhatch.ipc.DirEntry.Type
-	(*Envelope)(nil),              // 1: dirhatch.ipc.Envelope
-	(*Request)(nil),               // 2: dirhatch.ipc.Request
-	(*Event)(nil),                 // 3: dirhatch.ipc.Event
-	(*Response)(nil),              // 4: dirhatch.ipc.Response
-	(*Cancel)(nil),                // 5: dirhatch.ipc.Cancel
-	(*HelloRequest)(nil),          // 6: dirhatch.ipc.HelloRequest
-	(*HelloResponse)(nil),         // 7: dirhatch.ipc.HelloResponse
-	(*PingRequest)(nil),           // 8: dirhatch.ipc.PingRequest
-	(*PingResponse)(nil),          // 9: dirhatch.ipc.PingResponse
-	(*ListDirRequest)(nil),        // 10: dirhatch.ipc.ListDirRequest
-	(*ListDirStarted)(nil),        // 11: dirhatch.ipc.ListDirStarted
-	(*ListDirPage)(nil),           // 12: dirhatch.ipc.ListDirPage
-	(*ListDirResponse)(nil),       // 13: dirhatch.ipc.ListDirResponse
-	(*DirEntry)(nil),              // 14: dirhatch.ipc.DirEntry
-	(*TerminalOpenRequest)(nil),   // 15: dirhatch.ipc.TerminalOpenRequest
-	(*TerminalInputRequest)(nil),  // 16: dirhatch.ipc.TerminalInputRequest
-	(*TerminalResizeRequest)(nil), // 17: dirhatch.ipc.TerminalResizeRequest
-	(*TerminalStarted)(nil),       // 18: dirhatch.ipc.TerminalStarted
-	(*TerminalOutput)(nil),        // 19: dirhatch.ipc.TerminalOutput
-	(*TerminalExited)(nil),        // 20: dirhatch.ipc.TerminalExited
-	(*TerminalAck)(nil),           // 21: dirhatch.ipc.TerminalAck
-	(*Error)(nil),                 // 22: dirhatch.ipc.Error
+	(ConnectPrompt_Kind)(0),       // 1: dirhatch.ipc.ConnectPrompt.Kind
+	(*Envelope)(nil),              // 2: dirhatch.ipc.Envelope
+	(*Request)(nil),               // 3: dirhatch.ipc.Request
+	(*Event)(nil),                 // 4: dirhatch.ipc.Event
+	(*Response)(nil),              // 5: dirhatch.ipc.Response
+	(*Cancel)(nil),                // 6: dirhatch.ipc.Cancel
+	(*HelloRequest)(nil),          // 7: dirhatch.ipc.HelloRequest
+	(*HelloResponse)(nil),         // 8: dirhatch.ipc.HelloResponse
+	(*PingRequest)(nil),           // 9: dirhatch.ipc.PingRequest
+	(*PingResponse)(nil),          // 10: dirhatch.ipc.PingResponse
+	(*ListDirRequest)(nil),        // 11: dirhatch.ipc.ListDirRequest
+	(*ListDirStarted)(nil),        // 12: dirhatch.ipc.ListDirStarted
+	(*ListDirPage)(nil),           // 13: dirhatch.ipc.ListDirPage
+	(*ListDirResponse)(nil),       // 14: dirhatch.ipc.ListDirResponse
+	(*DirEntry)(nil),              // 15: dirhatch.ipc.DirEntry
+	(*TerminalOpenRequest)(nil),   // 16: dirhatch.ipc.TerminalOpenRequest
+	(*TerminalInputRequest)(nil),  // 17: dirhatch.ipc.TerminalInputRequest
+	(*TerminalResizeRequest)(nil), // 18: dirhatch.ipc.TerminalResizeRequest
+	(*TerminalStarted)(nil),       // 19: dirhatch.ipc.TerminalStarted
+	(*TerminalOutput)(nil),        // 20: dirhatch.ipc.TerminalOutput
+	(*TerminalExited)(nil),        // 21: dirhatch.ipc.TerminalExited
+	(*TerminalAck)(nil),           // 22: dirhatch.ipc.TerminalAck
+	(*ConnectRequest)(nil),        // 23: dirhatch.ipc.ConnectRequest
+	(*ConnectPrompt)(nil),         // 24: dirhatch.ipc.ConnectPrompt
+	(*ConnectAnswerRequest)(nil),  // 25: dirhatch.ipc.ConnectAnswerRequest
+	(*ConnectResponse)(nil),       // 26: dirhatch.ipc.ConnectResponse
+	(*DisconnectRequest)(nil),     // 27: dirhatch.ipc.DisconnectRequest
+	(*ListSshHostsRequest)(nil),   // 28: dirhatch.ipc.ListSshHostsRequest
+	(*ListSshHostsResponse)(nil),  // 29: dirhatch.ipc.ListSshHostsResponse
+	(*Ack)(nil),                   // 30: dirhatch.ipc.Ack
+	(*Error)(nil),                 // 31: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
-	2,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
-	4,  // 1: dirhatch.ipc.Envelope.response:type_name -> dirhatch.ipc.Response
-	5,  // 2: dirhatch.ipc.Envelope.cancel:type_name -> dirhatch.ipc.Cancel
-	3,  // 3: dirhatch.ipc.Envelope.event:type_name -> dirhatch.ipc.Event
-	6,  // 4: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
-	8,  // 5: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
-	10, // 6: dirhatch.ipc.Request.list_dir:type_name -> dirhatch.ipc.ListDirRequest
-	15, // 7: dirhatch.ipc.Request.terminal_open:type_name -> dirhatch.ipc.TerminalOpenRequest
-	16, // 8: dirhatch.ipc.Request.terminal_input:type_name -> dirhatch.ipc.TerminalInputRequest
-	17, // 9: dirhatch.ipc.Request.terminal_resize:type_name -> dirhatch.ipc.TerminalResizeRequest
-	11, // 10: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
-	12, // 11: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
-	18, // 12: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
-	19, // 13: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
-	7,  // 14: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	9,  // 15: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	13, // 16: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
-	20, // 17: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
-	21, // 18: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
-	22, // 19: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	14, // 20: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
-	0,  // 21: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
-	0,  // 22: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	3,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
+	5,  // 1: dirhatch.ipc.Envelope.response:type_name -> dirhatch.ipc.Response
+	6,  // 2: dirhatch.ipc.Envelope.cancel:type_name -> dirhatch.ipc.Cancel
+	4,  // 3: dirhatch.ipc.Envelope.event:type_name -> dirhatch.ipc.Event
+	7,  // 4: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
+	9,  // 5: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
+	11, // 6: dirhatch.ipc.Request.list_dir:type_name -> dirhatch.ipc.ListDirRequest
+	16, // 7: dirhatch.ipc.Request.terminal_open:type_name -> dirhatch.ipc.TerminalOpenRequest
+	17, // 8: dirhatch.ipc.Request.terminal_input:type_name -> dirhatch.ipc.TerminalInputRequest
+	18, // 9: dirhatch.ipc.Request.terminal_resize:type_name -> dirhatch.ipc.TerminalResizeRequest
+	23, // 10: dirhatch.ipc.Request.connect:type_name -> dirhatch.ipc.ConnectRequest
+	25, // 11: dirhatch.ipc.Request.connect_answer:type_name -> dirhatch.ipc.ConnectAnswerRequest
+	27, // 12: dirhatch.ipc.Request.disconnect:type_name -> dirhatch.ipc.DisconnectRequest
+	28, // 13: dirhatch.ipc.Request.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsRequest
+	12, // 14: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	13, // 15: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	19, // 16: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
+	20, // 17: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
+	24, // 18: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
+	8,  // 19: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	10, // 20: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	14, // 21: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	21, // 22: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
+	22, // 23: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
+	26, // 24: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
+	29, // 25: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
+	30, // 26: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
+	31, // 27: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	15, // 28: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	0,  // 29: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 30: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	1,  // 31: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
+	32, // [32:32] is the sub-list for method output_type
+	32, // [32:32] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -1716,12 +2426,17 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Request_TerminalOpen)(nil),
 		(*Request_TerminalInput)(nil),
 		(*Request_TerminalResize)(nil),
+		(*Request_Connect)(nil),
+		(*Request_ConnectAnswer)(nil),
+		(*Request_Disconnect)(nil),
+		(*Request_ListSshHosts)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_ListDirStarted)(nil),
 		(*Event_ListDirPage)(nil),
 		(*Event_TerminalStarted)(nil),
 		(*Event_TerminalOutput)(nil),
+		(*Event_ConnectPrompt)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[3].OneofWrappers = []any{
 		(*Response_Hello)(nil),
@@ -1729,6 +2444,9 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Response_ListDir)(nil),
 		(*Response_TerminalExited)(nil),
 		(*Response_TerminalAck)(nil),
+		(*Response_Connect)(nil),
+		(*Response_ListSshHosts)(nil),
+		(*Response_Ack)(nil),
 		(*Response_Error)(nil),
 	}
 	type x struct{}
@@ -1736,8 +2454,8 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   22,
+			NumEnums:      2,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
