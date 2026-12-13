@@ -350,6 +350,41 @@ func TestAgentForwarding(t *testing.T) {
 	}
 }
 
+func TestTerminalEndsWithLostConnection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test server runs POSIX shells")
+	}
+	server := startServer(t, testsshd.Options{Password: "secret"})
+	e := newEnv(t, map[string]*testsshd.Server{"test": server}, "")
+	e.trust(t, server, server.HostKey.PublicKey())
+	// The shell's channel can end just before the client notices that the
+	// connection is gone.
+	for i := 0; i < 2; i++ {
+		c, err := connect(t, e, "test", &scripted{answers: map[PromptKind][]string{PromptPassword: {"secret"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shell, err := c.OpenTerminal(context.Background(), TerminalOptions{Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := &output{}
+		done := make(chan int, 1)
+		go func() { done <- shell.Run(context.Background(), out.add) }()
+		shell.Write([]byte("echo up-$((1+1))\r"))
+		out.waitFor(t, "up-2")
+		server.DropConnectionsSessionsFirst(200 * time.Millisecond)
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Fatal("the shell did not end")
+		}
+		if !c.Lost() {
+			t.Fatalf("round %d: the shell ended, but the connection is not reported lost", i)
+		}
+	}
+}
+
 func TestAgentLogin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a Unix socket")

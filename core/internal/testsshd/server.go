@@ -51,6 +51,7 @@ type Server struct {
 	wg       sync.WaitGroup
 	mu       sync.Mutex
 	conns    map[*ssh.ServerConn]bool
+	sessions map[ssh.Channel]bool
 	closed   atomic.Bool
 
 	// Logins counts successful logins.
@@ -131,6 +132,7 @@ func Start(opts Options) (*Server, error) {
 		config:   config,
 		root:     opts.Root,
 		conns:    make(map[*ssh.ServerConn]bool),
+		sessions: make(map[ssh.Channel]bool),
 	}
 	s.wg.Add(1)
 	go s.accept()
@@ -149,6 +151,19 @@ func (s *Server) DropConnections() {
 	for c := range s.conns {
 		c.Close()
 	}
+}
+
+// DropConnectionsSessionsFirst closes the session channels (shells end
+// without an exit status), then, after delay, the connections: the order in
+// which a client may notice a server going away.
+func (s *Server) DropConnectionsSessionsFirst(delay time.Duration) {
+	s.mu.Lock()
+	for ch := range s.sessions {
+		ch.Close()
+	}
+	s.mu.Unlock()
+	time.Sleep(delay)
+	s.DropConnections()
 }
 
 // Close stops the server and closes all connections.
@@ -224,6 +239,14 @@ func (s *Server) session(conn ssh.Conn, nch ssh.NewChannel) {
 		return
 	}
 	defer ch.Close()
+	s.mu.Lock()
+	s.sessions[ch] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.sessions, ch)
+		s.mu.Unlock()
+	}()
 
 	var (
 		env        []string

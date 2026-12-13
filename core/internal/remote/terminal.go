@@ -32,6 +32,7 @@ type TerminalOptions struct {
 
 // Shell is the user's login shell running on the server.
 type Shell struct {
+	conn         *Connection
 	session      *ssh.Session
 	stdout       io.Reader
 	input        *terminal.InputQueue
@@ -86,7 +87,7 @@ func (c *Connection) OpenTerminal(ctx context.Context, opts TerminalOptions) (*S
 		return nil, c.terminalError(err)
 	}
 
-	s := &Shell{session: session, stdout: stdout, input: terminal.NewInputQueue(stdin), program: program}
+	s := &Shell{conn: c, session: session, stdout: stdout, input: terminal.NewInputQueue(stdin), program: program}
 	if scriptsDir != "" {
 		s.manualScript = path.Join(scriptsDir, terminal.ManualScriptName)
 	}
@@ -225,6 +226,17 @@ func (s *Shell) Run(ctx context.Context, output func([]byte)) int {
 	case <-time.After(time.Second):
 	}
 	s.close()
+
+	// The shell's channel closed without an exit status: the connection is
+	// probably ending too. Let it say so, so the caller can tell a lost
+	// connection from a shell that exited.
+	var missing *ssh.ExitMissingError
+	if !killed && errors.As(err, &missing) {
+		select {
+		case <-s.conn.lost:
+		case <-time.After(time.Second):
+		}
+	}
 
 	var exitErr *ssh.ExitError
 	switch {
