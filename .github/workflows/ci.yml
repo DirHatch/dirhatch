@@ -119,6 +119,15 @@ jobs:
         run: ctest --preset "${{ matrix.preset }}" --output-on-failure
         env:
           QT_QPA_PLATFORM: offscreen
+      # TEMPORARY: tst_mainwindow fails on Windows without any output.
+      - name: Debug tst_mainwindow (Windows)
+        if: failure() && runner.os == 'Windows'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cd "build/${{ matrix.preset }}/apps/desktop/tests"
+          timeout 600 ./tst_mainwindow.exe -v1 -o "$RUNNER_TEMP/mainwindow.txt,txt" || echo "exit code $?"
+          cat "$RUNNER_TEMP/mainwindow.txt" || true
 
   pr-title:
     name: PR title
