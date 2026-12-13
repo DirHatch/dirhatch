@@ -67,6 +67,8 @@ public:
 
     int cursorRow() const;
     int cursorCol() const;
+    // Absolute line of the cursor.
+    qint64 cursorLine() const { return screenTopLine() + cursorRow(); }
     bool cursorVisible() const;
     QString title() const;
 
@@ -80,13 +82,29 @@ public:
     // text with line breaks is not run by itself.
     bool bracketedPaste() const;
 
+    // Removes the lines from (inclusive) to (exclusive) from the screen; the
+    // lines below move up, and the cursor moves up with them. Lines already
+    // in scrollback are not touched. Called while output is being processed,
+    // it takes effect when the current write() ends.
+    void eraseLines(qint64 from, qint64 to);
+
 signals:
     // Bytes to send to the shell.
     void output(const QByteArray &data);
+    // The user typed or pasted something (not an automatic reply to a query
+    // from the running program).
+    void userInput();
     // The screen, scrollback, or cursor changed.
     void changed();
     void titleChanged(const QString &title);
     void bell();
+    // The shell reported its current folder (OSC 7). host may be empty.
+    void directoryReported(const QString &host, const QString &path);
+    // The shell started drawing its prompt (OSC 133 A). options holds what
+    // follows "A;", for example "dirhatch=zle".
+    void promptStarted(const QString &options);
+    // The shell finished drawing its prompt and waits for input (OSC 133 B).
+    void promptReady();
 
 private:
     struct Private;

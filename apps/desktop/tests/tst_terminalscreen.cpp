@@ -135,6 +135,74 @@ private slots:
         QCOMPARE(all, "\x1b[200~a\rbrm\x1b[201~");
     }
 
+    void reportsFolderAndPromptMarks()
+    {
+        TerminalScreen screen(5, 20);
+        QSignalSpy folder(&screen, &TerminalScreen::directoryReported);
+        QSignalSpy started(&screen, &TerminalScreen::promptStarted);
+        QSignalSpy ready(&screen, &TerminalScreen::promptReady);
+
+        // Split across writes, like output arriving in pieces.
+        screen.write("\x1b]7;file://my-host/tmp/dir%20with%20space-%C3");
+        screen.write("%A9\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        QCOMPARE(folder.count(), 1);
+        QCOMPARE(folder.first().at(0).toString(), "my-host");
+        QCOMPARE(folder.first().at(1).toString(),
+                 QString::fromUtf8("/tmp/dir with space-\xc3\xa9"));
+        QCOMPARE(started.count(), 1);
+        QCOMPARE(started.first().first().toString(), "");
+        QCOMPARE(ready.count(), 1);
+        // The marks themselves are invisible.
+        QCOMPARE(screenLine(screen, 0), "$");
+
+        screen.write("\x1b]7;not a url\x07\x1b]7;http://host/x\x07");
+        QCOMPARE(folder.count(), 1);
+
+        screen.write("\x1b]133;A;dirhatch=zle\x07");
+        QCOMPARE(started.last().first().toString(), "dirhatch=zle");
+    }
+
+    void eraseLinesMovesTheRestUp()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("one\r\ntwo\r\nthree\r\nfour");
+        const qint64 top = screen.screenTopLine();
+        screen.eraseLines(top + 1, top + 3);
+        QCOMPARE(screenLine(screen, 0), "one");
+        QCOMPARE(screenLine(screen, 1), "four");
+        QCOMPARE(screenLine(screen, 2), "");
+        QCOMPARE(screen.cursorRow(), 1);
+        QCOMPARE(screen.cursorCol(), 4);
+    }
+
+    void eraseLinesAtTheTopDoesNotKeepThem()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("one\r\ntwo\r\nthree");
+        const qint64 top = screen.screenTopLine();
+        screen.eraseLines(top, top + 2);
+        QCOMPARE(screen.scrollbackLines(), 0);
+        QCOMPARE(screen.screenTopLine(), top);
+        QCOMPARE(screenLine(screen, 0), "three");
+    }
+
+    void eraseLinesDuringOutputWaitsForTheEnd()
+    {
+        // Like the bash panel sync: at the next prompt, erase the previous
+        // prompt and the cd typed into it.
+        TerminalScreen screen(6, 30);
+        screen.write("$ ls\r\nfile\r\n");
+        const qint64 promptLine = screen.cursorLine();
+        connect(&screen, &TerminalScreen::promptStarted, &screen,
+                [&] { screen.eraseLines(promptLine, screen.cursorLine()); });
+        screen.write("$  cd -- '/tmp'\r\n\x1b]133;A\x07$ ");
+        QCOMPARE(screenLine(screen, 0), "$ ls");
+        QCOMPARE(screenLine(screen, 1), "file");
+        QCOMPARE(screenLine(screen, 2), "$");
+        QCOMPARE(screen.cursorRow(), 2);
+        QCOMPARE(screen.cursorCol(), 2);
+    }
+
     void titleFromOsc()
     {
         TerminalScreen screen(5, 20);

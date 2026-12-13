@@ -4,8 +4,11 @@
 
 #include <vterm.h>
 
+#include <QUrl>
+
 #include <algorithm>
 #include <deque>
+#include <utility>
 #include <vector>
 
 namespace dirhatch {
@@ -82,6 +85,13 @@ struct TerminalScreen::Private
     bool altScreen = false;
     QByteArray titleBuffer;
     QString title;
+    QByteArray oscBuffer;
+    bool writing = false;
+    // Set while erasing lines: libvterm moves lines deleted from the top of
+    // the screen into scrollback, but erased lines must disappear.
+    bool discardPushedLines = false;
+    qint64 eraseFrom = -1;
+    qint64 eraseTo = -1;
     bool damaged = false;
     // While set, bytes libvterm wants to send are collected, not emitted.
     QByteArray *capture = nullptr;
@@ -189,6 +199,8 @@ struct TerminalScreen::Private
     static int onPushLine(int cols, const VTermScreenCell *cells, void *user)
     {
         auto *d = static_cast<Private *>(user);
+        if (d->discardPushedLines)
+            return 1;
         // Keep only up to the last non-blank cell.
         int used = cols;
         while (used > 0 && cells[used - 1].chars[0] == 0)
@@ -220,6 +232,32 @@ struct TerminalScreen::Private
         auto *d = static_cast<Private *>(user);
         d->scrollback.clear();
         d->damaged = true;
+        return 1;
+    }
+
+    // OSC sequences libvterm does not handle itself: 7 (current folder) and
+    // 133 (prompt marks).
+    static int onOsc(int command, VTermStringFragment frag, void *user)
+    {
+        if (command != 7 && command != 133)
+            return 0;
+        auto *d = static_cast<Private *>(user);
+        if (frag.initial)
+            d->oscBuffer.clear();
+        if (d->oscBuffer.size() < 4096)
+            d->oscBuffer.append(frag.str, qsizetype(frag.len));
+        if (!frag.final)
+            return 1;
+
+        if (command == 7) {
+            const QUrl url(QString::fromUtf8(d->oscBuffer), QUrl::StrictMode);
+            if (url.isValid() && url.scheme() == QLatin1String("file") && !url.path().isEmpty())
+                emit d->q->directoryReported(url.host(), url.path(QUrl::FullyDecoded));
+        } else if (d->oscBuffer.startsWith('A')) {
+            emit d->q->promptStarted(QString::fromUtf8(d->oscBuffer.mid(2)));
+        } else if (d->oscBuffer.startsWith('B')) {
+            emit d->q->promptReady();
+        }
         return 1;
     }
 
@@ -267,6 +305,10 @@ TerminalScreen::TerminalScreen(int rows, int cols, QObject *parent)
         &Private::onClearScrollback,
     };
     vterm_screen_set_callbacks(d->screen, &callbacks, d.get());
+    static const VTermStateFallbacks fallbacks = {
+        nullptr, nullptr, &Private::onOsc, nullptr, nullptr, nullptr, nullptr,
+    };
+    vterm_screen_set_unrecognised_fallbacks(d->screen, &fallbacks, d.get());
     vterm_screen_set_damage_merge(d->screen, VTERM_DAMAGE_SCROLL);
     vterm_screen_enable_altscreen(d->screen, 1);
     vterm_screen_reset(d->screen, 1);
@@ -279,8 +321,40 @@ TerminalScreen::~TerminalScreen()
 
 void TerminalScreen::write(const QByteArray &data)
 {
+    d->writing = true;
     vterm_input_write(d->vt, data.constData(), size_t(data.size()));
+    d->writing = false;
+    if (d->eraseFrom >= 0) {
+        const qint64 from = std::exchange(d->eraseFrom, -1);
+        eraseLines(from, std::exchange(d->eraseTo, -1));
+    }
     d->flushChanged();
+}
+
+void TerminalScreen::eraseLines(qint64 from, qint64 to)
+{
+    if (d->writing) {
+        // libvterm cannot take input from inside its own callbacks.
+        d->eraseFrom = from;
+        d->eraseTo = to;
+        return;
+    }
+    const qint64 top = screenTopLine();
+    from = std::max(from, top);
+    const int count = int(to - from);
+    if (count <= 0 || to > top + rows())
+        return;
+    // Delete the lines, then put the cursor back on the text it was on.
+    const int fromRow = int(from - top);
+    const int cursorRowAfter = cursorRow() >= int(to - top) ? cursorRow() - count : fromRow;
+    const QByteArray sequence = "\x1b[" + QByteArray::number(fromRow + 1) + ";1H\x1b[" +
+                                QByteArray::number(count) + "M\x1b[" +
+                                QByteArray::number(cursorRowAfter + 1) + ";" +
+                                QByteArray::number(cursorCol() + 1) + "H";
+    d->discardPushedLines = true;
+    vterm_input_write(d->vt, sequence.constData(), size_t(sequence.size()));
+    d->discardPushedLines = false;
+    d->damaged = true;
 }
 
 void TerminalScreen::resize(int rows, int cols)
@@ -384,6 +458,7 @@ bool TerminalScreen::sendKey(int key, Modifiers modifiers, const QString &text)
     if (key == Qt::Key_Backtab)
         modifiers |= Shift;
     if (const VTermKey vkey = keyFor(key); vkey != VTERM_KEY_NONE) {
+        emit userInput();
         vterm_keyboard_key(d->vt, vkey, toVTerm(modifiers));
         return true;
     }
@@ -399,6 +474,7 @@ bool TerminalScreen::sendKey(int key, Modifiers modifiers, const QString &text)
                  key == Qt::Key_AsciiCircum || key == Qt::Key_Underscore)
             c = uint32_t(key);
         if (c) {
+            emit userInput();
             vterm_keyboard_unichar(d->vt, c, toVTerm(modifiers & ~Shift));
             return true;
         }
@@ -406,6 +482,7 @@ bool TerminalScreen::sendKey(int key, Modifiers modifiers, const QString &text)
 
     if (text.isEmpty())
         return false;
+    emit userInput();
     // The text already includes Shift; only Alt is passed on (as ESC prefix).
     const VTermModifier mod = toVTerm(modifiers & Alt);
     for (const char32_t c : text.toUcs4()) {
@@ -425,6 +502,7 @@ void TerminalScreen::paste(const QString &text)
     clean.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
     clean.replace(u'\n', u'\r');
 
+    emit userInput();
     vterm_keyboard_start_paste(d->vt);
     emit output(clean.toUtf8());
     vterm_keyboard_end_paste(d->vt);

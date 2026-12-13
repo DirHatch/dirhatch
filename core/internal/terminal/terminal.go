@@ -28,13 +28,17 @@ type Options struct {
 	// Env is added to the core's environment.
 	Env        []string
 	Cols, Rows int
+	// ShellIntegration adds hooks to zsh and bash that report the current
+	// folder and mark the prompt.
+	ShellIntegration bool
 }
 
 // Session is one running shell.
 type Session struct {
-	pty     pty.Pty
-	cmd     *pty.Cmd
-	program string
+	pty          pty.Pty
+	cmd          *pty.Cmd
+	program      string
+	manualScript string
 
 	closeOnce sync.Once
 
@@ -97,6 +101,15 @@ func Start(opts Options) (*Session, error) {
 	if dir == "" {
 		dir, _ = os.UserHomeDir()
 	}
+	env := opts.Env
+	var manual string
+	if opts.ShellIntegration {
+		if in, ok := shellIntegration(program, args); ok {
+			args = in.args
+			env = append(append([]string(nil), env...), in.env...)
+			manual = in.manualScript
+		}
+	}
 
 	p, err := pty.New()
 	if err != nil {
@@ -108,7 +121,7 @@ func Start(opts Options) (*Session, error) {
 	}
 	cmd := p.Command(program, args...)
 	cmd.Dir = dir
-	cmd.Env = mergeEnv(os.Environ(), opts.Env)
+	cmd.Env = mergeEnv(os.Environ(), env)
 	if err := cmd.Start(); err != nil {
 		p.Close()
 		return nil, err
@@ -119,7 +132,7 @@ func Start(opts Options) (*Session, error) {
 		_ = up.Slave().Close()
 	}
 
-	s := &Session{pty: p, cmd: cmd, program: program}
+	s := &Session{pty: p, cmd: cmd, program: program, manualScript: manual}
 	s.inputCond = sync.NewCond(&s.inputMu)
 	go s.writeInput()
 	return s, nil
@@ -127,6 +140,10 @@ func Start(opts Options) (*Session, error) {
 
 // Program returns the program that was started.
 func (s *Session) Program() string { return s.program }
+
+// IntegrationScript returns a script that adds the DirHatch hooks to a zsh or
+// bash started inside the terminal, or "" if the shell has no hooks.
+func (s *Session) IntegrationScript() string { return s.manualScript }
 
 // Write queues input for the shell. It never blocks, and input is written in
 // the order it was queued.

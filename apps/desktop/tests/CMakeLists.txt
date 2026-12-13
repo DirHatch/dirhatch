@@ -12,7 +12,7 @@ foreach(_test IN ITEMS tst_framing tst_terminalscreen)
 endforeach()
 
 # The tests below run the real Go core built by this project.
-foreach(_test IN ITEMS tst_coreclient tst_directorymodel tst_terminalsession)
+foreach(_test IN ITEMS tst_coreclient tst_directorymodel tst_terminalsession tst_mainwindow)
     qt_add_executable(${_test} ${_test}.cpp)
     target_compile_options(${_test} PRIVATE ${DIRHATCH_WARNINGS})
     target_link_libraries(${_test} PRIVATE dirhatch_desktop Qt6::Test)
@@ -20,7 +20,7 @@ foreach(_test IN ITEMS tst_coreclient tst_directorymodel tst_terminalsession)
     add_dependencies(${_test} dirhatch-core)
     add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
-set_tests_properties(tst_directorymodel tst_terminalsession PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(tst_directorymodel tst_terminalsession tst_mainwindow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Benchmarks. Not ctest tests: run them by hand from a release build, for
 # example bench_listing --help.

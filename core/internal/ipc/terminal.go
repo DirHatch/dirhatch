@@ -22,6 +22,8 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 		Env:  terminal.Environment(s.version),
 		Cols: int(req.GetCols()),
 		Rows: int(req.GetRows()),
+
+		ShellIntegration: true,
 	})
 	if err != nil {
 		return errorResponse(CodeTerminalStartFailed, err.Error())
@@ -37,7 +39,8 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 	}()
 
 	emit(&ipcpb.Event{Body: &ipcpb.Event_TerminalStarted{TerminalStarted: &ipcpb.TerminalStarted{
-		Shell: session.Program(),
+		Shell:             session.Program(),
+		IntegrationScript: session.IntegrationScript(),
 	}}})
 
 	// Output read after Run returns must not follow the response.

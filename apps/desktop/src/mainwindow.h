@@ -4,6 +4,8 @@
 
 #include <QMainWindow>
 
+class QTimer;
+
 class QLabel;
 class QPushButton;
 
@@ -24,10 +26,14 @@ public:
     FilePanel *leftPanel() const { return m_left; }
     FilePanel *rightPanel() const { return m_right; }
     TerminalWidget *terminal() const { return m_terminal; }
+    TerminalSession *terminalSession() const { return m_terminalSession; }
 
 private:
     void updateCoreStatus();
     void toggleTerminalFocus();
+    void followTerminal(const QString &path);
+    void onPanelFolderOpened(FilePanel *panel);
+    void updateSyncStatus();
 
     CoreClient *m_core;
     FilePanel *m_left;
@@ -37,6 +43,11 @@ private:
     FilePanel *m_lastPanel;
     QLabel *m_coreStatus;
     QPushButton *m_restartCore;
+    QLabel *m_syncStatus;
+    QPushButton *m_enableSync;
+    QTimer *m_syncWaitTimer;
+    // Folder a panel is opening because the terminal changed to it.
+    QString m_followingTerminalTo;
 };
 
 } // namespace dirhatch
