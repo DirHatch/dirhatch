@@ -427,7 +427,28 @@ void MainWindow::updatePrompt()
     m_commandLine->setPrompt(location + QStringLiteral(" $ "));
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    // Shells and panels release their server connections when they go.
+    // Delete them, then the connection manager, while the window is whole:
+    // Qt would delete the manager first, as it was created first.
+    disconnect(qApp, nullptr, this, nullptr);
+    for (TerminalSession *session : std::as_const(m_sessions)) {
+        session->disconnect(this);
+        delete session;
+    }
+    m_sessions.clear();
+    m_terminalSession = nullptr;
+    for (FilePanel *panel : {m_left, m_right}) {
+        panel->model()->disconnect(this);
+        panel->disconnect(this);
+        delete panel;
+    }
+    m_left = m_right = m_lastPanel = nullptr;
+    m_connections->setPromptHandler(nullptr);
+    delete m_connections;
+    m_connections = nullptr;
+}
 
 void MainWindow::createMenus()
 {

@@ -49,21 +49,27 @@ class TestMainWindow : public QObject
 {
     Q_OBJECT
 
-    // A shown window with the core running and the local shell at its
-    // prompt; the left panel shows m_dir and has the focus.
+    // A shown window with the core running; the left panel shows m_dir and
+    // has the focus. Where shells have panel sync (not on Windows), the
+    // local shell is in m_dir and at its prompt.
     void openWindow(MainWindow &window, CoreClient &core)
     {
         window.resize(1000, 700);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         core.start();
+#ifndef Q_OS_WIN
         QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
+#endif
         window.leftPanel()->view()->setFocus();
         window.leftPanel()->model()->open(m_dir);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(window.leftPanel()->model()->path()), m_dir, 15s);
+#ifndef Q_OS_WIN
         QTRY_COMPARE_WITH_TIMEOUT(canonical(window.terminalSession()->directory()), m_dir, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
+#endif
     }
 
     QTemporaryDir m_root;
