@@ -91,6 +91,7 @@ void CoreClient::start()
 
     m_process = new QProcess(this);
     m_process->setProgram(m_program);
+    m_process->setProcessEnvironment(m_environment);
     connect(m_process, &QProcess::readyReadStandardOutput, this, &CoreClient::onStdout);
     connect(m_process, &QProcess::readyReadStandardError, this, &CoreClient::onStderr);
     connect(m_process, &QProcess::finished, this, &CoreClient::onFinished);

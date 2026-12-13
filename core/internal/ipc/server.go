@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DirHatch/dirhatch/core/internal/ipcpb"
+	"github.com/DirHatch/dirhatch/core/internal/remote"
 	"github.com/DirHatch/dirhatch/core/internal/terminal"
 )
 
@@ -36,10 +37,12 @@ type Server struct {
 
 	writeMu sync.Mutex
 
-	mu        sync.Mutex
-	inflight  map[uint64]context.CancelFunc
-	terminals map[uint64]*terminal.Session
-	wg        sync.WaitGroup
+	mu          sync.Mutex
+	inflight    map[uint64]context.CancelFunc
+	terminals   map[uint64]terminal.Shell
+	connections map[uint64]*remote.Connection
+	prompts     map[promptKey]chan promptAnswer
+	wg          sync.WaitGroup
 
 	// Only used by the read loop goroutine.
 	helloDone bool
@@ -48,13 +51,15 @@ type Server struct {
 // NewServer creates a server for one UI connection.
 func NewServer(in io.Reader, out io.Writer, log *slog.Logger, buildID, version string) *Server {
 	return &Server{
-		in:        in,
-		out:       out,
-		log:       log,
-		buildID:   buildID,
-		version:   version,
-		inflight:  make(map[uint64]context.CancelFunc),
-		terminals: make(map[uint64]*terminal.Session),
+		in:          in,
+		out:         out,
+		log:         log,
+		buildID:     buildID,
+		version:     version,
+		inflight:    make(map[uint64]context.CancelFunc),
+		terminals:   make(map[uint64]terminal.Shell),
+		connections: make(map[uint64]*remote.Connection),
+		prompts:     make(map[promptKey]chan promptAnswer),
 	}
 }
 
@@ -62,6 +67,7 @@ func NewServer(in io.Reader, out io.Writer, log *slog.Logger, buildID, version s
 // closes the stream, so the core exits when the UI is gone.
 func (s *Server) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
+	defer s.closeConnections()
 	defer s.wg.Wait()
 	defer cancel()
 
@@ -104,6 +110,9 @@ func (s *Server) handleRequest(ctx context.Context, id uint64, req *ipcpb.Reques
 		return
 	case *ipcpb.Request_TerminalResize:
 		s.reply(id, s.terminalResize(body.TerminalResize))
+		return
+	case *ipcpb.Request_ConnectAnswer:
+		s.reply(id, s.connectAnswer(body.ConnectAnswer))
 		return
 	}
 
@@ -152,7 +161,13 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 	case *ipcpb.Request_Ping:
 		return &ipcpb.Response{Body: &ipcpb.Response_Ping{Ping: &ipcpb.PingResponse{}}}
 	case *ipcpb.Request_ListDir:
-		return listDir(ctx, body.ListDir, emit)
+		return s.listDir(ctx, body.ListDir, emit)
+	case *ipcpb.Request_Connect:
+		return s.connect(ctx, id, body.Connect, emit)
+	case *ipcpb.Request_Disconnect:
+		return s.disconnect(body.Disconnect)
+	case *ipcpb.Request_ListSshHosts:
+		return listSSHHosts()
 	case *ipcpb.Request_TerminalOpen:
 		return s.terminalOpen(ctx, id, body.TerminalOpen, emit)
 	default:

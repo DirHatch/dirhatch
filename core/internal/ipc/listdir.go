@@ -8,18 +8,39 @@ import (
 
 	"github.com/DirHatch/dirhatch/core/internal/ipcpb"
 	"github.com/DirHatch/dirhatch/core/internal/localfs"
+	"github.com/DirHatch/dirhatch/core/internal/remote"
 )
 
-func listDir(ctx context.Context, req *ipcpb.ListDirRequest, emit func(*ipcpb.Event)) *ipcpb.Response {
-	dir, err := localfs.Resolve(req.GetPath(), req.GetChild())
-	if err != nil {
-		return listError(err)
+func (s *Server) listDir(ctx context.Context, req *ipcpb.ListDirRequest, emit func(*ipcpb.Event)) *ipcpb.Response {
+	type lister func(ctx context.Context, dir string, opts localfs.ListOptions,
+		started func() error, page func([]localfs.Entry) error) (int, error)
+	var (
+		dir       string
+		hasParent bool
+		list      lister
+	)
+	if req.GetConnectionId() == 0 {
+		var err error
+		if dir, err = localfs.Resolve(req.GetPath(), req.GetChild()); err != nil {
+			return listError(err)
+		}
+		hasParent = localfs.HasParent(dir)
+		list = localfs.List
+	} else {
+		conn, err := s.connection(req.GetConnectionId())
+		if err != nil {
+			return remoteError(err)
+		}
+		dir = conn.Resolve(req.GetPath(), req.GetChild())
+		hasParent = remote.HasParent(dir)
+		list = conn.List
 	}
-	count, err := localfs.List(ctx, dir, localfs.DefaultListOptions,
+
+	count, err := list(ctx, dir, localfs.DefaultListOptions,
 		func() error {
 			emit(&ipcpb.Event{Body: &ipcpb.Event_ListDirStarted{ListDirStarted: &ipcpb.ListDirStarted{
 				Path:      dir,
-				HasParent: localfs.HasParent(dir),
+				HasParent: hasParent,
 			}}})
 			return nil
 		},
@@ -39,7 +60,7 @@ func listDir(ctx context.Context, req *ipcpb.ListDirRequest, emit func(*ipcpb.Ev
 			return nil
 		})
 	if err != nil {
-		return listError(err)
+		return remoteError(err)
 	}
 	return &ipcpb.Response{Body: &ipcpb.Response_ListDir{ListDir: &ipcpb.ListDirResponse{Count: uint64(count)}}}
 }

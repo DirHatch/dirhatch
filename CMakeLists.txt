@@ -36,5 +36,6 @@ set(DIRHATCH_BUILD_ID "${DIRHATCH_VERSION}+${DIRHATCH_GIT_COMMIT}")
 message(STATUS "DirHatch ${DIRHATCH_VERSION}, build ${DIRHATCH_BUILD_ID}")
 
 add_subdirectory(third_party)
-add_subdirectory(apps/desktop)
+# core first: the desktop tests use the test SSH server it defines.
 add_subdirectory(core)
+add_subdirectory(apps/desktop)

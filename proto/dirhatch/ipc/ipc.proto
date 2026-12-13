@@ -37,6 +37,10 @@ message Request {
     TerminalOpenRequest terminal_open = 4;
     TerminalInputRequest terminal_input = 5;
     TerminalResizeRequest terminal_resize = 6;
+    ConnectRequest connect = 7;
+    ConnectAnswerRequest connect_answer = 8;
+    DisconnectRequest disconnect = 9;
+    ListSshHostsRequest list_ssh_hosts = 10;
   }
 }
 
@@ -47,6 +51,7 @@ message Event {
     ListDirPage list_dir_page = 2;
     TerminalStarted terminal_started = 3;
     TerminalOutput terminal_output = 4;
+    ConnectPrompt connect_prompt = 5;
   }
 }
 
@@ -59,6 +64,9 @@ message Response {
     ListDirResponse list_dir = 3;
     TerminalExited terminal_exited = 4;
     TerminalAck terminal_ack = 5;
+    ConnectResponse connect = 6;
+    ListSshHostsResponse list_ssh_hosts = 7;
+    Ack ack = 8;
     Error error = 15;
   }
 }
@@ -89,6 +97,9 @@ message PingResponse {}
 message ListDirRequest {
   string path = 1;
   string child = 2;
+  // Connection from ConnectResponse, or 0 for the local disk. Paths on a
+  // server always use "/".
+  uint64 connection_id = 3;
 }
 
 // ListDirStarted is the first event. It is sent once the folder is open.
@@ -139,6 +150,10 @@ message TerminalOpenRequest {
   string cwd = 1;
   uint32 cols = 2;
   uint32 rows = 3;
+  // Connection from ConnectResponse to start the user's login shell on that
+  // server, or 0 for a local shell. If the connection is lost, the request
+  // ends with the error "connection_lost".
+  uint64 connection_id = 4;
 }
 
 // TerminalInputRequest sends bytes (keys or pasted text) to the shell.
@@ -176,6 +191,72 @@ message TerminalExited {
 
 // TerminalAck answers input and resize requests.
 message TerminalAck {}
+
+// ConnectRequest opens an SSH connection, using ~/.ssh/config and
+// known_hosts like the ssh command. While it runs, the core may send
+// ConnectPrompt events; answer each with ConnectAnswerRequest. Cancel the
+// request to stop connecting.
+message ConnectRequest {
+  // "alias", "user@host", "user@host:port", or "ssh://user@host:port".
+  string destination = 1;
+}
+
+// ConnectPrompt asks the user for something the connection needs.
+message ConnectPrompt {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_PASSWORD = 1;
+    KIND_PASSPHRASE = 2;
+    KIND_KEYBOARD_INTERACTIVE = 3;
+    // Trust a new host key: answer "yes" to accept. A changed key is never
+    // asked about; the connection fails with "host_key_changed".
+    KIND_HOST_KEY = 4;
+  }
+
+  uint32 prompt_id = 1;
+  Kind kind = 2;
+  // user@host of the server that asks (a jump host or the target).
+  string host = 3;
+  string message = 4;
+  // True if the answer may be shown while typed.
+  bool echo = 5;
+  string key_type = 6;
+  string fingerprint = 7;
+}
+
+// ConnectAnswerRequest answers a ConnectPrompt. The answer is a secret: the
+// core never logs or stores it.
+message ConnectAnswerRequest {
+  // ID of the ConnectRequest.
+  uint64 connect_id = 1;
+  uint32 prompt_id = 2;
+  string answer = 3;
+  // The user cancelled: stop connecting.
+  bool cancel = 4;
+}
+
+message ConnectResponse {
+  // Use in ListDirRequest and DisconnectRequest. Equals the ConnectRequest ID.
+  uint64 connection_id = 1;
+  // user@host, with :port if not 22.
+  string label = 2;
+  // Folder the server starts in, usually the user's home.
+  string home = 3;
+}
+
+message DisconnectRequest {
+  uint64 connection_id = 1;
+}
+
+// ListSshHostsRequest lists the host names in ~/.ssh/config.
+message ListSshHostsRequest {}
+
+message ListSshHostsResponse {
+  repeated string hosts = 1;
+}
+
+// Ack answers requests that return nothing.
+message Ack {}
 
 message Error {
   // Stable machine-readable code, for example "not_found".

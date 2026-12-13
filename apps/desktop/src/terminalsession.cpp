@@ -2,6 +2,7 @@
 
 #include "terminalsession.h"
 
+#include "connectionmanager.h"
 #include "coreclient.h"
 #include "terminalwidget.h"
 
@@ -42,10 +43,14 @@ QByteArray shellQuote(const QString &text)
 
 } // namespace
 
-TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget, QObject *parent)
+TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget,
+                                 ConnectionManager *connections, const QString &destination,
+                                 QObject *parent)
     : QObject(parent)
     , m_core(core)
     , m_widget(widget)
+    , m_connections(connections)
+    , m_destination(destination)
 {
     connect(widget->screen(), &TerminalScreen::output, this, &TerminalSession::onInput);
     connect(widget, &TerminalWidget::sizeChanged, this, &TerminalSession::onSizeChanged);
@@ -65,11 +70,12 @@ TerminalSession::~TerminalSession()
     // Closes the shell.
     if (m_call)
         m_call->cancel();
+    releaseConnection();
 }
 
 void TerminalSession::start(const QString &folder)
 {
-    if (m_call)
+    if (isRunning())
         return;
     m_folder = folder;
     m_started = false;
@@ -82,9 +88,38 @@ void TerminalSession::start(const QString &folder)
     m_reportsSeen = false;
     m_directory.clear();
     m_integrationScript.clear();
+    m_shellHost.clear();
 
+    if (m_destination.isEmpty()) {
+        openShell(folder, 0);
+        return;
+    }
+    if (!m_connections) {
+        m_widget->showNotice(tr("[Servers are not available here.]"));
+        return;
+    }
+    m_connecting = true;
+    emit runningChanged(true);
+    m_connections->connect(m_destination, this, [this, folder](quint64 id, const QString &error) {
+        m_connecting = false;
+        if (!id) {
+            m_pendingInput.clear();
+            m_widget->showNotice(tr("[%1 Press Enter to try again.]").arg(error));
+            m_restartOnEnter = true;
+            emit runningChanged(false);
+            return;
+        }
+        m_connections->retain(id);
+        m_connection = id;
+        openShell(folder, id);
+    });
+}
+
+void TerminalSession::openShell(const QString &folder, quint64 connection)
+{
     ipc::TerminalOpenRequest open;
     open.setCwd(folder);
+    open.setConnectionId(connection);
     open.setCols(quint32(m_widget->screen()->cols()));
     open.setRows(quint32(m_widget->screen()->rows()));
     ipc::Request request;
@@ -98,7 +133,7 @@ void TerminalSession::start(const QString &folder)
 
 void TerminalSession::onInput(const QByteArray &data)
 {
-    if (m_call) {
+    if (m_call || m_connecting) {
         if (m_started)
             sendInput(data);
         else
@@ -149,12 +184,26 @@ void TerminalSession::onEvent(const ipc::Event &event)
     }
 }
 
+void TerminalSession::releaseConnection()
+{
+    if (m_connection && m_connections)
+        m_connections->release(m_connection);
+    m_connection = 0;
+}
+
 void TerminalSession::onFinished(const ipc::Response &response)
 {
     m_call = nullptr;
     m_started = false;
     m_atPrompt = false;
-    if (response.hasTerminalExited()) {
+    const QString code = response.hasError() ? response.error().code() : QString();
+    if (code == QLatin1String("connection_lost") || code == QLatin1String("not_connected")) {
+        if (m_connections)
+            m_connections->markLost(m_connection);
+        m_widget->showNotice(
+            tr("[The connection to the server was lost. Press Enter to reconnect.]"));
+        m_restartOnEnter = true;
+    } else if (response.hasTerminalExited()) {
         m_widget->showNotice(tr("[The shell exited with code %1. Press Enter to start a new one.]")
                                  .arg(int(response.terminalExited().exitCode())));
         m_restartOnEnter = true;
@@ -165,6 +214,7 @@ void TerminalSession::onFinished(const ipc::Response &response)
                                  .arg(response.error().message()));
         m_restartOnEnter = true;
     }
+    releaseConnection();
     emit runningChanged(false);
     emit syncStateChanged();
 }
@@ -184,10 +234,27 @@ void TerminalSession::setAtPrompt(bool atPrompt)
     emit syncStateChanged();
 }
 
+bool TerminalSession::isOwnHost(const QString &host)
+{
+    if (m_destination.isEmpty())
+        return isLocalHost(host);
+    // On a server, the shell DirHatch started reports first; a different
+    // host later means ssh to another machine inside the terminal.
+    if (m_shellHost.isEmpty())
+        m_shellHost = host;
+    return host.compare(m_shellHost, Qt::CaseInsensitive) == 0;
+}
+
 void TerminalSession::onDirectoryReported(const QString &host, const QString &path)
 {
     m_reportsSeen = true;
-    if (!isLocalHost(host) || samePath(path, m_directory))
+    if (!isOwnHost(host))
+        return;
+    // Server paths are not on this computer: compare them as text.
+    const bool same = m_destination.isEmpty()
+                          ? samePath(path, m_directory)
+                          : QDir::cleanPath(path) == QDir::cleanPath(m_directory);
+    if (same)
         return;
     m_directory = path;
     emit directoryChanged(path);
@@ -208,7 +275,10 @@ void TerminalSession::onPromptStarted(const QString &options)
 
 bool TerminalSession::followPanel(const QString &path)
 {
-    if (!m_call || !m_started || !m_atPrompt || path.isEmpty() || samePath(path, m_directory))
+    if (!m_call || !m_started || !m_atPrompt || path.isEmpty())
+        return false;
+    if (m_destination.isEmpty() ? samePath(path, m_directory)
+                                : QDir::cleanPath(path) == QDir::cleanPath(m_directory))
         return false;
     if (m_hiddenCd) {
         // zsh: a hidden key; the shell changes folder and redraws its prompt.

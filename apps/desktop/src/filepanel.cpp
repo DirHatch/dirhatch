@@ -8,21 +8,30 @@
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QRegularExpression>
 #include <QTableView>
+#include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace dirhatch {
 
-FilePanel::FilePanel(CoreClient *core, QWidget *parent)
+FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *parent)
     : QWidget(parent)
-    , m_model(new DirectoryModel(core, this))
-    , m_pathLabel(new QLabel(this))
+    , m_model(new DirectoryModel(core, connections, this))
+    , m_pathEdit(new QLineEdit(this))
     , m_view(new QTableView(this))
     , m_statusLabel(new QLabel(this))
 {
-    m_pathLabel->setAutoFillBackground(true);
-    m_pathLabel->setContentsMargins(6, 3, 6, 3);
-    m_pathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_pathEdit->setFrame(false);
+    m_pathEdit->setTextMargins(4, 2, 4, 2);
+    m_pathEdit->setPlaceholderText(tr("Folder, user@host:/path, or ssh://user@host:port/path"));
+    m_pathEdit->installEventFilter(this);
+    connect(m_pathEdit, &QLineEdit::returnPressed, this, [this] {
+        if (openLocation(m_pathEdit->text()))
+            m_view->setFocus();
+    });
     m_statusLabel->setContentsMargins(6, 2, 6, 2);
 
     m_view->setModel(m_model);
@@ -53,7 +62,7 @@ FilePanel::FilePanel(CoreClient *core, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(m_pathLabel);
+    layout->addWidget(m_pathEdit);
     layout->addWidget(m_view, 1);
     layout->addWidget(m_statusLabel);
 
@@ -80,6 +89,22 @@ FilePanel::FilePanel(CoreClient *core, QWidget *parent)
 
 bool FilePanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_pathEdit) {
+        if (event->type() == QEvent::KeyPress &&
+            static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            updatePath();
+            m_view->setFocus();
+            return true;
+        }
+        if (event->type() == QEvent::FocusIn) {
+            setActive(true);
+            QTimer::singleShot(0, m_pathEdit, &QLineEdit::selectAll);
+        } else if (event->type() == QEvent::FocusOut) {
+            setActive(false);
+            updatePath();
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (watched == m_view) {
         switch (event->type()) {
         case QEvent::FocusIn:
@@ -129,21 +154,83 @@ void FilePanel::activateCurrent()
 
 void FilePanel::setActive(bool active)
 {
-    QPalette palette = m_pathLabel->palette();
+    QPalette palette = m_pathEdit->palette();
     const QPalette &app = this->palette();
-    palette.setColor(QPalette::Window, active ? app.color(QPalette::Active, QPalette::Highlight)
-                                              : app.color(QPalette::Window));
-    palette.setColor(QPalette::WindowText,
-                     active ? app.color(QPalette::Active, QPalette::HighlightedText)
-                            : app.color(QPalette::WindowText));
-    m_pathLabel->setPalette(palette);
+    palette.setColor(QPalette::Base, active ? app.color(QPalette::Active, QPalette::Highlight)
+                                            : app.color(QPalette::Window));
+    palette.setColor(QPalette::Text, active ? app.color(QPalette::Active, QPalette::HighlightedText)
+                                            : app.color(QPalette::WindowText));
+    m_pathEdit->setPalette(palette);
+}
+
+void FilePanel::editPath()
+{
+    m_pathEdit->setFocus(Qt::ShortcutFocusReason);
+}
+
+bool FilePanel::parseLocation(const QString &text, QString *destination, QString *path)
+{
+    const QString input = text.trimmed();
+    destination->clear();
+    path->clear();
+    if (input.isEmpty())
+        return false;
+
+    if (input.startsWith(QLatin1String("ssh://")) || input.startsWith(QLatin1String("sftp://"))) {
+        const QUrl url(input);
+        if (!url.isValid() || url.host().isEmpty())
+            return false;
+        QString server = url.host();
+        if (server.contains(u':'))
+            server = u'[' + server + u']';
+        if (!url.userName().isEmpty())
+            server = url.userName() + u'@' + server;
+        if (url.port() > 0)
+            server += u':' + QString::number(url.port());
+        *destination = server;
+        *path = url.path();
+        return true;
+    }
+
+    // user@host:path or host:path (scp style). A single letter before the
+    // colon is a Windows drive.
+    static const QRegularExpression scp(QStringLiteral(R"(^((?:[^@/\\:]+@)?[^@/\\:]{2,}):(.*)$)"));
+    if (const auto match = scp.match(input); match.hasMatch()) {
+        *destination = match.captured(1);
+        *path = match.captured(2);
+        return true;
+    }
+
+    *path = input == u'~' || input.startsWith(QLatin1String("~/"))
+                ? QDir::homePath() + input.mid(1)
+                : QDir::fromNativeSeparators(input);
+    return true;
+}
+
+bool FilePanel::openLocation(const QString &text)
+{
+    QString destination, path;
+    if (!parseLocation(text, &destination, &path))
+        return false;
+    m_model->openAt(destination, path);
+    return true;
+}
+
+void FilePanel::goToLocalDisk()
+{
+    if (!m_model->isLocal())
+        m_model->openAt({}, m_model->lastLocalPath());
 }
 
 void FilePanel::updatePath()
 {
+    if (m_pathEdit->hasFocus())
+        return;
     const QString path = m_model->path();
-    m_pathLabel->setText(path.isEmpty() ? tr("…") : QDir::toNativeSeparators(path));
-    m_pathLabel->setToolTip(m_pathLabel->text());
+    m_pathEdit->setText(m_model->isLocal() ? QDir::toNativeSeparators(path)
+                                           : m_model->displayPath());
+    m_pathEdit->setToolTip(m_pathEdit->text());
+    m_pathEdit->setCursorPosition(0);
 }
 
 void FilePanel::updateStatus()
@@ -152,6 +239,9 @@ void FilePanel::updateStatus()
     switch (m_model->state()) {
     case DirectoryModel::State::Empty:
         m_statusLabel->clear();
+        break;
+    case DirectoryModel::State::Connecting:
+        m_statusLabel->setText(tr("Connecting…"));
         break;
     case DirectoryModel::State::Loading:
         m_statusLabel->setText(tr("Loading… %n item(s)", nullptr, count));

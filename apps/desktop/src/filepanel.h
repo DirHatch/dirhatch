@@ -5,10 +5,12 @@
 #include <QWidget>
 
 class QLabel;
+class QLineEdit;
 class QTableView;
 
 namespace dirhatch {
 
+class ConnectionManager;
 class CoreClient;
 class DirectoryModel;
 
@@ -16,15 +18,29 @@ class DirectoryModel;
 //
 // Keys: Enter opens the current folder, Backspace goes to the parent folder,
 // Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads.
+//
+// The path bar can be edited (click it, or editPath()): type a local path,
+// user@host:/path, or ssh://user@host:port/path and press Enter.
 class FilePanel : public QWidget
 {
     Q_OBJECT
 
 public:
-    explicit FilePanel(CoreClient *core, QWidget *parent = nullptr);
+    FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *parent = nullptr);
 
     DirectoryModel *model() const { return m_model; }
     QTableView *view() const { return m_view; }
+
+    // Moves the keyboard focus to the path bar.
+    void editPath();
+    // Opens a location typed by the user. Returns false if it is not valid.
+    bool openLocation(const QString &text);
+    // Goes back from a server to the last local folder.
+    void goToLocalDisk();
+
+    // Splits what the user typed into a server (empty for the local disk)
+    // and a path on it (empty means the home folder).
+    static bool parseLocation(const QString &text, QString *destination, QString *path);
 
 signals:
     void switchPanelRequested();
@@ -40,7 +56,7 @@ private:
     void ensureCurrentRow();
 
     DirectoryModel *m_model;
-    QLabel *m_pathLabel;
+    QLineEdit *m_pathEdit;
     QTableView *m_view;
     QLabel *m_statusLabel;
 };

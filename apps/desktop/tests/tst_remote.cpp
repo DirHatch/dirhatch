@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "connectionmanager.h"
+#include "coreclient.h"
+#include "directorymodel.h"
+#include "filepanel.h"
+#include "ipc.qpb.h"
+#include "mainwindow.h"
+#include "terminalsession.h"
+#include "terminalwidget.h"
+
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QTableView>
+#include <QTemporaryDir>
+#include <QTest>
+
+using dirhatch::ConnectionManager;
+using dirhatch::CoreClient;
+using dirhatch::DirectoryModel;
+using dirhatch::FilePanel;
+using dirhatch::MainWindow;
+using dirhatch::PromptHandler;
+using dirhatch::TerminalScreen;
+using dirhatch::TerminalSession;
+using dirhatch::TerminalWidget;
+using namespace std::chrono_literals;
+
+namespace {
+
+// Answers prompts from a list; an empty list cancels.
+class ScriptedPrompts : public PromptHandler
+{
+public:
+    QList<dirhatch::ipc::ConnectPrompt::Kind> asked;
+    QHash<dirhatch::ipc::ConnectPrompt::Kind, QStringList> answers;
+
+    void ask(const dirhatch::ipc::ConnectPrompt &prompt,
+             std::function<void(std::optional<QString>)> reply) override
+    {
+        asked.append(prompt.kind());
+        QStringList &list = answers[prompt.kind()];
+        if (list.isEmpty())
+            reply(std::nullopt);
+        else
+            reply(list.takeFirst());
+    }
+};
+
+QStringList names(const DirectoryModel &model)
+{
+    QStringList result;
+    for (int row = 0; row < model.rowCount(); ++row)
+        result.append(model.index(row, 0).data(DirectoryModel::NameRole).toString());
+    return result;
+}
+
+void writeFile(const QString &path, const QByteArray &data)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(data);
+}
+
+QString screenText(const TerminalScreen &screen)
+{
+    QStringList lines;
+    const qint64 end = screen.screenTopLine() + screen.rows();
+    for (qint64 line = screen.firstLine(); line < end; ++line)
+        lines.append(screen.text(line, 0, line, screen.cols()));
+    return lines.join(u'\n');
+}
+
+void type(TerminalScreen &screen, const QString &text)
+{
+    screen.sendKey(0, {}, text);
+    screen.sendKey(Qt::Key_Return, {}, {});
+}
+
+} // namespace
+
+class TestRemote : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_home.isValid() && m_root.isValid());
+        const QDir root(m_root.path());
+        QVERIFY(root.mkpath(QStringLiteral("sub")));
+        writeFile(root.filePath(QStringLiteral("hello.txt")), "hi");
+
+        m_sshd.setProgram(QStringLiteral(DIRHATCH_TEST_SSHD));
+        m_sshd.setArguments({QStringLiteral("-user"), QStringLiteral("alice"),
+                             QStringLiteral("-password"), QStringLiteral("secret"),
+                             QStringLiteral("-root"), m_root.path()});
+        m_sshd.start();
+        QVERIFY(m_sshd.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(m_sshd.canReadLine(), 10s);
+        const QByteArray line = m_sshd.readLine().trimmed();
+        QVERIFY2(line.startsWith("PORT "), line.constData());
+        m_port = line.mid(5).toInt();
+
+        const QDir ssh(m_home.filePath(QStringLiteral(".ssh")));
+        QVERIFY(QDir().mkpath(ssh.path()));
+        writeFile(ssh.filePath(QStringLiteral("config")),
+                  QStringLiteral("Host test\n  HostName 127.0.0.1\n  Port %1\n  User alice\n"
+                                 "  IdentityAgent none\n  IdentitiesOnly yes\n"
+                                 "  GlobalKnownHostsFile ~/.ssh/global_known_hosts\n")
+                      .arg(m_port)
+                      .toUtf8());
+
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("HOME"), m_home.path());
+        env.insert(QStringLiteral("USERPROFILE"), m_home.path());
+        env.remove(QStringLiteral("SSH_AUTH_SOCK"));
+        m_core.setEnvironment(env);
+        m_core.start();
+        QTRY_COMPARE_WITH_TIMEOUT(m_core.state(), CoreClient::State::Ready, 10s);
+    }
+
+    void cleanupTestCase()
+    {
+        m_sshd.closeWriteChannel();
+        m_sshd.waitForFinished(5000);
+    }
+
+    void parsesLocations()
+    {
+        const auto parse = [](const QString &text) {
+            QString destination, path;
+            const bool ok = FilePanel::parseLocation(text, &destination, &path);
+            return QStringList{ok ? QStringLiteral("ok") : QStringLiteral("bad"), destination,
+                               path};
+        };
+        QCOMPARE(parse("deploy@web:/var/www"), (QStringList{"ok", "deploy@web", "/var/www"}));
+        QCOMPARE(parse("web:"), (QStringList{"ok", "web", ""}));
+        QCOMPARE(parse("ssh://deploy@web:2222/srv"),
+                 (QStringList{"ok", "deploy@web:2222", "/srv"}));
+        QCOMPARE(parse("/usr/local"), (QStringList{"ok", "", "/usr/local"}));
+        QCOMPARE(parse("C:\\Users"),
+                 (QStringList{"ok", "", QDir::fromNativeSeparators("C:\\Users")}));
+        QCOMPARE(parse("~/src"), (QStringList{"ok", "", QDir::homePath() + "/src"}));
+        QCOMPARE(parse("  "), (QStringList{"bad", "", ""}));
+    }
+
+    void browsesServerWithOneSharedConnection()
+    {
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+
+        DirectoryModel first(&m_core, &connections);
+        first.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(first.state(), DirectoryModel::State::Loaded, 15s);
+        QVERIFY(!first.isLocal());
+        QCOMPARE(names(first).mid(1), (QStringList{"sub", "hello.txt"}));
+        QVERIFY2(first.displayPath().startsWith(QStringLiteral("ssh://alice@test:%1/").arg(m_port)),
+                 qPrintable(first.displayPath()));
+        QCOMPARE(prompts.asked.size(), 2);
+        QFile knownHosts(m_home.filePath(QStringLiteral(".ssh/known_hosts")));
+        QVERIFY(knownHosts.open(QIODevice::ReadOnly));
+        QVERIFY(
+            knownHosts.readAll().contains(QStringLiteral("[127.0.0.1]:%1").arg(m_port).toUtf8()));
+
+        // The second panel uses the same connection: no new questions.
+        DirectoryModel second(&m_core, &connections);
+        second.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(second.state(), DirectoryModel::State::Loaded, 15s);
+        QCOMPARE(prompts.asked.size(), 2);
+
+        second.openChild(QStringLiteral("sub"));
+        QTRY_COMPARE_WITH_TIMEOUT(second.state(), DirectoryModel::State::Loaded, 15s);
+        QVERIFY(second.path().endsWith(QStringLiteral("/sub")));
+        QSignalSpy current(&second, &DirectoryModel::currentNameLoaded);
+        second.openParent();
+        QTRY_COMPARE_WITH_TIMEOUT(current.count(), 1, 15s);
+
+        second.openChild(QStringLiteral("missing"));
+        QTRY_COMPARE_WITH_TIMEOUT(second.state(), DirectoryModel::State::Failed, 15s);
+        QCOMPARE(second.path(), first.path());
+
+        // Back to the local disk: the connection closes with its last user.
+        second.openAt({}, m_root.path());
+        QTRY_COMPARE_WITH_TIMEOUT(second.state(), DirectoryModel::State::Loaded, 15s);
+        QVERIFY(second.isLocal());
+        QVERIFY(connections.openConnection(QStringLiteral("test")) != 0);
+        first.openAt({}, m_root.path());
+        QTRY_COMPARE_WITH_TIMEOUT(first.state(), DirectoryModel::State::Loaded, 15s);
+        QCOMPARE(connections.openConnection(QStringLiteral("test")), quint64(0));
+    }
+
+    void reportsWrongPasswordAndCancel()
+    {
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"a", "b", "c"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+        DirectoryModel model(&m_core, &connections);
+        model.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
+        QVERIFY2(model.errorString().contains(QStringLiteral("sign in")),
+                 qPrintable(model.errorString()));
+
+        // No answers: the first question is cancelled.
+        prompts.answers.clear();
+        model.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
+        QVERIFY2(model.errorString().contains(QStringLiteral("cancelled")),
+                 qPrintable(model.errorString()));
+    }
+
+    void refusesChangedHostKey()
+    {
+        const QString path = m_home.filePath(QStringLiteral(".ssh/known_hosts"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray saved = file.readAll();
+        file.close();
+        // Another (valid) ed25519 key for the same server.
+        writeFile(
+            path,
+            QStringLiteral("[127.0.0.1]:%1 ssh-ed25519 "
+                           "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n")
+                .arg(m_port)
+                .toUtf8());
+
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+        DirectoryModel model(&m_core, &connections);
+        model.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
+        QVERIFY2(model.errorString().contains(QStringLiteral("ssh-keygen -R")),
+                 qPrintable(model.errorString()));
+        QVERIFY(prompts.asked.isEmpty());
+        writeFile(path, saved);
+    }
+
+    void runsTerminalOnServer()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The test server runs POSIX shells");
+#endif
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+        const QString root = QDir(m_root.path()).canonicalPath();
+        const QString sub = root + QStringLiteral("/sub");
+
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&m_core, &widget, &connections, QStringLiteral("test"));
+        session.start(root);
+        QVERIFY(session.isRunning());
+        type(*widget.screen(), QStringLiteral("echo on-server-$((40+2))"));
+        QTRY_VERIFY2_WITH_TIMEOUT(screenText(*widget.screen()).contains("on-server-42"),
+                                  qPrintable(screenText(*widget.screen()).trimmed()), 15s);
+        // The terminal keeps the connection open on its own.
+        QVERIFY(connections.openConnection(QStringLiteral("test")) != 0);
+
+        if (session.syncState() != TerminalSession::SyncState::Off) {
+            QTRY_COMPARE_WITH_TIMEOUT(session.directory(), root, 15s);
+            QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+            QVERIFY(session.followPanel(sub));
+            QTRY_COMPARE_WITH_TIMEOUT(session.directory(), sub, 15s);
+            QSignalSpy changed(&session, &TerminalSession::directoryChanged);
+            QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+            type(*widget.screen(), QStringLiteral("cd .."));
+            QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 15s);
+            QCOMPARE(changed.first().first().toString(), root);
+        }
+
+        type(*widget.screen(), QStringLiteral("exit 4"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.isRunning(), 15s);
+        QVERIFY(screenText(*widget.screen()).contains("code 4"));
+        QCOMPARE(connections.openConnection(QStringLiteral("test")), quint64(0));
+    }
+
+    void terminalFollowsTheActivePanelLocation()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The test server runs POSIX shells");
+#endif
+        MainWindow window(&m_core);
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        window.connections()->setPromptHandler(&prompts);
+        window.resize(1000, 700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const QString root = QDir(m_root.path()).canonicalPath();
+
+        window.leftPanel()->model()->openAt({}, root);
+        window.rightPanel()->model()->openAt(QStringLiteral("test"), root);
+        QTRY_COMPARE_WITH_TIMEOUT(window.rightPanel()->model()->state(),
+                                  DirectoryModel::State::Loaded, 15s);
+
+        window.rightPanel()->view()->setFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QStringLiteral("test"),
+                                  15s);
+        TerminalSession *remote = window.terminalSession();
+        QTRY_VERIFY_WITH_TIMEOUT(screenText(*remote->widget()->screen()).contains(u'$') ||
+                                     screenText(*remote->widget()->screen()).contains(u'%') ||
+                                     screenText(*remote->widget()->screen()).contains(u'#'),
+                                 15s);
+
+        window.leftPanel()->view()->setFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QString(), 15s);
+        // The server's shell keeps running in the background.
+        QVERIFY(remote->isRunning());
+        QVERIFY(window.terminal() != remote->widget());
+    }
+
+    void reportsLostConnection()
+    {
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+        DirectoryModel model(&m_core, &connections);
+        model.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Loaded, 15s);
+#ifndef Q_OS_WIN
+        TerminalWidget widget;
+        TerminalSession terminal(&m_core, &widget, &connections, QStringLiteral("test"));
+        terminal.start({});
+        type(*widget.screen(), QStringLiteral("echo ready-$((1+1))"));
+        QTRY_VERIFY2_WITH_TIMEOUT(screenText(*widget.screen()).contains("ready-2"),
+                                  qPrintable(screenText(*widget.screen()).trimmed()), 15s);
+#endif
+
+        // The server goes away (this ends the test server).
+        m_sshd.closeWriteChannel();
+        QVERIFY(m_sshd.waitForFinished(5000));
+        model.reload();
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
+        QVERIFY2(model.errorString().contains(QStringLiteral("lost")),
+                 qPrintable(model.errorString()));
+#ifndef Q_OS_WIN
+        QTRY_VERIFY_WITH_TIMEOUT(!terminal.isRunning(), 15s);
+        QVERIFY2(screenText(*widget.screen()).contains("connection to the server was lost"),
+                 qPrintable(screenText(*widget.screen())));
+#endif
+
+        // Reloading again tries to reconnect.
+        model.reload();
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Connecting, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
+        QVERIFY2(model.errorString().contains(QStringLiteral("connect")),
+                 qPrintable(model.errorString()));
+    }
+
+private:
+    QTemporaryDir m_home;
+    QTemporaryDir m_root;
+    QProcess m_sshd;
+    int m_port = 0;
+    CoreClient m_core{QStringLiteral(DIRHATCH_CORE_PROGRAM)};
+};
+
+QTEST_MAIN(TestRemote)
+#include "tst_remote.moc"

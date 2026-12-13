@@ -84,6 +84,8 @@ public:
     qint64 processId() const;
 
     void setHeartbeat(std::chrono::milliseconds interval, std::chrono::milliseconds timeout);
+    // Environment for the core process (tests use another home folder).
+    void setEnvironment(const QProcessEnvironment &environment) { m_environment = environment; }
 
     // Sends a request. The returned call is owned by the client.
     CoreCall *call(const ipc::Request &request);
@@ -111,6 +113,7 @@ private:
     void discardProcess();
 
     QString m_program;
+    QProcessEnvironment m_environment = QProcessEnvironment::systemEnvironment();
     QPointer<QProcess> m_process;
     QProtobufSerializer m_serializer;
     FrameDecoder m_decoder;

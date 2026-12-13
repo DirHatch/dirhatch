@@ -16,6 +16,7 @@ class Response;
 
 namespace dirhatch {
 
+class ConnectionManager;
 class CoreCall;
 class CoreClient;
 
@@ -23,8 +24,10 @@ class CoreClient;
 // the folder has a parent. Folders come first, then files, each sorted by
 // name ignoring case.
 //
-// Navigation only takes effect once the core has opened the new folder: if
-// that fails, the model keeps showing the previous folder.
+// The folder is on the local disk or on a server (an SSH destination, opened
+// through the ConnectionManager). Navigation only takes effect once the core
+// has opened the new folder: if that fails, the model keeps showing the
+// previous folder.
 class DirectoryModel : public QAbstractTableModel
 {
     Q_OBJECT
@@ -38,21 +41,35 @@ public:
         NameRole,                           // QString: entry name
     };
 
-    enum class State { Empty, Loading, Loaded, Failed };
+    enum class State { Empty, Connecting, Loading, Loaded, Failed };
     Q_ENUM(State)
 
+    DirectoryModel(CoreClient *core, ConnectionManager *connections, QObject *parent = nullptr);
     explicit DirectoryModel(CoreClient *core, QObject *parent = nullptr);
     ~DirectoryModel() override;
 
-    // Opens path joined with child (child may be "" or ".."). An empty path
-    // means the home folder. When the listing finishes, the entry called
-    // selectName is reported with currentNameLoaded().
+    // Opens path joined with child (child may be "" or "..") where the model
+    // is now: the local disk or the current server. An empty path means the
+    // home folder. When the listing finishes, the entry called selectName is
+    // reported with currentNameLoaded().
     void open(const QString &path, const QString &child = {}, const QString &selectName = {});
+    // Opens a folder on a server (destination: alias, user@host, ...), or on
+    // the local disk if destination is empty. Connects if needed.
+    void openAt(const QString &destination, const QString &path, const QString &child = {},
+                const QString &selectName = {});
     void openChild(const QString &name);
     void openParent();
     void reload();
 
     QString path() const { return m_path; }
+    // Empty for the local disk.
+    QString destination() const { return m_destination; }
+    bool isLocal() const { return m_destination.isEmpty(); }
+    // The path as shown to the user: user@host:/path for a server
+    // (ssh://user@host:port/path if the port is not 22).
+    QString displayPath() const;
+    // Last local folder shown, for going back from a server.
+    QString lastLocalPath() const { return m_lastLocalPath; }
     State state() const { return m_state; }
     // Number of entries, without the ".." row.
     int entryCount() const { return int(m_entries.size()); }
@@ -86,13 +103,27 @@ private:
     void addPage(std::vector<Entry> page);
     void setState(State state);
     void cancelCall();
+    void startListing(const QString &destination, quint64 connection, const QString &path,
+                      const QString &child);
+    void releasePending();
     int firstEntryRow() const { return m_hasParent ? 1 : 0; }
     const Entry &entryAt(int row) const { return m_entries[size_t(row - firstEntryRow())]; }
     QIcon icon(bool isDirectory) const;
 
     CoreClient *m_core;
+    ConnectionManager *m_connections = nullptr;
     QPointer<CoreCall> m_call;
     QString m_selectName;
+    quint64 m_openSerial = 0; // ignores answers to older open requests
+
+    // Where the folder being opened is, until the core reports it opened.
+    QString m_pendingDestination;
+    quint64 m_pendingConnection = 0; // retained
+
+    QString m_destination;
+    quint64 m_connection = 0; // retained, 0 for the local disk
+    QString m_label;
+    QString m_lastLocalPath;
 
     QString m_path;
     bool m_hasParent = false;

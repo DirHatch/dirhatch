@@ -14,6 +14,7 @@ class Response;
 
 namespace dirhatch {
 
+class ConnectionManager;
 class CoreCall;
 class CoreClient;
 class TerminalWidget;
@@ -40,12 +41,19 @@ public:
     };
     Q_ENUM(SyncState)
 
-    TerminalSession(CoreClient *core, TerminalWidget *widget, QObject *parent = nullptr);
+    // destination is a server (opened through connections), or empty for a
+    // local shell.
+    TerminalSession(CoreClient *core, TerminalWidget *widget,
+                    ConnectionManager *connections = nullptr, const QString &destination = {},
+                    QObject *parent = nullptr);
     ~TerminalSession() override;
 
     // Starts a shell in folder (empty means home), unless one is running.
+    // For a server, connects first if needed.
     void start(const QString &folder);
-    bool isRunning() const { return m_call != nullptr; }
+    bool isRunning() const { return m_call != nullptr || m_connecting; }
+    QString destination() const { return m_destination; }
+    TerminalWidget *widget() const { return m_widget; }
 
     SyncState syncState() const;
     // Last folder the shell reported on this computer, or empty.
@@ -73,10 +81,18 @@ private:
     void sendInput(const QByteArray &data);
     void onDirectoryReported(const QString &host, const QString &path);
     void onPromptStarted(const QString &options);
+    void openShell(const QString &folder, quint64 connection);
+    void releaseConnection();
+    bool isOwnHost(const QString &host);
     void setAtPrompt(bool atPrompt);
 
     CoreClient *m_core;
     TerminalWidget *m_widget;
+    ConnectionManager *m_connections;
+    QString m_destination;
+    quint64 m_connection = 0; // retained while the shell runs
+    bool m_connecting = false;
+    QString m_shellHost; // host name the shell on a server reports
     QPointer<CoreCall> m_call;
     quint64 m_terminalId = 0;
     bool m_started = false;
