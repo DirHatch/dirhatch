@@ -101,6 +101,45 @@ TerminalWidget ── keys, paste ──► TerminalScreen ── bytes ──�
 `apps/desktop/tests/bench_terminal` measures `cat` of a 100 MB file and how
 fast Ctrl+C stops endless output (macOS and Linux).
 
+### Panel sync
+
+The active file panel (the one used last) follows `cd` in the terminal, and
+the terminal follows the active panel, also when you switch panels.
+
+- The core starts zsh and bash with small hook scripts
+  (`core/internal/terminal/shellintegration`). It never changes the user's
+  own startup files:
+  - zsh: `ZDOTDIR` points to DirHatch's folder, whose files load the user's
+    `.zshenv`, `.zprofile`, and `.zshrc`, add the hooks, and then give
+    `ZDOTDIR` back.
+  - bash: `--init-file` points to a script that loads the files bash would
+    load itself (login or not), then adds the hooks.
+  The scripts are written to the user's cache folder, in a subfolder named
+  after their content.
+- Before each prompt the hooks send the current folder (OSC 7,
+  `file://host/path`) and mark where the prompt starts and ends (OSC 133 A and
+  B). These codes are invisible. `TerminalScreen` turns them into signals.
+- Terminal → panel: a folder reported from this computer opens in the active
+  panel. A different host name (for example after `ssh` in the terminal) is
+  ignored.
+- Panel → terminal: when the active panel opens another folder, or the other
+  panel becomes active (Tab or a click), and the shell
+  waits at an empty prompt (after a prompt end mark, before the user typed
+  anything), `TerminalSession` changes the shell's folder. While a command
+  runs, nothing is sent.
+  - zsh: the hook announces `dirhatch=zle` in its prompt start mark. DirHatch
+    then sends a hidden key (`ESC [5001~`, the folder percent-encoded, BEL).
+    A zsh widget changes the folder and redraws the prompt; no command
+    appears and the history is unchanged.
+  - bash cannot redraw its prompt from a key binding, so DirHatch types
+    ` cd -- '<folder>'` (the leading space keeps it out of the history) and,
+    when the next prompt starts, erases the old prompt and the command from
+    the screen.
+- A shell started inside the terminal (for example `sudo -s`) has no hooks.
+  The status bar then says sync is waiting for the prompt and offers to load
+  the hooks into that shell with one command.
+- Other shells (fish, PowerShell, cmd) work without sync for now.
+
 ## Repository layout
 
 | Path | Contents |

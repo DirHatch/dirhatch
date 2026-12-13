@@ -4,6 +4,8 @@
 #include "terminalsession.h"
 #include "terminalwidget.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -33,6 +35,11 @@ void type(TerminalScreen &screen, const QString &text)
         else
             screen.sendKey(0, {}, QString(c));
     }
+}
+
+QString canonical(const QString &path)
+{
+    return QFileInfo(path).canonicalFilePath();
 }
 
 } // namespace
@@ -72,6 +79,46 @@ private slots:
         type(*widget.screen(), "exit\r");
         QTRY_VERIFY_WITH_TIMEOUT(!session.isRunning(), 15s);
         QCOMPARE(running.count(), 4);
+    }
+
+    void followsFoldersBothWays()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Panel sync supports zsh and bash");
+#endif
+        QTemporaryDir root;
+        const QString base = canonical(root.path());
+        const QString sub = QDir(base).filePath(QStringLiteral("it's a folder"));
+        QVERIFY(QDir().mkpath(sub));
+
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&m_core, &widget);
+        session.start(base);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(session.directory()), base, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+
+        // Panel -> terminal, with a quote in the folder name. No cd command
+        // may stay on the screen (hidden on zsh, erased on bash).
+        QVERIFY(session.followPanel(sub));
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(session.directory()), sub, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+        QVERIFY2(!allLines(*widget.screen()).join(u'\n').contains("cd --"),
+                 qPrintable(allLines(*widget.screen()).join(u'\n')));
+        QVERIFY2(!session.followPanel(sub), "already there");
+
+        // Terminal -> panel.
+        QSignalSpy changed(&session, &TerminalSession::directoryChanged);
+        type(*widget.screen(), "cd ..\r");
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 15s);
+        QCOMPARE(canonical(changed.first().first().toString()), base);
+
+        // Never type into a running command.
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+        type(*widget.screen(), "sleep 1\r");
+        QCOMPARE(session.syncState(), TerminalSession::SyncState::Waiting);
+        QVERIFY(!session.followPanel(sub));
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
     }
 
     void coreRestartClosesShell()

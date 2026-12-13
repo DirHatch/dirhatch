@@ -5,7 +5,42 @@
 #include "coreclient.h"
 #include "terminalwidget.h"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QSysInfo>
+#include <QUrl>
+
 namespace dirhatch {
+
+namespace {
+
+// The shell reports its host name: a different one means the folder is on
+// another computer (for example after ssh in the terminal).
+bool isLocalHost(const QString &host)
+{
+    if (host.isEmpty() || host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
+        return true;
+    const auto shortName = [](const QString &name) { return name.section(u'.', 0, 0).toLower(); };
+    return shortName(host) == shortName(QSysInfo::machineHostName());
+}
+
+bool samePath(const QString &a, const QString &b)
+{
+    if (QDir::cleanPath(a) == QDir::cleanPath(b))
+        return true;
+    // For example /var and /private/var on macOS.
+    const QString ca = QFileInfo(a).canonicalFilePath();
+    return !ca.isEmpty() && ca == QFileInfo(b).canonicalFilePath();
+}
+
+QByteArray shellQuote(const QString &text)
+{
+    QString quoted = text;
+    quoted.replace(u'\'', QLatin1String("'\\''"));
+    return "'" + quoted.toUtf8() + "'";
+}
+
+} // namespace
 
 TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget, QObject *parent)
     : QObject(parent)
@@ -14,6 +49,15 @@ TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget, QObje
 {
     connect(widget->screen(), &TerminalScreen::output, this, &TerminalSession::onInput);
     connect(widget, &TerminalWidget::sizeChanged, this, &TerminalSession::onSizeChanged);
+    connect(widget->screen(), &TerminalScreen::userInput, this, [this] { setAtPrompt(false); });
+    connect(widget->screen(), &TerminalScreen::promptReady, this, [this] {
+        m_reportsSeen = true;
+        setAtPrompt(true);
+    });
+    connect(widget->screen(), &TerminalScreen::directoryReported, this,
+            &TerminalSession::onDirectoryReported);
+    connect(widget->screen(), &TerminalScreen::promptStarted, this,
+            &TerminalSession::onPromptStarted);
 }
 
 TerminalSession::~TerminalSession()
@@ -31,6 +75,13 @@ void TerminalSession::start(const QString &folder)
     m_started = false;
     m_restartOnEnter = false;
     m_pendingInput.clear();
+    m_atPrompt = false;
+    m_hiddenCd = false;
+    m_promptLine = -1;
+    m_eraseFrom = -1;
+    m_reportsSeen = false;
+    m_directory.clear();
+    m_integrationScript.clear();
 
     ipc::TerminalOpenRequest open;
     open.setCwd(folder);
@@ -89,6 +140,8 @@ void TerminalSession::onEvent(const ipc::Event &event)
     }
     if (event.hasTerminalStarted()) {
         m_started = true;
+        m_integrationScript = event.terminalStarted().integrationScript();
+        emit syncStateChanged();
         // The widget may have been resized while the shell was starting.
         onSizeChanged(m_widget->screen()->rows(), m_widget->screen()->cols());
         if (!m_pendingInput.isEmpty())
@@ -100,6 +153,7 @@ void TerminalSession::onFinished(const ipc::Response &response)
 {
     m_call = nullptr;
     m_started = false;
+    m_atPrompt = false;
     if (response.hasTerminalExited()) {
         m_widget->showNotice(tr("[The shell exited with code %1. Press Enter to start a new one.]")
                                  .arg(int(response.terminalExited().exitCode())));
@@ -112,6 +166,69 @@ void TerminalSession::onFinished(const ipc::Response &response)
         m_restartOnEnter = true;
     }
     emit runningChanged(false);
+    emit syncStateChanged();
+}
+
+TerminalSession::SyncState TerminalSession::syncState() const
+{
+    if (!m_call || (!m_reportsSeen && m_integrationScript.isEmpty()))
+        return SyncState::Off;
+    return m_atPrompt ? SyncState::Ready : SyncState::Waiting;
+}
+
+void TerminalSession::setAtPrompt(bool atPrompt)
+{
+    if (m_atPrompt == atPrompt)
+        return;
+    m_atPrompt = atPrompt;
+    emit syncStateChanged();
+}
+
+void TerminalSession::onDirectoryReported(const QString &host, const QString &path)
+{
+    m_reportsSeen = true;
+    if (!isLocalHost(host) || samePath(path, m_directory))
+        return;
+    m_directory = path;
+    emit directoryChanged(path);
+}
+
+void TerminalSession::onPromptStarted(const QString &options)
+{
+    m_hiddenCd = options.split(u';').contains(QLatin1String("dirhatch=zle"));
+    TerminalScreen *screen = m_widget->screen();
+    if (m_eraseFrom >= 0) {
+        // Remove the previous prompt and the cd typed into it.
+        screen->eraseLines(m_eraseFrom, screen->cursorLine());
+        m_promptLine = std::exchange(m_eraseFrom, -1);
+    } else {
+        m_promptLine = screen->cursorLine();
+    }
+}
+
+bool TerminalSession::followPanel(const QString &path)
+{
+    if (!m_call || !m_started || !m_atPrompt || path.isEmpty() || samePath(path, m_directory))
+        return false;
+    if (m_hiddenCd) {
+        // zsh: a hidden key; the shell changes folder and redraws its prompt.
+        sendInput("\x1b[5001~" + QUrl::toPercentEncoding(path, "/") + "\a");
+    } else {
+        // bash: type the command (the leading space keeps it out of the
+        // history), then erase it from the screen at the next prompt.
+        m_eraseFrom = m_promptLine;
+        sendInput(" cd -- " + shellQuote(path) + "\r");
+    }
+    setAtPrompt(false);
+    return true;
+}
+
+void TerminalSession::enableSyncInShell()
+{
+    if (!m_call || !m_started || m_integrationScript.isEmpty())
+        return;
+    sendInput(" . " + shellQuote(m_integrationScript) + "\r");
+    setAtPrompt(false);
 }
 
 } // namespace dirhatch
