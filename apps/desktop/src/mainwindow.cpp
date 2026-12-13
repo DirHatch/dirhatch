@@ -353,8 +353,13 @@ bool MainWindow::handleCommandLineKey(QKeyEvent *event)
         m_commandLine->insert(QGuiApplication::clipboard()->text());
         return true;
     }
-    if (m_commandLine->text().isEmpty())
+    if (m_commandLine->text().isEmpty()) {
+        // Backspace belongs to the command line here: on an empty line it
+        // does nothing, so a stray press does not leave the folder.
+        if (event->key() == Qt::Key_Backspace)
+            return true;
         return !enter && event->key() != Qt::Key_Escape && m_commandLine->handleKey(event);
+    }
     if (enter) {
         runCommandLine();
         return true;

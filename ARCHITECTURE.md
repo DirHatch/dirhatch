@@ -86,8 +86,10 @@ Ctrl+O switches between two modes (`MainWindow`):
 - **Panels mode** (the default): the terminal is hidden and a command line
   (`CommandLine`) sits under the panels. The panel keeps the keyboard focus;
   an event filter passes typed text and line editing keys to the command
-  line, while arrows, Page Up/Down, Tab, and Enter or Backspace on an empty
-  line stay with the panel. Ctrl+Enter adds the name under the cursor,
+  line, while arrows, Page Up/Down, Tab, and Enter, Home, or End on an empty
+  line stay with the panel (Home and End go to the first and last entry).
+  Backspace on an empty line does nothing, so a stray press does not leave
+  the folder. Ctrl+Enter adds the name under the cursor,
   quoted for the shell.
   - Enter runs the line in the hidden shell of the active panel's location
     (`TerminalSession::runCommand`): it is typed at an empty prompt, like a

@@ -31,8 +31,9 @@ class TerminalWidget;
 // macOS).
 //
 // Panels mode: the terminal is hidden and a command line sits under the
-// panels. Arrows, Tab, and Enter on an empty line work in the panels; typed
-// text goes to the command line, and Enter runs it in the hidden shell of
+// panels. Arrows, Tab, and Enter on an empty line work in the panels (Home
+// and End too, while the line is empty); Backspace only edits the line;
+// typed text goes to the command line, and Enter runs it in the hidden shell of
 // the active panel's location. If the command still runs after a second
 // (an editor, a password prompt), the terminal opens until it is done.
 // Ctrl+Enter adds the name under the cursor to the line.

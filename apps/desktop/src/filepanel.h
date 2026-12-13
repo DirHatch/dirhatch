@@ -16,9 +16,10 @@ class DirectoryModel;
 
 // One file panel: the current path, the folder's entries, and a status line.
 //
-// Keys: Enter opens the current folder, Backspace goes to the parent folder,
-// Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads, Ctrl+S
-// (Control+S on macOS) starts a quick search.
+// Keys: Enter opens the current folder, Backspace goes to the parent folder
+// (in terminal mode; see MainWindow), Home and End go to the first and last
+// entry, Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads,
+// Ctrl+S (Control+S on macOS) starts a quick search.
 //
 // Quick search: a field at the bottom of the panel. The cursor jumps to the
 // first name that starts with what is typed (ignoring case); Down and Up go

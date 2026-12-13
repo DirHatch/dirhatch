@@ -164,6 +164,17 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 m_model->openParent();
                 return true;
             }
+            if ((key->key() == Qt::Key_Home || key->key() == Qt::Key_End) &&
+                !(key->modifiers() & ~(Qt::KeypadModifier | Qt::ShiftModifier))) {
+                const int rows = m_model->rowCount();
+                if (rows > 0) {
+                    const QModelIndex index = m_model->index(
+                        key->key() == Qt::Key_Home ? 0 : rows - 1, DirectoryModel::NameColumn);
+                    m_view->setCurrentIndex(index);
+                    m_view->scrollTo(index);
+                }
+                return true;
+            }
             if (isControlKey(key, Qt::Key_S)) {
                 startQuickSearch();
                 return true;

@@ -147,10 +147,15 @@ private slots:
         QCOMPARE(window.mode(), MainWindow::Mode::Panels);
         QVERIFY(!window.terminalArea()->isVisible());
 
-        // With an empty line, Enter and Backspace work in the panel.
+        // With an empty line, Backspace does nothing; Home and Enter work in
+        // the panel.
         QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
         QTest::keyClick(view, Qt::Key_Backspace);
+        QTest::qWait(200);
+        QCOMPARE(canonical(panel->model()->path()), m_dir + QStringLiteral("/gamma"));
+        QTest::keyClick(view, Qt::Key_Home);
+        QTest::keyClick(view, Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(canonical(panel->model()->path()), m_dir, 15s);
         QTRY_VERIFY_WITH_TIMEOUT(currentName(panel) == QStringLiteral("gamma"), 15s);
 
@@ -231,6 +236,37 @@ private slots:
         QVERIFY(!window.terminalArea()->isVisible());
         QVERIFY(window.leftPanel()->isVisible());
         QVERIFY(view->hasFocus());
+    }
+
+    void homeAndEndGoToTheFirstAndLastEntry()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+
+        for (const MainWindow::Mode mode : {MainWindow::Mode::Panels, MainWindow::Mode::Terminal}) {
+            window.setMode(mode);
+            view->setFocus();
+            QTest::keyClick(view, Qt::Key_End);
+            QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
+            QTest::keyClick(view, Qt::Key_Home);
+            QCOMPARE(view->currentIndex().row(), 0); // ".."
+        }
+
+        // In panels mode, with text on the command line, they edit the line.
+        window.setMode(MainWindow::Mode::Panels);
+        QTest::keyClick(view, Qt::Key_Down);
+        QTest::keyClicks(view, QStringLiteral("ls"));
+        QTest::keyClick(view, Qt::Key_Home);
+        QCOMPARE(window.commandLine()->cursorPosition(), 0);
+        QCOMPARE(view->currentIndex().row(), 1);
+        QTest::keyClick(view, Qt::Key_End);
+        QCOMPARE(window.commandLine()->cursorPosition(), 2);
+        QCOMPARE(view->currentIndex().row(), 1);
+        QTest::keyClick(view, Qt::Key_Escape);
     }
 
     void quickSearch()
