@@ -11,4 +11,10 @@ GPL, AGPL, and "source available" or non-commercial licenses are not allowed.
 | Component | Used by | License | Notes |
 |---|---|---|---|
 | [Qt 6](https://www.qt.io/) (Core, Gui, Widgets, Protobuf) | Desktop app | LGPL-3.0-only | Shipped as unmodified shared libraries. Source: https://download.qt.io/ |
+| [libvterm](https://www.leonerd.org.uk/code/libvterm/) 0.3.3 | Desktop app (terminal) | MIT | Copied unchanged into `third_party/libvterm` |
 | [Go Protocol Buffers](https://github.com/protocolbuffers/protobuf-go) | Core | BSD-3-Clause | |
+| [go-pty](https://github.com/aymanbagabas/go-pty) | Core (terminal) | MIT | |
+| [creack/pty](https://github.com/creack/pty) | Core (terminal, macOS and Linux) | MIT | |
+| [u-root termios](https://github.com/u-root/u-root) | Core (terminal, macOS and Linux) | BSD-3-Clause | |
+| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | Core | BSD-3-Clause | |
+| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | Core | BSD-3-Clause | |

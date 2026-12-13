@@ -219,6 +219,9 @@ type Request struct {
 	//	*Request_Hello
 	//	*Request_Ping
 	//	*Request_ListDir
+	//	*Request_TerminalOpen
+	//	*Request_TerminalInput
+	//	*Request_TerminalResize
 	Body          isRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -288,6 +291,33 @@ func (x *Request) GetListDir() *ListDirRequest {
 	return nil
 }
 
+func (x *Request) GetTerminalOpen() *TerminalOpenRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_TerminalOpen); ok {
+			return x.TerminalOpen
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetTerminalInput() *TerminalInputRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_TerminalInput); ok {
+			return x.TerminalInput
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetTerminalResize() *TerminalResizeRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_TerminalResize); ok {
+			return x.TerminalResize
+		}
+	}
+	return nil
+}
+
 type isRequest_Body interface {
 	isRequest_Body()
 }
@@ -304,11 +334,29 @@ type Request_ListDir struct {
 	ListDir *ListDirRequest `protobuf:"bytes,3,opt,name=list_dir,json=listDir,proto3,oneof"`
 }
 
+type Request_TerminalOpen struct {
+	TerminalOpen *TerminalOpenRequest `protobuf:"bytes,4,opt,name=terminal_open,json=terminalOpen,proto3,oneof"`
+}
+
+type Request_TerminalInput struct {
+	TerminalInput *TerminalInputRequest `protobuf:"bytes,5,opt,name=terminal_input,json=terminalInput,proto3,oneof"`
+}
+
+type Request_TerminalResize struct {
+	TerminalResize *TerminalResizeRequest `protobuf:"bytes,6,opt,name=terminal_resize,json=terminalResize,proto3,oneof"`
+}
+
 func (*Request_Hello) isRequest_Body() {}
 
 func (*Request_Ping) isRequest_Body() {}
 
 func (*Request_ListDir) isRequest_Body() {}
+
+func (*Request_TerminalOpen) isRequest_Body() {}
+
+func (*Request_TerminalInput) isRequest_Body() {}
+
+func (*Request_TerminalResize) isRequest_Body() {}
 
 // Event is sent by the core while a request runs, before its response.
 type Event struct {
@@ -317,6 +365,8 @@ type Event struct {
 	//
 	//	*Event_ListDirStarted
 	//	*Event_ListDirPage
+	//	*Event_TerminalStarted
+	//	*Event_TerminalOutput
 	Body          isEvent_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -377,6 +427,24 @@ func (x *Event) GetListDirPage() *ListDirPage {
 	return nil
 }
 
+func (x *Event) GetTerminalStarted() *TerminalStarted {
+	if x != nil {
+		if x, ok := x.Body.(*Event_TerminalStarted); ok {
+			return x.TerminalStarted
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetTerminalOutput() *TerminalOutput {
+	if x != nil {
+		if x, ok := x.Body.(*Event_TerminalOutput); ok {
+			return x.TerminalOutput
+		}
+	}
+	return nil
+}
+
 type isEvent_Body interface {
 	isEvent_Body()
 }
@@ -389,9 +457,21 @@ type Event_ListDirPage struct {
 	ListDirPage *ListDirPage `protobuf:"bytes,2,opt,name=list_dir_page,json=listDirPage,proto3,oneof"`
 }
 
+type Event_TerminalStarted struct {
+	TerminalStarted *TerminalStarted `protobuf:"bytes,3,opt,name=terminal_started,json=terminalStarted,proto3,oneof"`
+}
+
+type Event_TerminalOutput struct {
+	TerminalOutput *TerminalOutput `protobuf:"bytes,4,opt,name=terminal_output,json=terminalOutput,proto3,oneof"`
+}
+
 func (*Event_ListDirStarted) isEvent_Body() {}
 
 func (*Event_ListDirPage) isEvent_Body() {}
+
+func (*Event_TerminalStarted) isEvent_Body() {}
+
+func (*Event_TerminalOutput) isEvent_Body() {}
 
 // Response is sent by the core, exactly once per request, after all of the
 // request's events.
@@ -402,6 +482,8 @@ type Response struct {
 	//	*Response_Hello
 	//	*Response_Ping
 	//	*Response_ListDir
+	//	*Response_TerminalExited
+	//	*Response_TerminalAck
 	//	*Response_Error
 	Body          isResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
@@ -472,6 +554,24 @@ func (x *Response) GetListDir() *ListDirResponse {
 	return nil
 }
 
+func (x *Response) GetTerminalExited() *TerminalExited {
+	if x != nil {
+		if x, ok := x.Body.(*Response_TerminalExited); ok {
+			return x.TerminalExited
+		}
+	}
+	return nil
+}
+
+func (x *Response) GetTerminalAck() *TerminalAck {
+	if x != nil {
+		if x, ok := x.Body.(*Response_TerminalAck); ok {
+			return x.TerminalAck
+		}
+	}
+	return nil
+}
+
 func (x *Response) GetError() *Error {
 	if x != nil {
 		if x, ok := x.Body.(*Response_Error); ok {
@@ -497,6 +597,14 @@ type Response_ListDir struct {
 	ListDir *ListDirResponse `protobuf:"bytes,3,opt,name=list_dir,json=listDir,proto3,oneof"`
 }
 
+type Response_TerminalExited struct {
+	TerminalExited *TerminalExited `protobuf:"bytes,4,opt,name=terminal_exited,json=terminalExited,proto3,oneof"`
+}
+
+type Response_TerminalAck struct {
+	TerminalAck *TerminalAck `protobuf:"bytes,5,opt,name=terminal_ack,json=terminalAck,proto3,oneof"`
+}
+
 type Response_Error struct {
 	Error *Error `protobuf:"bytes,15,opt,name=error,proto3,oneof"`
 }
@@ -506,6 +614,10 @@ func (*Response_Hello) isResponse_Body() {}
 func (*Response_Ping) isResponse_Body() {}
 
 func (*Response_ListDir) isResponse_Body() {}
+
+func (*Response_TerminalExited) isResponse_Body() {}
+
+func (*Response_TerminalAck) isResponse_Body() {}
 
 func (*Response_Error) isResponse_Body() {}
 
@@ -1006,6 +1118,358 @@ func (x *DirEntry) GetPermissions() uint32 {
 	return 0
 }
 
+// TerminalOpenRequest starts the user's shell in a pseudo-terminal. The
+// request runs until the shell exits: output arrives as TerminalOutput events
+// and the response is TerminalExited. Cancel the request to close the
+// terminal. Other terminal requests refer to it by this request's ID.
+type TerminalOpenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Folder to start in. Empty means the home folder.
+	Cwd           string `protobuf:"bytes,1,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Cols          uint32 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows          uint32 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalOpenRequest) Reset() {
+	*x = TerminalOpenRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalOpenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalOpenRequest) ProtoMessage() {}
+
+func (x *TerminalOpenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalOpenRequest.ProtoReflect.Descriptor instead.
+func (*TerminalOpenRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *TerminalOpenRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *TerminalOpenRequest) GetCols() uint32 {
+	if x != nil {
+		return x.Cols
+	}
+	return 0
+}
+
+func (x *TerminalOpenRequest) GetRows() uint32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+// TerminalInputRequest sends bytes (keys or pasted text) to the shell.
+// Input requests are applied in the order they are sent.
+type TerminalInputRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId    uint64                 `protobuf:"varint,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalInputRequest) Reset() {
+	*x = TerminalInputRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalInputRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalInputRequest) ProtoMessage() {}
+
+func (x *TerminalInputRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalInputRequest.ProtoReflect.Descriptor instead.
+func (*TerminalInputRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TerminalInputRequest) GetTerminalId() uint64 {
+	if x != nil {
+		return x.TerminalId
+	}
+	return 0
+}
+
+func (x *TerminalInputRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type TerminalResizeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId    uint64                 `protobuf:"varint,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Cols          uint32                 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows          uint32                 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalResizeRequest) Reset() {
+	*x = TerminalResizeRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalResizeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalResizeRequest) ProtoMessage() {}
+
+func (x *TerminalResizeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalResizeRequest.ProtoReflect.Descriptor instead.
+func (*TerminalResizeRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *TerminalResizeRequest) GetTerminalId() uint64 {
+	if x != nil {
+		return x.TerminalId
+	}
+	return 0
+}
+
+func (x *TerminalResizeRequest) GetCols() uint32 {
+	if x != nil {
+		return x.Cols
+	}
+	return 0
+}
+
+func (x *TerminalResizeRequest) GetRows() uint32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+// TerminalStarted is the first event: the shell is running and accepts input.
+type TerminalStarted struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Program that was started, for example "/bin/zsh".
+	Shell         string `protobuf:"bytes,1,opt,name=shell,proto3" json:"shell,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalStarted) Reset() {
+	*x = TerminalStarted{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalStarted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalStarted) ProtoMessage() {}
+
+func (x *TerminalStarted) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalStarted.ProtoReflect.Descriptor instead.
+func (*TerminalStarted) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TerminalStarted) GetShell() string {
+	if x != nil {
+		return x.Shell
+	}
+	return ""
+}
+
+// TerminalOutput holds bytes written by the shell, in order.
+type TerminalOutput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalOutput) Reset() {
+	*x = TerminalOutput{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalOutput) ProtoMessage() {}
+
+func (x *TerminalOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalOutput.ProtoReflect.Descriptor instead.
+func (*TerminalOutput) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *TerminalOutput) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type TerminalExited struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exit code of the shell, or -1 if it was killed.
+	ExitCode      int32 `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalExited) Reset() {
+	*x = TerminalExited{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalExited) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalExited) ProtoMessage() {}
+
+func (x *TerminalExited) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalExited.ProtoReflect.Descriptor instead.
+func (*TerminalExited) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *TerminalExited) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+// TerminalAck answers input and resize requests.
+type TerminalAck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalAck) Reset() {
+	*x = TerminalAck{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalAck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalAck) ProtoMessage() {}
+
+func (x *TerminalAck) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalAck.ProtoReflect.Descriptor instead.
+func (*TerminalAck) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{20}
+}
+
 type Error struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable machine-readable code, for example "not_found".
@@ -1018,7 +1482,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[14]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1030,7 +1494,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[14]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1043,7 +1507,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{14}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Error) GetCode() string {
@@ -1071,20 +1535,27 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bresponse\x18\x03 \x01(\v2\x16.dirhatch.ipc.ResponseH\x00R\bresponse\x12.\n" +
 	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancel\x12+\n" +
 	"\x05event\x18\x05 \x01(\v2\x13.dirhatch.ipc.EventH\x00R\x05eventB\x06\n" +
-	"\x04kind\"\xb1\x01\n" +
+	"\x04kind\"\x98\x03\n" +
 	"\aRequest\x122\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1a.dirhatch.ipc.HelloRequestH\x00R\x05hello\x12/\n" +
 	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04ping\x129\n" +
-	"\blist_dir\x18\x03 \x01(\v2\x1c.dirhatch.ipc.ListDirRequestH\x00R\alistDirB\x06\n" +
-	"\x04body\"\x9a\x01\n" +
+	"\blist_dir\x18\x03 \x01(\v2\x1c.dirhatch.ipc.ListDirRequestH\x00R\alistDir\x12H\n" +
+	"\rterminal_open\x18\x04 \x01(\v2!.dirhatch.ipc.TerminalOpenRequestH\x00R\fterminalOpen\x12K\n" +
+	"\x0eterminal_input\x18\x05 \x01(\v2\".dirhatch.ipc.TerminalInputRequestH\x00R\rterminalInput\x12N\n" +
+	"\x0fterminal_resize\x18\x06 \x01(\v2#.dirhatch.ipc.TerminalResizeRequestH\x00R\x0eterminalResizeB\x06\n" +
+	"\x04body\"\xaf\x02\n" +
 	"\x05Event\x12H\n" +
 	"\x10list_dir_started\x18\x01 \x01(\v2\x1c.dirhatch.ipc.ListDirStartedH\x00R\x0elistDirStarted\x12?\n" +
-	"\rlist_dir_page\x18\x02 \x01(\v2\x19.dirhatch.ipc.ListDirPageH\x00R\vlistDirPageB\x06\n" +
-	"\x04body\"\xe2\x01\n" +
+	"\rlist_dir_page\x18\x02 \x01(\v2\x19.dirhatch.ipc.ListDirPageH\x00R\vlistDirPage\x12J\n" +
+	"\x10terminal_started\x18\x03 \x01(\v2\x1d.dirhatch.ipc.TerminalStartedH\x00R\x0fterminalStarted\x12G\n" +
+	"\x0fterminal_output\x18\x04 \x01(\v2\x1c.dirhatch.ipc.TerminalOutputH\x00R\x0eterminalOutputB\x06\n" +
+	"\x04body\"\xeb\x02\n" +
 	"\bResponse\x123\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1b.dirhatch.ipc.HelloResponseH\x00R\x05hello\x120\n" +
 	"\x04ping\x18\x02 \x01(\v2\x1a.dirhatch.ipc.PingResponseH\x00R\x04ping\x12:\n" +
-	"\blist_dir\x18\x03 \x01(\v2\x1d.dirhatch.ipc.ListDirResponseH\x00R\alistDir\x12+\n" +
+	"\blist_dir\x18\x03 \x01(\v2\x1d.dirhatch.ipc.ListDirResponseH\x00R\alistDir\x12G\n" +
+	"\x0fterminal_exited\x18\x04 \x01(\v2\x1c.dirhatch.ipc.TerminalExitedH\x00R\x0eterminalExited\x12>\n" +
+	"\fterminal_ack\x18\x05 \x01(\v2\x19.dirhatch.ipc.TerminalAckH\x00R\vterminalAck\x12+\n" +
 	"\x05error\x18\x0f \x01(\v2\x13.dirhatch.ipc.ErrorH\x00R\x05errorB\x06\n" +
 	"\x04body\"\b\n" +
 	"\x06Cancel\")\n" +
@@ -1120,7 +1591,27 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x0eTYPE_DIRECTORY\x10\x02\x12\x10\n" +
 	"\fTYPE_SYMLINK\x10\x03\x12\x0e\n" +
 	"\n" +
-	"TYPE_OTHER\x10\x04\"5\n" +
+	"TYPE_OTHER\x10\x04\"O\n" +
+	"\x13TerminalOpenRequest\x12\x10\n" +
+	"\x03cwd\x18\x01 \x01(\tR\x03cwd\x12\x12\n" +
+	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rows\"K\n" +
+	"\x14TerminalInputRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\x04R\n" +
+	"terminalId\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"`\n" +
+	"\x15TerminalResizeRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\x04R\n" +
+	"terminalId\x12\x12\n" +
+	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rows\"'\n" +
+	"\x0fTerminalStarted\x12\x14\n" +
+	"\x05shell\x18\x01 \x01(\tR\x05shell\"$\n" +
+	"\x0eTerminalOutput\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"-\n" +
+	"\x0eTerminalExited\x12\x1b\n" +
+	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"\r\n" +
+	"\vTerminalAck\"5\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessageB8Z6github.com/DirHatch/dirhatch/core/internal/ipcpb;ipcpbb\x06proto3"
@@ -1138,24 +1629,31 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 }
 
 var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
-	(DirEntry_Type)(0),      // 0: dirhatch.ipc.DirEntry.Type
-	(*Envelope)(nil),        // 1: dirhatch.ipc.Envelope
-	(*Request)(nil),         // 2: dirhatch.ipc.Request
-	(*Event)(nil),           // 3: dirhatch.ipc.Event
-	(*Response)(nil),        // 4: dirhatch.ipc.Response
-	(*Cancel)(nil),          // 5: dirhatch.ipc.Cancel
-	(*HelloRequest)(nil),    // 6: dirhatch.ipc.HelloRequest
-	(*HelloResponse)(nil),   // 7: dirhatch.ipc.HelloResponse
-	(*PingRequest)(nil),     // 8: dirhatch.ipc.PingRequest
-	(*PingResponse)(nil),    // 9: dirhatch.ipc.PingResponse
-	(*ListDirRequest)(nil),  // 10: dirhatch.ipc.ListDirRequest
-	(*ListDirStarted)(nil),  // 11: dirhatch.ipc.ListDirStarted
-	(*ListDirPage)(nil),     // 12: dirhatch.ipc.ListDirPage
-	(*ListDirResponse)(nil), // 13: dirhatch.ipc.ListDirResponse
-	(*DirEntry)(nil),        // 14: dirhatch.ipc.DirEntry
-	(*Error)(nil),           // 15: dirhatch.ipc.Error
+	(DirEntry_Type)(0),            // 0: dirhatch.ipc.DirEntry.Type
+	(*Envelope)(nil),              // 1: dirhatch.ipc.Envelope
+	(*Request)(nil),               // 2: dirhatch.ipc.Request
+	(*Event)(nil),                 // 3: dirhatch.ipc.Event
+	(*Response)(nil),              // 4: dirhatch.ipc.Response
+	(*Cancel)(nil),                // 5: dirhatch.ipc.Cancel
+	(*HelloRequest)(nil),          // 6: dirhatch.ipc.HelloRequest
+	(*HelloResponse)(nil),         // 7: dirhatch.ipc.HelloResponse
+	(*PingRequest)(nil),           // 8: dirhatch.ipc.PingRequest
+	(*PingResponse)(nil),          // 9: dirhatch.ipc.PingResponse
+	(*ListDirRequest)(nil),        // 10: dirhatch.ipc.ListDirRequest
+	(*ListDirStarted)(nil),        // 11: dirhatch.ipc.ListDirStarted
+	(*ListDirPage)(nil),           // 12: dirhatch.ipc.ListDirPage
+	(*ListDirResponse)(nil),       // 13: dirhatch.ipc.ListDirResponse
+	(*DirEntry)(nil),              // 14: dirhatch.ipc.DirEntry
+	(*TerminalOpenRequest)(nil),   // 15: dirhatch.ipc.TerminalOpenRequest
+	(*TerminalInputRequest)(nil),  // 16: dirhatch.ipc.TerminalInputRequest
+	(*TerminalResizeRequest)(nil), // 17: dirhatch.ipc.TerminalResizeRequest
+	(*TerminalStarted)(nil),       // 18: dirhatch.ipc.TerminalStarted
+	(*TerminalOutput)(nil),        // 19: dirhatch.ipc.TerminalOutput
+	(*TerminalExited)(nil),        // 20: dirhatch.ipc.TerminalExited
+	(*TerminalAck)(nil),           // 21: dirhatch.ipc.TerminalAck
+	(*Error)(nil),                 // 22: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	2,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
@@ -1165,20 +1663,27 @@ var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	6,  // 4: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
 	8,  // 5: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
 	10, // 6: dirhatch.ipc.Request.list_dir:type_name -> dirhatch.ipc.ListDirRequest
-	11, // 7: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
-	12, // 8: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
-	7,  // 9: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	9,  // 10: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	13, // 11: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
-	15, // 12: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	14, // 13: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
-	0,  // 14: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
-	0,  // 15: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	15, // 7: dirhatch.ipc.Request.terminal_open:type_name -> dirhatch.ipc.TerminalOpenRequest
+	16, // 8: dirhatch.ipc.Request.terminal_input:type_name -> dirhatch.ipc.TerminalInputRequest
+	17, // 9: dirhatch.ipc.Request.terminal_resize:type_name -> dirhatch.ipc.TerminalResizeRequest
+	11, // 10: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	12, // 11: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	18, // 12: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
+	19, // 13: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
+	7,  // 14: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	9,  // 15: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	13, // 16: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	20, // 17: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
+	21, // 18: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
+	22, // 19: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	14, // 20: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	0,  // 21: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 22: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -1196,15 +1701,22 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Request_Hello)(nil),
 		(*Request_Ping)(nil),
 		(*Request_ListDir)(nil),
+		(*Request_TerminalOpen)(nil),
+		(*Request_TerminalInput)(nil),
+		(*Request_TerminalResize)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_ListDirStarted)(nil),
 		(*Event_ListDirPage)(nil),
+		(*Event_TerminalStarted)(nil),
+		(*Event_TerminalOutput)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[3].OneofWrappers = []any{
 		(*Response_Hello)(nil),
 		(*Response_Ping)(nil),
 		(*Response_ListDir)(nil),
+		(*Response_TerminalExited)(nil),
+		(*Response_TerminalAck)(nil),
 		(*Response_Error)(nil),
 	}
 	type x struct{}
@@ -1213,7 +1725,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   15,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

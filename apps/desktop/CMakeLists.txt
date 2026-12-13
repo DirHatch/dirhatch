@@ -28,12 +28,19 @@ qt_add_library(dirhatch_desktop STATIC
     src/framing.cpp
     src/framing.h
     src/mainwindow.cpp
-    src/mainwindow.h)
+    src/mainwindow.h
+    src/terminalscreen.cpp
+    src/terminalscreen.h
+    src/terminalsession.cpp
+    src/terminalsession.h
+    src/terminalwidget.cpp
+    src/terminalwidget.h)
 target_include_directories(dirhatch_desktop PUBLIC
     src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_options(dirhatch_desktop PRIVATE ${DIRHATCH_WARNINGS})
 target_link_libraries(dirhatch_desktop PUBLIC Qt6::Widgets Qt6::Protobuf dirhatch_ipc)
+target_link_libraries(dirhatch_desktop PRIVATE vterm)
 
 qt_add_executable(dirhatch src/main.cpp)
 target_compile_options(dirhatch PRIVATE ${DIRHATCH_WARNINGS})

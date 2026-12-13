@@ -8,7 +8,7 @@ if(NOT DIRHATCH_VERSION_NUMBER)
     message(FATAL_ERROR "version.txt must start with MAJOR.MINOR.PATCH, got '${DIRHATCH_VERSION}'")
 endif()
 
-project(DirHatch VERSION ${DIRHATCH_VERSION_NUMBER} LANGUAGES CXX)
+project(DirHatch VERSION ${DIRHATCH_VERSION_NUMBER} LANGUAGES C CXX)
 
 include(CTest)
 
@@ -35,5 +35,6 @@ endif()
 set(DIRHATCH_BUILD_ID "${DIRHATCH_VERSION}+${DIRHATCH_GIT_COMMIT}")
 message(STATUS "DirHatch ${DIRHATCH_VERSION}, build ${DIRHATCH_BUILD_ID}")
 
+add_subdirectory(third_party)
 add_subdirectory(apps/desktop)
 add_subdirectory(core)

@@ -95,6 +95,7 @@ private:
     friend class CoreCall;
 
     void onStdout();
+    void processFrames();
     void onStderr();
     void onFinished(int exitCode, QProcess::ExitStatus status);
     void onErrorOccurred(QProcess::ProcessError error);
@@ -113,6 +114,7 @@ private:
     QPointer<QProcess> m_process;
     QProtobufSerializer m_serializer;
     FrameDecoder m_decoder;
+    bool m_processScheduled = false;
     QByteArray m_stderrLine;
 
     QTimer m_heartbeatTimer;

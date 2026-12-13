@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#pragma once
+
+#include <QByteArray>
+#include <QObject>
+#include <QRgb>
+#include <QString>
+
+#include <memory>
+
+namespace dirhatch {
+
+// One character cell of the terminal, ready to draw.
+struct TerminalCell
+{
+    QString text;  // empty for a blank cell
+    int width = 1; // 2 for a wide character, 0 for the right half of one
+    QRgb fg = 0;
+    QRgb bg = 0;
+    bool defaultFg = true; // use the theme's colors instead of fg / bg
+    bool defaultBg = true;
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+    bool strike = false;
+    bool reverse = false;
+    bool conceal = false;
+};
+
+// The terminal's state: screen, scrollback, and cursor. It turns the shell's
+// output into cells (using libvterm) and turns keys and pasted text into
+// bytes for the shell.
+//
+// Lines have absolute numbers that do not change when output scrolls:
+// screen row r is line screenTopLine() + r, and the oldest scrollback line
+// still kept is firstLine().
+class TerminalScreen : public QObject
+{
+    Q_OBJECT
+
+public:
+    enum Modifier { NoModifier = 0, Shift = 1, Alt = 2, Control = 4 };
+    Q_DECLARE_FLAGS(Modifiers, Modifier)
+
+    static constexpr int MaxScrollback = 10000;
+
+    TerminalScreen(int rows, int cols, QObject *parent = nullptr);
+    ~TerminalScreen() override;
+
+    // Feeds output from the shell.
+    void write(const QByteArray &data);
+    void resize(int rows, int cols);
+
+    int rows() const;
+    int cols() const;
+    qint64 firstLine() const;
+    qint64 screenTopLine() const;
+    // Lines in scrollback, not counting the screen.
+    int scrollbackLines() const;
+    bool altScreen() const;
+
+    TerminalCell cell(qint64 line, int col) const;
+    // Text between two positions (start inclusive, end exclusive), with
+    // trailing spaces removed from each line.
+    QString text(qint64 startLine, int startCol, qint64 endLine, int endCol) const;
+
+    int cursorRow() const;
+    int cursorCol() const;
+    bool cursorVisible() const;
+    QString title() const;
+
+    // Sends a key press. key is a Qt::Key; text is the text the key produced.
+    // Returns false if the key means nothing to the terminal.
+    bool sendKey(int key, Modifiers modifiers, const QString &text);
+    // Sends pasted text, wrapped in bracketed-paste markers if the shell
+    // asked for them.
+    void paste(const QString &text);
+    // True if the running program asked for bracketed paste: then pasted
+    // text with line breaks is not run by itself.
+    bool bracketedPaste() const;
+
+signals:
+    // Bytes to send to the shell.
+    void output(const QByteArray &data);
+    // The screen, scrollback, or cursor changed.
+    void changed();
+    void titleChanged(const QString &title);
+    void bell();
+
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
+};
+
+} // namespace dirhatch
+
+Q_DECLARE_OPERATORS_FOR_FLAGS(dirhatch::TerminalScreen::Modifiers)

@@ -74,6 +74,33 @@ DirHatch runs as two processes:
 folder: time to first rows, the longest UI freeze, and how fast it switches
 away while loading. Run it from a release build.
 
+## Terminal
+
+```
+TerminalWidget ── keys, paste ──► TerminalScreen ── bytes ──► TerminalSession ──► core
+ (draws cells)  ◄── changed ───── (libvterm)     ◄── output ─                   ◄──  PTY / ConPTY
+```
+
+- The core runs the user's shell in a pseudo-terminal (`core/internal/terminal`,
+  PTY on macOS and Linux, ConPTY on Windows). On macOS it is a login shell, so
+  `PATH` is set up even when the app starts from Finder. The shell gets
+  `TERM=xterm-256color`.
+- `terminal_open` runs as long as the shell: output arrives as
+  `terminal_output` events, and the response says how the shell exited.
+  Cancelling the request closes the terminal. `terminal_input` and
+  `terminal_resize` refer to it by the open request's ID. The core handles
+  them in the order they arrive, so typed text is never reordered.
+- `TerminalScreen` wraps [libvterm](third_party/libvterm): it turns output
+  into cells and keeps up to 10,000 lines of scrollback. It also turns keys
+  and pasted text into bytes, including bracketed paste.
+- `TerminalWidget` draws the cells with the app's palette and a monospace
+  font, and handles selection, copy and paste, and scrolling.
+- The app handles core messages for at most about 8 ms at a time before it
+  lets the window paint and react, so a flood of output cannot freeze it.
+
+`apps/desktop/tests/bench_terminal` measures `cat` of a 100 MB file and how
+fast Ctrl+C stops endless output (macOS and Linux).
+
 ## Repository layout
 
 | Path | Contents |
@@ -81,6 +108,8 @@ away while loading. Run it from a release build.
 | `apps/desktop/` | Qt Widgets desktop app (C++) and its tests |
 | `core/` | Go core; the program is `core/cmd/dirhatch-core` |
 | `core/internal/localfs/` | Reading folders on the local disk |
+| `core/internal/terminal/` | Running a shell in a pseudo-terminal |
+| `third_party/` | Copies of small libraries with their licenses (libvterm) |
 | `proto/` | Protobuf schemas shared by C++ and Go |
 | `scripts/` | Helper scripts used by CI |
 | `version.txt` | Product version, the only place it is stored |
