@@ -87,6 +87,9 @@ struct TerminalScreen::Private
     QString title;
     QByteArray oscBuffer;
     bool writing = false;
+    // Set while erasing lines: libvterm moves lines deleted from the top of
+    // the screen into scrollback, but erased lines must disappear.
+    bool discardPushedLines = false;
     qint64 eraseFrom = -1;
     qint64 eraseTo = -1;
     bool damaged = false;
@@ -196,6 +199,8 @@ struct TerminalScreen::Private
     static int onPushLine(int cols, const VTermScreenCell *cells, void *user)
     {
         auto *d = static_cast<Private *>(user);
+        if (d->discardPushedLines)
+            return 1;
         // Keep only up to the last non-blank cell.
         int used = cols;
         while (used > 0 && cells[used - 1].chars[0] == 0)
@@ -346,7 +351,9 @@ void TerminalScreen::eraseLines(qint64 from, qint64 to)
                                 QByteArray::number(count) + "M\x1b[" +
                                 QByteArray::number(cursorRowAfter + 1) + ";" +
                                 QByteArray::number(cursorCol() + 1) + "H";
+    d->discardPushedLines = true;
     vterm_input_write(d->vt, sequence.constData(), size_t(sequence.size()));
+    d->discardPushedLines = false;
     d->damaged = true;
 }
 

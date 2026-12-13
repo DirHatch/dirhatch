@@ -175,6 +175,17 @@ private slots:
         QCOMPARE(screen.cursorCol(), 4);
     }
 
+    void eraseLinesAtTheTopDoesNotKeepThem()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("one\r\ntwo\r\nthree");
+        const qint64 top = screen.screenTopLine();
+        screen.eraseLines(top, top + 2);
+        QCOMPARE(screen.scrollbackLines(), 0);
+        QCOMPARE(screen.screenTopLine(), top);
+        QCOMPARE(screenLine(screen, 0), "three");
+    }
+
     void eraseLinesDuringOutputWaitsForTheEnd()
     {
         // Like the bash panel sync: at the next prompt, erase the previous
