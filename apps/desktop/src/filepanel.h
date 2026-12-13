@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QLabel;
+class QMouseEvent;
 class QLineEdit;
 class QTableView;
 
@@ -19,7 +20,13 @@ class DirectoryModel;
 // Keys: Enter opens the current folder, Backspace goes to the parent folder
 // (in terminal mode; see MainWindow), Home and End go to the first and last
 // entry, Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads,
-// Ctrl+S (Control+S on macOS) starts a quick search.
+// Ctrl+S (Control+S on macOS) starts a quick search, F5 copies and F6
+// moves to the other panel.
+//
+// Marking several entries: Insert or Space marks the entry under the
+// cursor (or unmarks it) and moves down; Shift+Down and Shift+Up do the
+// same, moving down or up. With the mouse: Ctrl+click (Cmd+click on macOS)
+// marks one entry, Shift+click the entries from the cursor to the click.
 //
 // Quick search: a field at the bottom of the panel. The cursor jumps to the
 // first name that starts with what is typed (ignoring case); Down and Up go
@@ -46,6 +53,12 @@ public:
     void goToLocalDisk();
     // The name of the entry under the cursor, or "" (also for "..").
     QString currentName() const;
+    // What an operation applies to: the marked entries, or else the entry
+    // under the cursor (none for "..").
+    QStringList selectedNames() const;
+
+    // Reads the folder again, keeping the cursor on the same entry.
+    void refresh();
 
     void startQuickSearch();
     QLineEdit *searchField() const { return m_searchEdit; }
@@ -56,6 +69,8 @@ public:
 
 signals:
     void switchPanelRequested();
+    // F5 (move false) or F6 (move true).
+    void copyRequested(bool move);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -67,6 +82,9 @@ private:
     void updateStatus();
     void ensureCurrentRow();
     void endQuickSearch();
+    // Toggles the mark of the current entry and moves the cursor by step.
+    void toggleMarkAndMove(int step);
+    bool handleMouse(QMouseEvent *event);
     // Moves the cursor to the next entry from row start on (in direction
     // step, wrapping around) whose name starts with the search text.
     bool findMatch(int start, int step);

@@ -107,6 +107,52 @@ Ctrl+O switches between two modes (`MainWindow`):
   panels and the terminal; moving to the panels from a full-window terminal
   shows them again. Panel sync works both ways, as described below.
 
+## Copying and moving
+
+F5 copies and F6 moves to the other panel: the marked entries, or the one
+under the cursor. A dialog shows the destination (the other panel's
+folder), which can be edited: another folder, `user@host:/path`, or a new
+name for one entry. A relative path is relative to the source folder.
+
+- Marking: Insert or Space marks the entry under the cursor and moves down;
+  Shift+Down and Shift+Up toggle and move. Ctrl+click (Cmd+click on macOS)
+  marks one entry, Shift+click a range. Marked names are bold and in the
+  link color; the status line shows how many and their size. Opening a
+  folder clears the marks.
+- The app sends one `copy` request (`CopyJob`), with a connection ID for
+  each side (0 for the local disk), so any pair works: local to server,
+  server to local, server to server, and on one side. The job retains the
+  connections while it runs. A location typed as a panel shows it
+  (`user@host:port/path`) uses that panel's connection.
+- The core (`core/internal/transfer`, over `core/internal/vfs`) first
+  counts what to copy, then copies. `copy_progress` events (at most ten a
+  second) carry totals, bytes and files done, and the current file; the
+  progress window computes the speed over the last three seconds and the
+  time left.
+- Each file is written to a hidden temporary file next to the target and
+  renamed into place at the end, so a cancelled or failed copy never leaves
+  a half-written file, and an overwritten file stays intact until the new
+  one is complete. Permissions and modification times are kept (folders
+  get theirs after their entries are copied); symbolic links are copied as
+  links.
+- Files on servers are read with SFTP `WriteTo` and written with
+  `ReadFromWithConcurrency`, so many requests are in flight at once.
+- A move on one location renames each entry; that fails across disks, and
+  an existing folder at the target is merged, so those entries are copied
+  and then removed. A source folder is only removed if everything in it
+  was moved.
+- `copy_question` events ask about an existing file (Overwrite, Overwrite
+  if Newer, Skip, Rename, optionally for all remaining files) or a failed
+  entry (Retry, Skip, Skip all); answers are `copy_answer` requests. A lost
+  connection ends the copy instead of asking.
+- `copy_pause` pauses and resumes; cancelling the request stops the copy.
+- The progress window's Background button hides it; a button in the status
+  bar shows each running copy and brings its window back. Several copies
+  can run at once. When a copy ends, panels showing either side reload,
+  keeping their cursor, and the keyboard goes back to the panel.
+- Copying a folder into itself, or a file onto itself, is refused before
+  anything is copied.
+
 ## Servers (SSH and SFTP)
 
 A panel can show a folder on a server. The core connects with a pure-Go SSH
@@ -255,6 +301,8 @@ keeps running in the background while the other location is shown.
 | `core/internal/localfs/` | Reading folders on the local disk |
 | `core/internal/terminal/` | Running a shell in a pseudo-terminal |
 | `core/internal/remote/` | SSH connections and SFTP folders |
+| `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
+| `core/internal/transfer/` | Copying and moving between any two locations |
 | `core/internal/testsshd/` | Test SSH server (not shipped) |
 | `third_party/` | Copies of small libraries with their licenses (libvterm) |
 | `proto/` | Protobuf schemas shared by C++ and Go |

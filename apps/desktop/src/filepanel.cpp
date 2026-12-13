@@ -10,11 +10,15 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QMouseEvent>
 #include <QRegularExpression>
 #include <QTableView>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace dirhatch {
 
@@ -81,6 +85,8 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     layout->addWidget(m_statusLabel);
 
     m_view->installEventFilter(this);
+    m_view->viewport()->installEventFilter(this);
+    connect(m_model, &DirectoryModel::marksChanged, this, &FilePanel::updateStatus);
     connect(m_view, &QTableView::doubleClicked, this, &FilePanel::activateCurrent);
     connect(m_model, &DirectoryModel::stateChanged, this, &FilePanel::updateStatus);
     connect(m_model, &DirectoryModel::rowsInserted, this, &FilePanel::updateStatus);
@@ -146,6 +152,8 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         }
         return QWidget::eventFilter(watched, event);
     }
+    if (watched == m_view->viewport() && event->type() == QEvent::MouseButtonPress)
+        return handleMouse(static_cast<QMouseEvent *>(event));
     if (watched == m_view) {
         switch (event->type()) {
         case QEvent::FocusIn:
@@ -173,6 +181,22 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                     m_view->setCurrentIndex(index);
                     m_view->scrollTo(index);
                 }
+                return true;
+            }
+            const auto plainMods = key->modifiers() & ~Qt::KeypadModifier;
+            if ((key->key() == Qt::Key_Insert || key->key() == Qt::Key_Space) &&
+                plainMods == Qt::NoModifier) {
+                toggleMarkAndMove(1);
+                return true;
+            }
+            if ((key->key() == Qt::Key_Down || key->key() == Qt::Key_Up) &&
+                plainMods == Qt::ShiftModifier) {
+                toggleMarkAndMove(key->key() == Qt::Key_Down ? 1 : -1);
+                return true;
+            }
+            if ((key->key() == Qt::Key_F5 || key->key() == Qt::Key_F6) &&
+                plainMods == Qt::NoModifier) {
+                emit copyRequested(key->key() == Qt::Key_F6);
                 return true;
             }
             if (isControlKey(key, Qt::Key_S)) {
@@ -203,6 +227,55 @@ QString FilePanel::currentName() const
     if (!index.isValid() || index.data(DirectoryModel::IsParentRole).toBool())
         return {};
     return index.data(DirectoryModel::NameRole).toString();
+}
+
+void FilePanel::refresh()
+{
+    if (m_model->state() == DirectoryModel::State::Loaded ||
+        m_model->state() == DirectoryModel::State::Failed)
+        m_model->open(m_model->path(), {}, currentName());
+}
+
+QStringList FilePanel::selectedNames() const
+{
+    if (m_model->markedCount() > 0)
+        return m_model->markedNames();
+    const QString name = currentName();
+    return name.isEmpty() ? QStringList() : QStringList{name};
+}
+
+void FilePanel::toggleMarkAndMove(int step)
+{
+    const int row = m_view->currentIndex().row();
+    if (row < 0)
+        return;
+    m_model->setMarked(row, !m_model->isMarked(row));
+    const int next = std::clamp(row + step, 0, m_model->rowCount() - 1);
+    const QModelIndex index = m_model->index(next, DirectoryModel::NameColumn);
+    m_view->setCurrentIndex(index);
+    m_view->scrollTo(index);
+}
+
+bool FilePanel::handleMouse(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton)
+        return false;
+    const QModelIndex clicked = m_view->indexAt(event->position().toPoint());
+    if (!clicked.isValid())
+        return false;
+    // Cmd on macOS: Qt reports it as Control.
+    if (event->modifiers() == Qt::ControlModifier) {
+        m_model->setMarked(clicked.row(), !m_model->isMarked(clicked.row()));
+    } else if (event->modifiers() == Qt::ShiftModifier) {
+        const int from = std::max(m_view->currentIndex().row(), 0);
+        for (int row = std::min(from, clicked.row()); row <= std::max(from, clicked.row()); ++row)
+            m_model->setMarked(row, true);
+    } else {
+        return false;
+    }
+    m_view->setFocus();
+    m_view->setCurrentIndex(m_model->index(clicked.row(), DirectoryModel::NameColumn));
+    return true;
 }
 
 void FilePanel::startQuickSearch()
@@ -345,7 +418,14 @@ void FilePanel::updateStatus()
         m_statusLabel->setText(tr("Loading… %n item(s)", nullptr, count));
         break;
     case DirectoryModel::State::Loaded:
-        m_statusLabel->setText(tr("%n item(s)", nullptr, count));
+        if (m_model->markedCount() > 0) {
+            m_statusLabel->setText(
+                tr("%1 of %n item(s) marked, %2", nullptr, count)
+                    .arg(m_model->markedCount())
+                    .arg(QLocale().formattedDataSize(qint64(m_model->markedSize()))));
+        } else {
+            m_statusLabel->setText(tr("%n item(s)", nullptr, count));
+        }
         break;
     case DirectoryModel::State::Failed:
         m_statusLabel->setText(m_model->errorString());

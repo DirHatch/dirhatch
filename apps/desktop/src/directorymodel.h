@@ -39,6 +39,7 @@ public:
         IsDirectoryRole = Qt::UserRole + 1, // bool: can be opened as a folder
         IsParentRole,                       // bool: the ".." row
         NameRole,                           // QString: entry name
+        MarkedRole,                         // bool: marked for an operation
     };
 
     enum class State { Empty, Connecting, Loading, Loaded, Failed };
@@ -73,6 +74,18 @@ public:
     State state() const { return m_state; }
     // Number of entries, without the ".." row.
     int entryCount() const { return int(m_entries.size()); }
+    // ID of the server connection, 0 for the local disk.
+    quint64 connectionId() const { return m_connection; }
+
+    // Marked entries, for copying several at once. Opening a folder (also
+    // reloading) clears the marks. The ".." row cannot be marked.
+    bool isMarked(int row) const;
+    void setMarked(int row, bool marked);
+    QStringList markedNames() const;
+    int markedCount() const { return m_markedCount; }
+    // Total size of the marked files (folders count as 0).
+    quint64 markedSize() const;
+    void clearMarks();
     QString errorString() const { return m_errorString; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
@@ -87,6 +100,7 @@ signals:
     void folderOpened();
     // The listing finished and row holds the entry that should become current.
     void currentNameLoaded(int row);
+    void marksChanged();
 
 private:
     struct Entry
@@ -96,6 +110,7 @@ private:
         qint64 modifiedMs = 0;
         bool isDirectory = false; // a folder or a link to one
         bool isSymlink = false;
+        bool marked = false;
     };
 
     void onEvent(const ipc::Event &event);
@@ -128,6 +143,7 @@ private:
     QString m_path;
     bool m_hasParent = false;
     std::vector<Entry> m_entries;
+    int m_markedCount = 0;
     State m_state = State::Empty;
     QString m_errorString;
 

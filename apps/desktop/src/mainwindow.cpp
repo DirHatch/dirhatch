@@ -4,6 +4,7 @@
 
 #include "commandline.h"
 #include "connectionmanager.h"
+#include "copydialogs.h"
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "filepanel.h"
@@ -23,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QShortcut>
@@ -128,6 +130,8 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
         updatePrompt();
     });
 
+    for (FilePanel *panel : {m_left, m_right})
+        connect(panel, &FilePanel::copyRequested, this, &MainWindow::startCopy);
     connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
             qOverload<>(&QWidget::setFocus));
     connect(m_right, &FilePanel::switchPanelRequested, m_left->view(),
@@ -417,6 +421,130 @@ void MainWindow::onShellExited(TerminalSession *session)
         m_lastPanel->goToLocalDisk();
 }
 
+void MainWindow::startCopy(bool move)
+{
+    const QStringList names = m_lastPanel->selectedNames();
+    if (names.isEmpty())
+        return;
+    FilePanel *other = m_lastPanel == m_left ? m_right : m_left;
+    QString dest = other->model()->isLocal() ? QDir::toNativeSeparators(other->model()->path())
+                                             : other->model()->displayPath();
+    if (!askCopyDestination(this, move, names, &dest))
+        return;
+    if (!copy(move, dest))
+        QMessageBox::warning(this, move ? tr("Move") : tr("Copy"),
+                             tr("“%1” is not a folder or server location.").arg(dest));
+}
+
+CopyJob *MainWindow::copy(bool move, const QString &dest)
+{
+    FilePanel *source = m_lastPanel;
+    const QStringList names = source->selectedNames();
+    QString destination;
+    QString path;
+    if (names.isEmpty() || !FilePanel::parseLocation(dest, &destination, &path))
+        return nullptr;
+    // A panel's location as shown (user@host:port) means the panel's own
+    // connection, so the copy shares it.
+    for (FilePanel *panel : {m_left, m_right}) {
+        QString shown;
+        QString unused;
+        if (!panel->model()->isLocal() &&
+            FilePanel::parseLocation(panel->model()->displayPath(), &shown, &unused) &&
+            shown == destination)
+            destination = panel->model()->destination();
+    }
+    // A relative local path is relative to the source folder.
+    if (destination.isEmpty() && source->model()->isLocal())
+        path = QDir(source->model()->path()).absoluteFilePath(QDir::fromNativeSeparators(path));
+
+    CopyJob::Spec spec{
+        source->model()->destination(), source->model()->path(), names, destination, path, move};
+    auto *job = new CopyJob(m_core, m_connections, spec, this);
+    auto *dialog = new CopyProgressDialog(job, this);
+    auto *button = new QToolButton(this);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setAutoRaise(true);
+    button->setToolTip(tr("Show the progress window"));
+    statusBar()->addPermanentWidget(button);
+    const auto updateButton = [job, button] { button->setText(CopyProgressDialog::summary(job)); };
+    connect(job, &CopyJob::progressChanged, button, updateButton);
+    connect(job, &CopyJob::pausedChanged, button, updateButton);
+    connect(button, &QToolButton::clicked, dialog, [dialog] {
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    });
+    updateButton();
+
+    job->setQuestionHandler([this, dialog](CopyJob *j, const ipc::CopyQuestion &question) {
+        if (m_copyQuestions) {
+            m_copyQuestions(j, question);
+            return;
+        }
+        dialog->show();
+        dialog->raise();
+        askCopyQuestion(dialog, j, question);
+    });
+    connect(job, &CopyJob::finished, this, [this, job, dialog, button] {
+        // Give the keyboard back to the panels if the progress window had it.
+        const bool wasActive = dialog->isActiveWindow();
+        dialog->hide();
+        if (wasActive) {
+            activateWindow();
+            m_lastPanel->view()->setFocus();
+        }
+        dialog->deleteLater();
+        statusBar()->removeWidget(button);
+        button->deleteLater();
+        onCopyFinished(job);
+    });
+    m_jobs.append(job);
+    dialog->show();
+    job->start();
+    return job;
+}
+
+void MainWindow::onCopyFinished(CopyJob *job)
+{
+    m_jobs.removeOne(job);
+    const CopyJob::Spec &spec = job->spec();
+    // Show the result in both panels where it changed something.
+    for (FilePanel *panel : {m_left, m_right}) {
+        const QString at = panel->model()->destination();
+        if (at == spec.dstDestination || (spec.move && at == spec.srcDestination))
+            panel->refresh();
+    }
+    const QString verb = spec.move ? tr("Moved") : tr("Copied");
+    switch (job->state()) {
+    case CopyJob::State::Finished: {
+        QString text = tr("%1 %n file(s)", nullptr, int(job->filesDone())).arg(verb);
+        if (job->skipped() > 0)
+            text += tr(", %n skipped", nullptr, int(job->skipped()));
+        if (job->errors() > 0)
+            text += tr(", %n not copied because of errors", nullptr, int(job->errors()));
+        statusBar()->showMessage(text, 10000);
+        break;
+    }
+    case CopyJob::State::Cancelled:
+        statusBar()->showMessage(spec.move ? tr("Move cancelled") : tr("Copy cancelled"), 10000);
+        break;
+    case CopyJob::State::Failed: {
+        statusBar()->showMessage(job->errorString(), 10000);
+        if (!m_copyQuestions) {
+            auto *box = new QMessageBox(QMessageBox::Warning, spec.move ? tr("Move") : tr("Copy"),
+                                        job->errorString(), QMessageBox::Ok, this);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    job->deleteLater();
+}
+
 void MainWindow::updatePrompt()
 {
     QString location = m_lastPanel->model()->displayPath();
@@ -439,6 +567,12 @@ MainWindow::~MainWindow()
     }
     m_sessions.clear();
     m_terminalSession = nullptr;
+    // Copies hold server connections too.
+    for (CopyJob *job : std::as_const(m_jobs)) {
+        job->disconnect(this);
+        delete job;
+    }
+    m_jobs.clear();
     for (FilePanel *panel : {m_left, m_right}) {
         panel->model()->disconnect(this);
         panel->disconnect(this);

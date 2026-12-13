@@ -41,6 +41,9 @@ message Request {
     ConnectAnswerRequest connect_answer = 8;
     DisconnectRequest disconnect = 9;
     ListSshHostsRequest list_ssh_hosts = 10;
+    CopyRequest copy = 11;
+    CopyAnswerRequest copy_answer = 12;
+    CopyPauseRequest copy_pause = 13;
   }
 }
 
@@ -52,6 +55,8 @@ message Event {
     TerminalStarted terminal_started = 3;
     TerminalOutput terminal_output = 4;
     ConnectPrompt connect_prompt = 5;
+    CopyProgress copy_progress = 6;
+    CopyQuestion copy_question = 7;
   }
 }
 
@@ -67,6 +72,7 @@ message Response {
     ConnectResponse connect = 6;
     ListSshHostsResponse list_ssh_hosts = 7;
     Ack ack = 8;
+    CopyResponse copy = 9;
     Error error = 15;
   }
 }
@@ -253,6 +259,93 @@ message ListSshHostsRequest {}
 
 message ListSshHostsResponse {
   repeated string hosts = 1;
+}
+
+// CopyRequest copies or moves entries of one folder, between any two
+// locations (the local disk or open connections). It runs until done:
+// CopyProgress events report progress, and CopyQuestion events ask what to
+// do with an existing destination or a failed entry; answer each with
+// CopyAnswerRequest. Cancel the request to stop; a file being copied is
+// then not left half-written.
+message CopyRequest {
+  // 0 for the local disk.
+  uint64 src_connection_id = 1;
+  string src_dir = 2;
+  // Names of entries in src_dir.
+  repeated string names = 3;
+  uint64 dst_connection_id = 4;
+  // A folder to copy into. If it does not exist: with one entry, the new
+  // name of the copy; with several, a folder to create.
+  string dest = 5;
+  bool move = 6;
+}
+
+message CopyProgress {
+  // Counting what to copy; the totals are not final yet.
+  bool scanning = 1;
+  int64 files_total = 2;
+  int64 bytes_total = 3;
+  int64 files_done = 4;
+  int64 bytes_done = 5;
+  // Source path being copied.
+  string current = 6;
+}
+
+message CopyQuestion {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The destination exists: overwrite, skip, overwrite if newer, rename.
+    KIND_EXISTS = 1;
+    // Copying an entry failed: retry or skip.
+    KIND_FAILED = 2;
+  }
+  uint32 question_id = 1;
+  Kind kind = 2;
+  string src = 3;
+  string dst = 4;
+  // KIND_EXISTS: both entries.
+  int64 src_size = 5;
+  int64 src_modified_unix_ms = 6;
+  int64 dst_size = 7;
+  int64 dst_modified_unix_ms = 8;
+  // KIND_FAILED: what went wrong.
+  string error = 9;
+}
+
+message CopyAnswerRequest {
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_SKIP = 1;
+    ACTION_OVERWRITE = 2;
+    ACTION_OVERWRITE_IF_NEWER = 3;
+    // Copy as new_name; with all, under free names like "name (2).txt".
+    ACTION_RENAME = 4;
+    ACTION_RETRY = 5;
+    // Stop the copy.
+    ACTION_CANCEL = 6;
+  }
+  // ID of the CopyRequest.
+  uint64 copy_id = 1;
+  uint32 question_id = 2;
+  Action action = 3;
+  string new_name = 4;
+  // Use the same answer for later questions of this kind.
+  bool all = 5;
+}
+
+// CopyPauseRequest pauses or resumes a running copy.
+message CopyPauseRequest {
+  uint64 copy_id = 1;
+  bool paused = 2;
+}
+
+message CopyResponse {
+  int64 files = 1;
+  int64 bytes = 2;
+  // Existing entries kept (skipped by the user).
+  int64 skipped = 3;
+  // Entries not copied because of errors.
+  int64 errors = 4;
 }
 
 // Ack answers requests that return nothing.

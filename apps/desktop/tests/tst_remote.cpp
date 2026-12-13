@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "connectionmanager.h"
+#include "copyjob.h"
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "filepanel.h"
@@ -18,6 +19,7 @@
 #include <QTest>
 
 using dirhatch::ConnectionManager;
+using dirhatch::CopyJob;
 using dirhatch::CoreClient;
 using dirhatch::DirectoryModel;
 using dirhatch::FilePanel;
@@ -62,6 +64,12 @@ void writeFile(const QString &path, const QByteArray &data)
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(data);
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 QString screenText(const TerminalScreen &screen)
@@ -409,6 +417,61 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
         }
         QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+    }
+
+    void copiesToAndFromTheServer()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Server paths are this computer's paths in the test");
+#endif
+        MainWindow window(&m_core);
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        window.connections()->setPromptHandler(&prompts);
+        window.setCopyQuestionHandler([](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
+            job->answer(q.questionId(), CopyJob::Action::Cancel);
+        });
+        window.resize(1000, 700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const QString root = QDir(m_root.path()).canonicalPath();
+        const QString local = root + QStringLiteral("/local-side");
+        const QString server = root + QStringLiteral("/server-side");
+        QVERIFY(QDir().mkpath(local) && QDir().mkpath(server));
+        writeFile(local + QStringLiteral("/up.txt"), QByteArray(300000, 'u'));
+
+        FilePanel *left = window.leftPanel();
+        FilePanel *right = window.rightPanel();
+        left->view()->setFocus();
+        left->model()->openAt({}, local);
+        right->model()->openAt(QStringLiteral("test"), server);
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->state(), DirectoryModel::State::Loaded, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(left->model()->rowCount(), 2, 15s);
+        const int logins = prompts.asked.size();
+
+        // Upload to the server panel's folder, as shown in its path bar.
+        QTest::keyClick(left->view(), Qt::Key_End);
+        QVERIFY(window.copy(false, right->model()->displayPath()));
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QCOMPARE(readFile(server + QStringLiteral("/up.txt")), QByteArray(300000, 'u'));
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
+        // The panel's connection was used: no new login.
+        QCOMPARE(prompts.asked.size(), logins);
+
+        // The keyboard is back in the panel.
+        QTRY_VERIFY_WITH_TIMEOUT(left->view()->hasFocus(), 5s);
+
+        // Move it back from the server under a new name.
+        right->view()->setFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(right->view()->hasFocus(), 5s);
+        QTest::keyClick(right->view(), Qt::Key_End);
+        QVERIFY(window.copy(true, local + QStringLiteral("/down.txt")));
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QCOMPARE(readFile(local + QStringLiteral("/down.txt")), QByteArray(300000, 'u'));
+        QVERIFY(!QFileInfo::exists(server + QStringLiteral("/up.txt")));
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(left->model()->rowCount(), 3, 15s);
     }
 
     void reportsLostConnection()

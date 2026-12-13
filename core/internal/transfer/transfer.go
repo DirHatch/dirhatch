@@ -1,0 +1,697 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// Package transfer copies and moves files between two file systems (the
+// local disk and servers, in any combination).
+package transfer
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/DirHatch/dirhatch/core/internal/vfs"
+)
+
+// Error codes for errors that stop the whole operation.
+const (
+	CodeCancelled  = "cancelled"
+	CodeIntoItself = "into_itself"
+	CodeSameFile   = "same_file"
+	CodeNotFolder  = "not_a_folder"
+	CodeFailed     = "transfer_failed"
+)
+
+// Error stops the whole operation.
+type Error struct {
+	Code string
+	Err  error
+}
+
+func (e *Error) Error() string { return e.Err.Error() }
+func (e *Error) Unwrap() error { return e.Err }
+
+// ErrCancelled is returned by Ask to stop the operation.
+var ErrCancelled = errors.New("cancelled")
+
+// Options describes one copy or move.
+type Options struct {
+	Src    vfs.FS
+	SrcDir string
+	Names  []string // entries of SrcDir to copy
+	Dst    vfs.FS
+	// Dest is a folder to copy into. If it does not exist and one entry is
+	// copied, it is the entry's new name; with several entries the folder
+	// is created.
+	Dest string
+	Move bool
+	// SameFS: Src and Dst are the same file system, so a move can rename.
+	SameFS bool
+
+	// Ask answers a question; it returns ErrCancelled to stop.
+	Ask func(ctx context.Context, q Question) (Answer, error)
+	// Progress is called at most every ProgressInterval, and at the end.
+	Progress func(Progress)
+	// Pause, if set, holds the copy while paused.
+	Pause *Gate
+}
+
+// ProgressInterval is how often Progress is called while copying.
+var ProgressInterval = 100 * time.Millisecond
+
+// Progress of an operation. Totals are known once Scanning is false.
+type Progress struct {
+	Scanning   bool
+	FilesTotal int64
+	BytesTotal int64
+	FilesDone  int64
+	BytesDone  int64
+	// Current is the source path being copied.
+	Current string
+}
+
+// QuestionKind tells what a question is about.
+type QuestionKind int
+
+const (
+	// Exists: the destination already exists.
+	Exists QuestionKind = iota + 1
+	// Failed: copying one entry failed.
+	Failed
+)
+
+// Question asks the user what to do.
+type Question struct {
+	Kind     QuestionKind
+	Src, Dst string
+	// Exists: both entries.
+	SrcInfo, DstInfo fs.FileInfo
+	// Failed: why.
+	Err error
+}
+
+// Action answers a question.
+type Action int
+
+const (
+	Skip Action = iota + 1
+	Overwrite
+	// OverwriteIfNewer overwrites when the source was modified later.
+	OverwriteIfNewer
+	// Rename copies under NewName (Exists), or under a free name like
+	// "name (2).txt" when applied to all.
+	Rename
+	Retry
+)
+
+// Answer to a question. All applies it to later questions of the same
+// kind (Exists: any action; Failed: Skip).
+type Answer struct {
+	Action  Action
+	NewName string
+	All     bool
+}
+
+// Result of an operation.
+type Result struct {
+	Files   int64 // copied or moved
+	Bytes   int64
+	Skipped int64 // existing entries the user chose to keep
+	Errors  int64 // entries skipped after an error
+}
+
+type job struct {
+	Options
+	ctx      context.Context
+	progress Progress
+	last     time.Time
+	result   Result
+	onExists *Answer
+	onError  *Answer
+}
+
+// Run copies or moves Names from SrcDir to Dest.
+func Run(ctx context.Context, opts Options) (Result, error) {
+	j := &job{Options: opts, ctx: ctx}
+	if j.Pause == nil {
+		j.Pause = &Gate{}
+	}
+	err := j.run()
+	j.progress.Current = ""
+	j.report(true)
+	if err != nil && (errors.Is(err, ErrCancelled) || ctx.Err() != nil) {
+		return j.result, &Error{Code: CodeCancelled, Err: errors.New("cancelled")}
+	}
+	var fatal *Error
+	if err != nil && !errors.As(err, &fatal) {
+		err = &Error{Code: CodeFailed, Err: err}
+	}
+	return j.result, err
+}
+
+type item struct{ src, dst string }
+
+func (j *job) run() error {
+	items, err := j.plan()
+	if err != nil {
+		return err
+	}
+
+	// A move on one file system renames what it can, without copying.
+	if j.Move && j.SameFS {
+		rest := items[:0]
+		for _, it := range items {
+			moved, err := j.tryRename(it)
+			if err != nil {
+				return err
+			}
+			if !moved {
+				rest = append(rest, it)
+			}
+		}
+		items = rest
+	}
+
+	j.progress.Scanning = true
+	j.report(true)
+	for _, it := range items {
+		if err := j.scan(it.src, &j.progress); err != nil {
+			return err
+		}
+	}
+	j.progress.Scanning = false
+	j.report(true)
+
+	for _, it := range items {
+		if _, err := j.copyEntry(it.src, it.dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// plan works out where each entry goes and checks the destination.
+func (j *job) plan() ([]item, error) {
+	if len(j.Names) == 0 {
+		return nil, nil
+	}
+	dest := j.Dest
+	var rename string
+	info, err := j.Dst.Stat(dest)
+	switch {
+	case err == nil && info.IsDir():
+	case err == nil && len(j.Names) == 1:
+		rename, dest = j.Dst.Base(dest), j.Dst.Dir(dest)
+	case err == nil:
+		return nil, &Error{Code: CodeNotFolder, Err: fmt.Errorf("%s is not a folder", j.Dest)}
+	case errors.Is(err, fs.ErrNotExist) && len(j.Names) == 1:
+		rename, dest = j.Dst.Base(dest), j.Dst.Dir(dest)
+	case errors.Is(err, fs.ErrNotExist):
+		if err := j.Dst.Mkdir(dest, 0o755); err != nil {
+			return nil, &Error{Code: CodeFailed, Err: fmt.Errorf("creating %s: %w", dest, err)}
+		}
+	default:
+		return nil, &Error{Code: CodeFailed, Err: err}
+	}
+
+	items := make([]item, len(j.Names))
+	for i, name := range j.Names {
+		target := name
+		if rename != "" {
+			target = rename
+		}
+		it := item{src: j.Src.Join(j.SrcDir, name), dst: j.Dst.Join(dest, target)}
+		if j.SameFS {
+			if it.src == it.dst {
+				if j.Move {
+					return nil, &Error{Code: CodeSameFile, Err: fmt.Errorf("%s is already there", it.src)}
+				}
+				return nil, &Error{Code: CodeSameFile, Err: fmt.Errorf("cannot copy %s onto itself", it.src)}
+			}
+			if inside(j.Src, it.dst, it.src) {
+				return nil, &Error{Code: CodeIntoItself, Err: fmt.Errorf("cannot copy %s into itself", it.src)}
+			}
+		}
+		items[i] = it
+	}
+	return items, nil
+}
+
+// inside reports whether p is below dir.
+func inside(f vfs.FS, p, dir string) bool {
+	for {
+		parent := f.Dir(p)
+		if parent == dir {
+			return true
+		}
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
+}
+
+// tryRename moves an entry by renaming it. false means it has to be copied.
+func (j *job) tryRename(it item) (bool, error) {
+	if err := j.ctx.Err(); err != nil {
+		return false, err
+	}
+	srcInfo, err := j.Src.Lstat(it.src)
+	if err != nil {
+		return false, nil // reported when copying
+	}
+	dst := it.dst
+	if dstInfo, err := j.Dst.Lstat(dst); err == nil {
+		// An existing folder is merged by copying.
+		if srcInfo.IsDir() || dstInfo.IsDir() {
+			return false, nil
+		}
+		target, ok, err := j.resolveExists(it.src, dst, srcInfo, dstInfo)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			j.result.Skipped++
+			return true, nil
+		}
+		dst = target
+	}
+	if err := j.Src.Rename(it.src, dst); err != nil {
+		return false, nil // for example another disk: copy instead
+	}
+	j.result.Files++
+	j.progress.FilesTotal++
+	j.progress.FilesDone++
+	j.report(false)
+	return true, nil
+}
+
+// scan adds an entry to the totals in p.
+func (j *job) scan(path string, p *Progress) error {
+	if err := j.ctx.Err(); err != nil {
+		return err
+	}
+	info, err := j.Src.Lstat(path)
+	if err != nil {
+		return nil // reported when copying
+	}
+	if !info.IsDir() {
+		p.FilesTotal++
+		p.BytesTotal += sizeOf(info)
+		j.report(false)
+		return nil
+	}
+	entries, err := j.Src.ReadDir(path)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if err := j.scan(j.Src.Join(path, e.Name()), p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyEntry copies (or moves) one entry. done is true if the source was
+// copied completely, so a move may remove it.
+func (j *job) copyEntry(src, dst string) (done bool, err error) {
+	if err := j.ctx.Err(); err != nil {
+		return false, err
+	}
+	var info fs.FileInfo
+	if err := j.retry(src, dst, func() (err error) { info, err = j.Src.Lstat(src); return }); err != nil {
+		return false, j.skipped(err, 0, 0)
+	}
+	j.progress.Current = src
+
+	switch {
+	case info.IsDir():
+		return j.copyDir(src, dst, info)
+	case info.Mode().IsRegular(), info.Mode()&fs.ModeSymlink != 0:
+		target, ok, err := j.checkExists(src, dst, info)
+		if err != nil || !ok {
+			return false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			err = j.retry(src, dst, func() error { return j.copyLink(src, target) })
+		} else {
+			err = j.retry(src, dst, func() error { return j.copyFile(src, target, info) })
+		}
+		if err != nil {
+			return false, j.skipped(err, 1, sizeOf(info))
+		}
+		j.result.Files++
+		j.progress.FilesDone++
+		if j.Move {
+			if err := j.retry(src, dst, func() error { return j.Src.Remove(src) }); err != nil {
+				return false, j.skipped(err, 0, 0)
+			}
+		}
+		j.report(false)
+		return true, nil
+	default:
+		err := j.retry(src, dst, func() error {
+			return fmt.Errorf("%s is a special file (device, socket, or pipe) and cannot be copied", src)
+		})
+		return false, j.skipped(err, 1, 0)
+	}
+}
+
+func (j *job) copyDir(src, dst string, info fs.FileInfo) (bool, error) {
+	err := j.retry(src, dst, func() error {
+		existing, err := j.Dst.Lstat(dst)
+		switch {
+		case err == nil && existing.IsDir():
+			return nil // merge
+		case err == nil:
+			return fmt.Errorf("%s exists and is not a folder", dst)
+		}
+		return j.Dst.Mkdir(dst, info.Mode().Perm()|0o700)
+	})
+	if err != nil {
+		if !errors.Is(err, errSkipped) {
+			return false, err
+		}
+		var tree Progress
+		if err := j.scan(src, &tree); err != nil {
+			return false, err
+		}
+		return false, j.skipped(errSkipped, tree.FilesTotal, tree.BytesTotal)
+	}
+	var entries []fs.FileInfo
+	if err := j.retry(src, dst, func() (err error) { entries, err = j.Src.ReadDir(src); return }); err != nil {
+		return false, j.skipped(err, 0, 0)
+	}
+	all := true
+	for _, e := range entries {
+		done, err := j.copyEntry(j.Src.Join(src, e.Name()), j.Dst.Join(dst, e.Name()))
+		if err != nil {
+			return false, err
+		}
+		all = all && done
+	}
+	// After the entries, so adding them does not change the time again.
+	j.Dst.Chmod(dst, info.Mode().Perm())
+	j.Dst.Chtimes(dst, info.ModTime())
+	if j.Move && all {
+		if err := j.retry(src, dst, func() error { return j.Src.Remove(src) }); err != nil {
+			return false, j.skipped(err, 0, 0)
+		}
+	}
+	return all, nil
+}
+
+var errSkipped = errors.New("skipped")
+
+// skipped turns errSkipped into progress for the entries not copied; other
+// errors stop the operation.
+func (j *job) skipped(err error, files, bytes int64) error {
+	if !errors.Is(err, errSkipped) {
+		return err
+	}
+	j.result.Errors++
+	j.progress.FilesDone += files
+	j.progress.BytesDone += bytes
+	j.report(false)
+	return nil
+}
+
+// retry runs op, asking what to do when it fails. It returns errSkipped if
+// the user skips it.
+func (j *job) retry(src, dst string, op func() error) error {
+	for {
+		if err := j.ctx.Err(); err != nil {
+			return err
+		}
+		err := op()
+		if err == nil {
+			return nil
+		}
+		if j.ctx.Err() != nil || errors.Is(err, ErrCancelled) {
+			return ErrCancelled
+		}
+		var fatal *Error
+		if errors.As(err, &fatal) {
+			return err
+		}
+		answer := Answer{Action: Skip}
+		if j.onError != nil {
+			answer = *j.onError
+		} else {
+			if answer, err = j.Ask(j.ctx, Question{Kind: Failed, Src: src, Dst: dst, Err: err}); err != nil {
+				return err
+			}
+			if answer.All && answer.Action == Skip {
+				j.onError = &answer
+			}
+		}
+		if answer.Action != Retry {
+			return errSkipped
+		}
+	}
+}
+
+// checkExists asks what to do if dst exists. It returns where to copy, and
+// false if the entry is skipped.
+func (j *job) checkExists(src, dst string, info fs.FileInfo) (string, bool, error) {
+	existing, err := j.Dst.Lstat(dst)
+	if err != nil {
+		return dst, true, nil
+	}
+	if existing.IsDir() {
+		err := j.retry(src, dst, func() error { return fmt.Errorf("%s is a folder", dst) })
+		return "", false, j.skipped(err, 1, sizeOf(info))
+	}
+	target, ok, err := j.resolveExists(src, dst, info, existing)
+	if err == nil && !ok {
+		j.result.Skipped++
+		j.progress.FilesDone++
+		j.progress.BytesDone += sizeOf(info)
+		j.report(false)
+	}
+	return target, ok, err
+}
+
+func (j *job) resolveExists(src, dst string, info, existing fs.FileInfo) (string, bool, error) {
+	answer := j.onExists
+	if answer == nil {
+		a, err := j.Ask(j.ctx, Question{Kind: Exists, Src: src, Dst: dst, SrcInfo: info, DstInfo: existing})
+		if err != nil {
+			return "", false, err
+		}
+		if a.All {
+			j.onExists = &a
+		}
+		answer = &a
+	}
+	switch answer.Action {
+	case Overwrite:
+		return dst, true, nil
+	case OverwriteIfNewer:
+		return dst, info.ModTime().After(existing.ModTime()), nil
+	case Rename:
+		if answer.All || answer.NewName == "" {
+			return j.freeName(dst), true, nil
+		}
+		if strings.ContainsAny(answer.NewName, `/\`) || answer.NewName == "." || answer.NewName == ".." {
+			return "", false, &Error{Code: CodeFailed,
+				Err: fmt.Errorf("%q is not a valid name", answer.NewName)}
+		}
+		target := j.Dst.Join(j.Dst.Dir(dst), answer.NewName)
+		if other, err := j.Dst.Lstat(target); err == nil {
+			return j.resolveExists(src, target, info, other)
+		}
+		return target, true, nil
+	default:
+		return "", false, nil
+	}
+}
+
+// freeName returns "name (2).ext", "name (3).ext", ... next to dst.
+func (j *job) freeName(dst string) string {
+	dir, base := j.Dst.Dir(dst), j.Dst.Base(dst)
+	stem, ext := base, ""
+	if i := strings.LastIndexByte(base, '.'); i > 0 {
+		stem, ext = base[:i], base[i:]
+	}
+	for n := 2; ; n++ {
+		p := j.Dst.Join(dir, fmt.Sprintf("%s (%d)%s", stem, n, ext))
+		if _, err := j.Dst.Lstat(p); err != nil {
+			return p
+		}
+	}
+}
+
+func sizeOf(info fs.FileInfo) int64 {
+	if info.Mode().IsRegular() {
+		return info.Size()
+	}
+	return 0
+}
+
+func (j *job) copyLink(src, dst string) error {
+	target, err := j.Src.Readlink(src)
+	if err != nil {
+		return err
+	}
+	if _, err := j.Dst.Lstat(dst); err == nil {
+		if err := j.Dst.Remove(dst); err != nil {
+			return err
+		}
+	}
+	return j.Dst.Symlink(target, dst)
+}
+
+// copyFile writes to a temporary file next to dst and renames it at the
+// end, so dst is never left half-written.
+func (j *job) copyFile(src, dst string, info fs.FileInfo) (err error) {
+	startDone, startBytes := j.progress.BytesDone, j.result.Bytes
+	defer func() {
+		if err != nil {
+			j.progress.BytesDone, j.result.Bytes = startDone, startBytes
+		}
+	}()
+
+	in, err := j.Src.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	suffix := make([]byte, 4)
+	rand.Read(suffix)
+	tmp := j.Dst.Join(j.Dst.Dir(dst), "."+j.Dst.Base(dst)+".dirhatch-"+hex.EncodeToString(suffix))
+	out, err := j.Dst.Create(tmp, info.Mode().Perm()|0o600)
+	if err != nil {
+		return err
+	}
+	closed := false
+	defer func() {
+		if err != nil {
+			if !closed {
+				out.Close()
+			}
+			j.Dst.Remove(tmp)
+		}
+	}()
+
+	if err := j.stream(out, in); err != nil {
+		return err
+	}
+	closed = true
+	if err := out.Close(); err != nil {
+		return err
+	}
+	j.Dst.Chmod(tmp, info.Mode().Perm())
+	j.Dst.Chtimes(tmp, info.ModTime())
+	return j.Dst.Rename(tmp, dst)
+}
+
+// stream copies data, counting progress and honoring pause and cancel.
+// Files on a server use their own fast ReadFrom / WriteTo.
+func (j *job) stream(out io.Writer, in io.Reader) error {
+	_, outRemote := out.(vfs.Remote)
+	_, inRemote := in.(vfs.Remote)
+	var err error
+	switch {
+	case outRemote:
+		_, err = out.(io.ReaderFrom).ReadFrom(&counter{j: j, r: in})
+	case inRemote:
+		_, err = in.(io.WriterTo).WriteTo(&counter{j: j, w: out})
+	default:
+		buf := make([]byte, 1<<20)
+		_, err = io.CopyBuffer(&counter{j: j, w: out}, struct{ io.Reader }{in}, buf)
+	}
+	if err != nil && j.ctx.Err() != nil {
+		return ErrCancelled
+	}
+	return err
+}
+
+// counter wraps one side of a copy.
+type counter struct {
+	j *job
+	r io.Reader
+	w io.Writer
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	if err := c.j.Pause.Wait(c.j.ctx); err != nil {
+		return 0, err
+	}
+	n, err := c.r.Read(p)
+	c.add(n)
+	return n, err
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	if err := c.j.Pause.Wait(c.j.ctx); err != nil {
+		return 0, err
+	}
+	n, err := c.w.Write(p)
+	c.add(n)
+	return n, err
+}
+
+func (c *counter) add(n int) {
+	c.j.progress.BytesDone += int64(n)
+	c.j.result.Bytes += int64(n)
+	c.j.report(false)
+}
+
+func (j *job) report(force bool) {
+	if j.Progress == nil {
+		return
+	}
+	now := time.Now()
+	if !force && now.Sub(j.last) < ProgressInterval {
+		return
+	}
+	j.last = now
+	j.Progress(j.progress)
+}
+
+// Gate pauses a running copy. The zero value is not paused.
+type Gate struct {
+	mu     sync.Mutex
+	paused bool
+	resume chan struct{}
+}
+
+// SetPaused pauses or resumes.
+func (g *Gate) SetPaused(paused bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if paused == g.paused {
+		return
+	}
+	g.paused = paused
+	if paused {
+		g.resume = make(chan struct{})
+	} else {
+		close(g.resume)
+	}
+}
+
+// Wait returns at once unless paused; then when resumed or ctx ends.
+func (g *Gate) Wait(ctx context.Context) error {
+	g.mu.Lock()
+	paused, resume := g.paused, g.resume
+	g.mu.Unlock()
+	if !paused {
+		return ctx.Err()
+	}
+	select {
+	case <-resume:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
