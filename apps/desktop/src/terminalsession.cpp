@@ -55,10 +55,14 @@ TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget,
     connect(widget->screen(), &TerminalScreen::output, this, &TerminalSession::onInput);
     connect(widget, &TerminalWidget::sizeChanged, this, &TerminalSession::onSizeChanged);
     connect(widget->screen(), &TerminalScreen::userInput, this, [this] { setAtPrompt(false); });
-    connect(widget->screen(), &TerminalScreen::promptReady, this, [this] {
-        m_reportsSeen = true;
-        setAtPrompt(true);
-    });
+    connect(widget->screen(), &TerminalScreen::promptReady, this, &TerminalSession::onPromptReady);
+    connect(widget->screen(), &TerminalScreen::serverRequested, this,
+            [this](const QString &destination) {
+                // Only DirHatch's local shell hands ssh over (on a server,
+                // ssh goes on from the server).
+                if (m_destination.isEmpty())
+                    emit serverRequested(destination);
+            });
     connect(widget->screen(), &TerminalScreen::directoryReported, this,
             &TerminalSession::onDirectoryReported);
     connect(widget->screen(), &TerminalScreen::promptStarted, this,
@@ -89,6 +93,9 @@ void TerminalSession::start(const QString &folder)
     m_directory.clear();
     m_integrationScript.clear();
     m_shellHost.clear();
+    m_runningCommand = false;
+    m_followPending = false;
+    m_queuedCommand.clear();
 
     if (m_destination.isEmpty()) {
         openShell(folder, 0);
@@ -104,6 +111,7 @@ void TerminalSession::start(const QString &folder)
         m_connecting = false;
         if (!id) {
             m_pendingInput.clear();
+            finishCommand();
             m_widget->showNotice(tr("[%1 Press Enter to try again.]").arg(error));
             m_restartOnEnter = true;
             emit runningChanged(false);
@@ -181,6 +189,11 @@ void TerminalSession::onEvent(const ipc::Event &event)
         onSizeChanged(m_widget->screen()->rows(), m_widget->screen()->cols());
         if (!m_pendingInput.isEmpty())
             sendInput(std::exchange(m_pendingInput, {}));
+        // Without hooks there will be no prompt mark to wait for.
+        if (!m_queuedCommand.isEmpty() && m_integrationScript.isEmpty()) {
+            sendInput(std::exchange(m_queuedCommand, {}));
+            finishCommand();
+        }
     }
 }
 
@@ -195,6 +208,7 @@ void TerminalSession::onFinished(const ipc::Response &response)
 {
     m_call = nullptr;
     m_started = false;
+    m_followPending = false;
     m_atPrompt = false;
     const QString code = response.hasError() ? response.error().code() : QString();
     if (code == QLatin1String("connection_lost") || code == QLatin1String("not_connected")) {
@@ -215,8 +229,57 @@ void TerminalSession::onFinished(const ipc::Response &response)
         m_restartOnEnter = true;
     }
     releaseConnection();
+    finishCommand();
     emit runningChanged(false);
     emit syncStateChanged();
+    if (response.hasTerminalExited() && code.isEmpty())
+        emit shellExited();
+}
+
+void TerminalSession::onPromptReady()
+{
+    m_reportsSeen = true;
+    m_followPending = false;
+    setAtPrompt(true);
+    if (!m_queuedCommand.isEmpty()) {
+        sendInput(std::exchange(m_queuedCommand, {}));
+        setAtPrompt(false);
+    } else if (m_runningCommand) {
+        finishCommand();
+    }
+}
+
+void TerminalSession::finishCommand()
+{
+    m_queuedCommand.clear();
+    if (std::exchange(m_runningCommand, false))
+        emit commandFinished();
+}
+
+TerminalSession::RunResult TerminalSession::runCommand(const QString &command)
+{
+    if (!isRunning() || m_runningCommand)
+        return RunResult::Busy;
+    const QByteArray line = command.toUtf8() + "\r";
+    if (!m_started) {
+        m_runningCommand = true;
+        m_queuedCommand = line;
+        return RunResult::Started;
+    }
+    if (syncState() == SyncState::Off) {
+        sendInput(line);
+        return RunResult::Untracked;
+    }
+    if (!m_atPrompt && !m_followPending)
+        return RunResult::Busy;
+    m_runningCommand = true;
+    if (!m_atPrompt) {
+        m_queuedCommand = line;
+        return RunResult::Started;
+    }
+    sendInput(line);
+    setAtPrompt(false);
+    return RunResult::Started;
 }
 
 TerminalSession::SyncState TerminalSession::syncState() const
@@ -290,6 +353,7 @@ bool TerminalSession::followPanel(const QString &path)
         sendInput(" cd -- " + shellQuote(path) + "\r");
     }
     setAtPrompt(false);
+    m_followPending = true;
     return true;
 }
 

@@ -69,10 +69,41 @@ DirHatch runs as two processes:
 - Opening another folder cancels the listing that is still running.
 - The core builds all paths (`path` + `child`, where `child` may be `..`),
   so the app never joins paths itself.
+- Quick search (Ctrl+S; on macOS the Control key, as for all terminal-style
+  shortcuts, see `apps/desktop/src/keys.h`): a field at the bottom of the
+  panel. The cursor jumps to the first loaded entry whose name starts with
+  the text, ignoring case; Down and Up go to the next and previous match.
+  Enter or Esc closes the field and leaves the cursor there.
 
 `apps/desktop/tests/bench_listing` measures a panel with a 100,000-entry
 folder: time to first rows, the longest UI freeze, and how fast it switches
 away while loading. Run it from a release build.
+
+## Window modes
+
+Ctrl+O switches between two modes (`MainWindow`):
+
+- **Panels mode** (the default): the terminal is hidden and a command line
+  (`CommandLine`) sits under the panels. The panel keeps the keyboard focus;
+  an event filter passes typed text and line editing keys to the command
+  line, while arrows, Page Up/Down, Tab, and Enter or Backspace on an empty
+  line stay with the panel. Ctrl+Enter adds the name under the cursor,
+  quoted for the shell.
+  - Enter runs the line in the hidden shell of the active panel's location
+    (`TerminalSession::runCommand`): it is typed at an empty prompt, like a
+    command the user typed, so it is in the shell's history. If the shell is
+    still changing to the panel's folder, the command waits for that prompt.
+    If a program runs or the shell's line has text, nothing is sent and the
+    terminal opens.
+  - The next prompt mark ends the command. If it still runs after a second,
+    the terminal opens in the whole window (an editor, `top`, a password
+    prompt) and closes again when the prompt is back. Shells without hooks
+    give no prompt mark: the terminal opens at once.
+  - `cd` in a command moves the panel through panel sync.
+- **Terminal mode**: the terminal is shown, in the whole window or under the
+  panels (the button in its top right corner). Ctrl+` moves between the
+  panels and the terminal; moving to the panels from a full-window terminal
+  shows them again. Panel sync works both ways, as described below.
 
 ## Servers (SSH and SFTP)
 
@@ -81,8 +112,8 @@ client (`core/internal/remote`) and reads folders over SFTP.
 
 - Settings come from the user's `~/.ssh/config` (with `Include`): `HostName`,
   `User`, `Port`, `IdentityFile`, `IdentitiesOnly`, `IdentityAgent`,
-  `ProxyJump`, known hosts files, `StrictHostKeyChecking`, `HashKnownHosts`,
-  `ConnectTimeout`, and `ServerAliveInterval`. `ProxyCommand` is not
+  `ProxyJump`, `ForwardAgent`, known hosts files, `StrictHostKeyChecking`,
+  `HashKnownHosts`, `ConnectTimeout`, and `ServerAliveInterval`. `ProxyCommand` is not
   supported yet.
 - Login order: keys (SSH agent first, then key files), keyboard-interactive,
   password. A key with a passphrase is only unlocked when the server accepts
@@ -198,6 +229,20 @@ keeps running in the background while the other location is shown.
   shell started on; an `ssh` to another host inside the terminal is ignored.
 - When the connection drops, the terminal says so; Enter reconnects and
   starts a new shell.
+- `exit` in a server's shell takes the active panel back to the local disk;
+  the next visit starts a new shell.
+- With `ForwardAgent` on, programs in the shell can use the local SSH agent:
+  each agent connection the server opens gets its own connection to the
+  local agent, as with OpenSSH.
+- `ssh` in the local terminal: a plain `ssh host` (also with `-p port`,
+  `-l user`, or `ssh://user@host:port`) does not run ssh. The hooks define an
+  `ssh` function (only in DirHatch's local shells, marked by `DIRHATCH_SSH`,
+  and only if `ssh` is not a function already) that sends OSC 6973
+  `ssh;<destination>` instead. The active panel opens the server, and the
+  terminal shows DirHatch's shell there, so the panel, the terminal, and
+  panel sync share one connection. Anything else (port forwarding, a jump
+  host on the command line, a remote command, input that is not a terminal)
+  runs the real ssh, as does `command ssh`.
 
 ## Repository layout
 

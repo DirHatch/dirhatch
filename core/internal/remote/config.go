@@ -34,6 +34,10 @@ type Target struct {
 	IdentitiesOnly bool
 	// IdentityAgent is the agent socket, "" for SSH_AUTH_SOCK, or "none".
 	IdentityAgent string
+	// ForwardAgent lets programs on the server use the local agent: the
+	// one at ForwardAgentSocket, or else the login agent.
+	ForwardAgent       bool
+	ForwardAgentSocket string
 	// ProxyJump lists the jump hosts, first one first.
 	ProxyJump []string
 
@@ -194,6 +198,16 @@ func (c *Config) Resolve(d Destination) (Target, error) {
 		} else {
 			t.IdentityAgent = expand(strings.Trim(a, `"`))
 		}
+	}
+
+	switch a := get("ForwardAgent"); {
+	case a == "" || strings.EqualFold(a, "no"):
+	case strings.EqualFold(a, "yes"):
+		t.ForwardAgent = true
+	case strings.HasPrefix(a, "$"):
+		t.ForwardAgent, t.ForwardAgentSocket = true, os.Getenv(a[1:])
+	default:
+		t.ForwardAgent, t.ForwardAgentSocket = true, expand(strings.Trim(a, `"`))
 	}
 
 	if j := get("ProxyJump"); j != "" && !strings.EqualFold(j, "none") {

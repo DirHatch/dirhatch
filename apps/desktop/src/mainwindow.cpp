@@ -2,29 +2,37 @@
 
 #include "mainwindow.h"
 
+#include "commandline.h"
 #include "connectionmanager.h"
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "filepanel.h"
+#include "keys.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTableView>
 #include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
 
 namespace dirhatch {
 
@@ -36,6 +44,11 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     , m_left(new FilePanel(core, m_connections, this))
     , m_right(new FilePanel(core, m_connections, this))
     , m_terminals(new QStackedWidget(this))
+    , m_terminalArea(new QWidget(this))
+    , m_fullButton(new QToolButton(m_terminalArea))
+    , m_panelsArea(new QSplitter(Qt::Horizontal, this))
+    , m_commandLine(new CommandLine(this))
+    , m_runTimer(new QTimer(this))
     , m_lastPanel(m_left)
     , m_coreStatus(new QLabel(this))
     , m_restartCore(new QPushButton(tr("Restart core"), this))
@@ -47,28 +60,57 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     m_connections->setPromptHandler(m_promptHandler.get());
     createMenus();
 
-    auto *panels = new QSplitter(Qt::Horizontal, this);
-    panels->setChildrenCollapsible(false);
-    panels->addWidget(m_left);
-    panels->addWidget(m_right);
+    m_panelsArea->setChildrenCollapsible(false);
+    m_panelsArea->addWidget(m_left);
+    m_panelsArea->addWidget(m_right);
+
+    // The button sits over the terminal's top right corner.
+    m_fullButton->setFocusPolicy(Qt::NoFocus);
+    m_fullButton->setAutoRaise(true);
+    connect(m_fullButton, &QToolButton::clicked, this, [this] {
+        m_autoShown = false;
+        setTerminalFull(!m_terminalFull);
+    });
+    auto *terminalLayout = new QGridLayout(m_terminalArea);
+    terminalLayout->setContentsMargins(0, 0, 0, 0);
+    terminalLayout->addWidget(m_terminals, 0, 0);
+    terminalLayout->addWidget(m_fullButton, 0, 0, Qt::AlignTop | Qt::AlignRight);
+    m_fullButton->raise();
+
     auto *main = new QSplitter(Qt::Vertical, this);
     main->setChildrenCollapsible(false);
-    main->addWidget(panels);
-    main->addWidget(m_terminals);
+    main->addWidget(m_panelsArea);
+    main->addWidget(m_terminalArea);
     m_terminalSession = sessionFor({});
     m_terminals->setCurrentWidget(m_terminalSession->widget());
     main->setStretchFactor(0, 3);
     main->setStretchFactor(1, 2);
-    setCentralWidget(main);
+    auto *central = new QWidget(this);
+    auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    centralLayout->addWidget(main, 1);
+    centralLayout->addWidget(m_commandLine);
+    setCentralWidget(central);
+
+    // Panels mode: keys typed in a panel may belong to the command line.
+    m_left->view()->installEventFilter(this);
+    m_right->view()->installEventFilter(this);
+    auto *modeShortcut = new QShortcut(controlKey(Qt::Key_O), this);
+    connect(modeShortcut, &QShortcut::activated, this, &MainWindow::toggleMode);
+    m_runTimer->setSingleShot(true);
+    m_runTimer->setInterval(1000);
+    connect(m_runTimer, &QTimer::timeout, this, [this] {
+        if (m_mode == Mode::Panels && m_terminalSession->isCommandRunning()) {
+            setMode(Mode::Terminal);
+            m_autoShown = true;
+            applyLayout();
+        }
+    });
 
     // Ctrl+` moves between the terminal and the last used panel. On macOS
     // this is the Control key, not Cmd.
-#ifdef Q_OS_MACOS
-    const QKeySequence toggleKey(Qt::META | Qt::Key_QuoteLeft);
-#else
-    const QKeySequence toggleKey(Qt::CTRL | Qt::Key_QuoteLeft);
-#endif
-    auto *toggle = new QShortcut(toggleKey, this);
+    auto *toggle = new QShortcut(controlKey(Qt::Key_QuoteLeft), this);
     connect(toggle, &QShortcut::activated, this, &MainWindow::toggleTerminalFocus);
     // The active panel is the one used last. When it changes (Tab or a
     // click), the terminal follows it: it shows the shell for the panel's
@@ -83,6 +125,7 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
         showTerminalFor(panel);
         if (m_terminalSession->destination() == panel->model()->destination())
             m_terminalSession->followPanel(panel->model()->path());
+        updatePrompt();
     });
 
     connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
@@ -114,8 +157,21 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     m_syncWaitTimer->setInterval(1500);
     connect(m_syncWaitTimer, &QTimer::timeout, this, &MainWindow::updateSyncStatus);
     for (FilePanel *panel : {m_left, m_right}) {
-        connect(panel->model(), &DirectoryModel::folderOpened, this,
-                [this, panel] { onPanelFolderOpened(panel); });
+        connect(panel->model(), &DirectoryModel::folderOpened, this, [this, panel] {
+            if (panel == m_serverPanel)
+                m_serverPanel = nullptr;
+            onPanelFolderOpened(panel);
+            updatePrompt();
+        });
+        connect(panel->model(), &DirectoryModel::stateChanged, this, [this, panel] {
+            // The panel may be hidden behind the terminal: say why nothing
+            // opened.
+            if (panel == m_serverPanel &&
+                panel->model()->state() == DirectoryModel::State::Failed) {
+                m_serverPanel = nullptr;
+                statusBar()->showMessage(panel->model()->errorString(), 10000);
+            }
+        });
     }
     updateSyncStatus();
 
@@ -133,6 +189,8 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
         }
     });
     updateCoreStatus();
+    applyLayout();
+    updatePrompt();
 }
 
 TerminalWidget *MainWindow::terminal() const
@@ -152,6 +210,20 @@ TerminalSession *MainWindow::sessionFor(const QString &destination)
     connect(widget, &TerminalWidget::focusToggleRequested, this, &MainWindow::toggleTerminalFocus);
     connect(session, &TerminalSession::directoryChanged, this,
             [this, session](const QString &path) { followTerminal(session, path); });
+    connect(session, &TerminalSession::serverRequested, this,
+            [this, session](const QString &destination) {
+                if (session == m_terminalSession)
+                    openServer(destination);
+            });
+    connect(session, &TerminalSession::shellExited, this,
+            [this, session] { onShellExited(session); });
+    connect(session, &TerminalSession::commandFinished, this, [this, session] {
+        if (session != m_terminalSession)
+            return;
+        m_runTimer->stop();
+        if (m_autoShown)
+            setMode(Mode::Panels);
+    });
     connect(session, &TerminalSession::syncStateChanged, this, [this, session] {
         if (session != m_terminalSession)
             return;
@@ -187,10 +259,167 @@ void MainWindow::showTerminalFor(FilePanel *panel)
 
 void MainWindow::toggleTerminalFocus()
 {
-    if (terminal()->hasFocus())
+    if (m_mode == Mode::Panels) {
+        setMode(Mode::Terminal);
+        return;
+    }
+    m_autoShown = false;
+    if (terminal()->hasFocus()) {
+        // The panels have to be visible to get the focus.
+        if (m_terminalFull)
+            setTerminalFull(false);
         m_lastPanel->view()->setFocus(Qt::ShortcutFocusReason);
-    else
+    } else {
+        applyLayout();
         terminal()->setFocus(Qt::ShortcutFocusReason);
+    }
+}
+
+void MainWindow::toggleMode()
+{
+    setMode(m_mode == Mode::Panels ? Mode::Terminal : Mode::Panels);
+}
+
+void MainWindow::setMode(Mode mode)
+{
+    m_autoShown = false;
+    m_mode = mode;
+    applyLayout();
+    if (mode == Mode::Terminal)
+        terminal()->setFocus(Qt::ShortcutFocusReason);
+    else
+        m_lastPanel->view()->setFocus(Qt::ShortcutFocusReason);
+}
+
+void MainWindow::setTerminalFull(bool full)
+{
+    m_terminalFull = full;
+    applyLayout();
+}
+
+void MainWindow::applyLayout()
+{
+    const bool terminalMode = m_mode == Mode::Terminal;
+    const bool full = isTerminalFull();
+    m_terminalArea->setVisible(terminalMode);
+    m_panelsArea->setVisible(!terminalMode || !full);
+    m_commandLine->setVisible(!terminalMode);
+    m_fullButton->setText(full ? QStringLiteral("⤡") : QStringLiteral("⤢"));
+    m_fullButton->setToolTip(full ? tr("Show the panels above the terminal")
+                                  : tr("Show the terminal in the whole window"));
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress && m_mode == Mode::Panels &&
+        (watched == m_left->view() || watched == m_right->view()))
+        return handleCommandLineKey(static_cast<QKeyEvent *>(event));
+    return QMainWindow::eventFilter(watched, event);
+}
+
+namespace {
+
+// Quotes a file name for the shell, if it needs it.
+QString shellWord(const QString &name, bool posix)
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._+,:@%/=-]+$"));
+    if (plain.match(name).hasMatch())
+        return name;
+    if (!posix)
+        return u'"' + name + u'"';
+    QString quoted = name;
+    quoted.replace(u'\'', QLatin1String("'\\''"));
+    return u'\'' + quoted + u'\'';
+}
+
+} // namespace
+
+bool MainWindow::handleCommandLineKey(QKeyEvent *event)
+{
+    const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+    if (enter && (event->modifiers() & PhysicalControl)) {
+        const QString name = m_lastPanel->currentName();
+        if (!name.isEmpty()) {
+#ifdef Q_OS_WIN
+            const bool posix = !m_lastPanel->model()->destination().isEmpty();
+#else
+            const bool posix = true;
+#endif
+            m_commandLine->insert(shellWord(name, posix) + u' ');
+        }
+        return true;
+    }
+    if (event->matches(QKeySequence::Paste)) {
+        m_commandLine->insert(QGuiApplication::clipboard()->text());
+        return true;
+    }
+    if (m_commandLine->text().isEmpty())
+        return !enter && event->key() != Qt::Key_Escape && m_commandLine->handleKey(event);
+    if (enter) {
+        runCommandLine();
+        return true;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        m_commandLine->clear();
+        return true;
+    }
+    return m_commandLine->handleKey(event);
+}
+
+void MainWindow::runCommandLine()
+{
+    const QString command = m_commandLine->text().trimmed();
+    if (command.isEmpty())
+        return;
+    showTerminalFor(m_lastPanel);
+    TerminalSession *session = m_terminalSession;
+    if (!session->isRunning()) {
+        m_startedSessions.insert(session);
+        session->start(m_lastPanel->model()->path());
+    }
+    switch (session->runCommand(command)) {
+    case TerminalSession::RunResult::Started:
+        m_commandLine->clear();
+        m_runTimer->start();
+        break;
+    case TerminalSession::RunResult::Untracked:
+        // This shell does not say when the command is done: show it.
+        m_commandLine->clear();
+        setMode(Mode::Terminal);
+        break;
+    case TerminalSession::RunResult::Busy:
+        setMode(Mode::Terminal);
+        statusBar()->showMessage(
+            tr("The shell is busy or has typed text. Finish or clear it, then try again."), 8000);
+        break;
+    }
+}
+
+void MainWindow::openServer(const QString &destination)
+{
+    m_serverPanel = m_lastPanel;
+    statusBar()->showMessage(tr("Opening %1…").arg(destination), 5000);
+    m_lastPanel->model()->openAt(destination, {});
+}
+
+void MainWindow::onShellExited(TerminalSession *session)
+{
+    if (session->destination().isEmpty())
+        return;
+    // A new shell starts the next time the panel goes there.
+    m_startedSessions.remove(session);
+    if (m_lastPanel->model()->destination() == session->destination())
+        m_lastPanel->goToLocalDisk();
+}
+
+void MainWindow::updatePrompt()
+{
+    QString location = m_lastPanel->model()->displayPath();
+    const QString home = QDir::homePath();
+    if (m_lastPanel->model()->destination().isEmpty() &&
+        (location == home || location.startsWith(home + u'/')))
+        location = u'~' + location.mid(home.size());
+    m_commandLine->setPrompt(location + QStringLiteral(" $ "));
 }
 
 MainWindow::~MainWindow() = default;

@@ -27,6 +27,7 @@ type Connection struct {
 
 	closeOnce sync.Once
 	lost      chan struct{} // closed when the connection ends
+	agentOnce sync.Once
 }
 
 // SFTP returns the SFTP client.

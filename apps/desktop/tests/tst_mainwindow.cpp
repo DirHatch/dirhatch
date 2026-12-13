@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "commandline.h"
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "filepanel.h"
+#include "keys.h"
 #include "mainwindow.h"
 #include "terminalsession.h"
+#include "terminalwidget.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 
+using dirhatch::CommandLine;
 using dirhatch::CoreClient;
 using dirhatch::DirectoryModel;
+using dirhatch::FilePanel;
 using dirhatch::MainWindow;
 using dirhatch::TerminalSession;
 using namespace std::chrono_literals;
@@ -25,13 +32,249 @@ QString canonical(const QString &path)
     return QFileInfo(path).canonicalFilePath();
 }
 
+QString currentName(const FilePanel *panel)
+{
+    return panel->currentName();
+}
+
+void touch(const QString &path)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+}
+
 } // namespace
 
 class TestMainWindow : public QObject
 {
     Q_OBJECT
 
+    // A shown window with the core running and the local shell at its
+    // prompt; the left panel shows m_dir and has the focus.
+    void openWindow(MainWindow &window, CoreClient &core)
+    {
+        window.resize(1000, 700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        core.start();
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
+                                  TerminalSession::SyncState::Ready, 15s);
+        window.leftPanel()->view()->setFocus();
+        window.leftPanel()->model()->open(m_dir);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(window.terminalSession()->directory()), m_dir, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
+                                  TerminalSession::SyncState::Ready, 15s);
+    }
+
+    QTemporaryDir m_root;
+    QString m_dir;
+    int m_count = 0;
+
 private slots:
+    void init()
+    {
+        m_dir = canonical(m_root.path()) + QStringLiteral("/w") + QString::number(++m_count);
+        QDir dir;
+        for (const char *name : {"alpha", "Beta", "bet2", "gamma", "two words"})
+            QVERIFY(dir.mkpath(m_dir + u'/' + QLatin1String(name)));
+        touch(m_dir + QStringLiteral("/notes.txt"));
+    }
+
+    void commandLineEditing()
+    {
+        CommandLine line;
+        line.setPrompt(QStringLiteral("~ $ "));
+        const auto key = [&](int k, Qt::KeyboardModifiers mods = {}, const QString &text = {}) {
+            QKeyEvent event(QEvent::KeyPress, k, mods, text);
+            return line.handleKey(&event);
+        };
+        // An empty line leaves these keys to the panel.
+        QVERIFY(!key(Qt::Key_Backspace));
+        QVERIFY(!key(Qt::Key_Home));
+        QVERIFY(!key(Qt::Key_Space, {}, QStringLiteral(" ")));
+        QVERIFY(!key(Qt::Key_Down));
+        QVERIFY(key(Qt::Key_L, {}, QStringLiteral("l")));
+        QVERIFY(key(Qt::Key_S, Qt::ShiftModifier, QStringLiteral("S")));
+        QVERIFY(key(Qt::Key_Home));
+        QVERIFY(key(Qt::Key_Delete));
+        QVERIFY(key(Qt::Key_End));
+        QVERIFY(key(Qt::Key_E, Qt::AltModifier, QStringLiteral("é"))); // Option+e on a Mac
+        QCOMPARE(line.text(), QStringLiteral("Sé"));
+        QVERIFY(key(Qt::Key_Left));
+        QVERIFY(key(Qt::Key_Backspace));
+        QCOMPARE(line.text(), QStringLiteral("é"));
+        QCOMPARE(line.cursorPosition(), 0);
+        // Shortcuts are not typed.
+        QVERIFY(!key(Qt::Key_S, dirhatch::PhysicalControl, QStringLiteral("\x13")));
+        QVERIFY(!key(Qt::Key_C, Qt::ControlModifier, QStringLiteral("c")));
+        QCOMPARE(line.text(), QStringLiteral("é"));
+    }
+
+    void commandLineRunsInTheHiddenShell()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Uses a POSIX shell");
+#endif
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+        QVERIFY(!window.terminalArea()->isVisible());
+        QVERIFY(window.commandLine()->isVisible());
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s); // .. and 6 entries
+
+        // Text goes to the command line; arrows still move in the panel.
+        QTest::keyClicks(view, QStringLiteral("cd gamx"));
+        QCOMPARE(window.commandLine()->text(), QStringLiteral("cd gamx"));
+        const int row = view->currentIndex().row();
+        QTest::keyClick(view, Qt::Key_Down);
+        QCOMPARE(view->currentIndex().row(), row + 1);
+        QTest::keyClick(view, Qt::Key_Backspace);
+        QTest::keyClick(view, Qt::Key_A);
+        QCOMPARE(window.commandLine()->text(), QStringLiteral("cd gama"));
+        QTest::keyClick(view, Qt::Key_Escape);
+        QVERIFY(window.commandLine()->text().isEmpty());
+
+        // Enter runs it in the hidden shell, and the panel follows `cd`.
+        QTest::keyClicks(view, QStringLiteral("cd gamma && touch made-here"));
+        QTest::keyClick(view, Qt::Key_Return);
+        QVERIFY(window.commandLine()->text().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(panel->model()->path()),
+                                  m_dir + QStringLiteral("/gamma"), 15s);
+        QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/gamma/made-here")));
+        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+        QVERIFY(!window.terminalArea()->isVisible());
+
+        // With an empty line, Enter and Backspace work in the panel.
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
+                                  TerminalSession::SyncState::Ready, 15s);
+        QTest::keyClick(view, Qt::Key_Backspace);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(panel->model()->path()), m_dir, 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(currentName(panel) == QStringLiteral("gamma"), 15s);
+
+        // Ctrl+Enter adds the name under the cursor, quoted if needed.
+        QTest::keyClicks(view, QStringLiteral("ls "));
+        QTest::keyClick(view, Qt::Key_Return, dirhatch::PhysicalControl);
+        QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
+        QTest::keyClicks(panel->searchField(), QStringLiteral("two"));
+        QTest::keyClick(panel->searchField(), Qt::Key_Return);
+        QTest::keyClick(view, Qt::Key_Return, dirhatch::PhysicalControl);
+        QCOMPARE(window.commandLine()->text(), QStringLiteral("ls gamma 'two words' "));
+        QTest::keyClick(view, Qt::Key_Escape);
+
+        // A command right after the panel changed the shell's folder waits
+        // for that change instead of running in the old folder.
+        TerminalSession *session = window.terminalSession();
+        QTRY_COMPARE_WITH_TIMEOUT(session->syncState(), TerminalSession::SyncState::Ready, 15s);
+        QVERIFY(session->followPanel(m_dir + QStringLiteral("/alpha")));
+        QCOMPARE(session->runCommand(QStringLiteral("touch made-in-alpha")),
+                 TerminalSession::RunResult::Started);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(m_dir + QStringLiteral("/alpha/made-in-alpha")),
+                                 15s);
+    }
+
+    void longCommandShowsTheTerminalUntilDone()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Uses a POSIX shell");
+#endif
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        QTableView *view = window.leftPanel()->view();
+        QTest::keyClicks(view, QStringLiteral("sleep 2"));
+        QTest::keyClick(view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(window.mode(), MainWindow::Mode::Terminal, 5s);
+        QVERIFY(window.isTerminalFull());
+        QVERIFY(window.terminal()->hasFocus());
+        QTRY_COMPARE_WITH_TIMEOUT(window.mode(), MainWindow::Mode::Panels, 10s);
+        QVERIFY(view->hasFocus());
+
+        // A quick command keeps the terminal hidden.
+        QTest::keyClicks(view, QStringLiteral("true"));
+        QTest::keyClick(view, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.terminalSession()->isCommandRunning(), 5s);
+        QTest::qWait(1200);
+        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+    }
+
+    void controlOSwitchesModes()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        QTableView *view = window.leftPanel()->view();
+
+        QTest::keyClick(view, Qt::Key_O, dirhatch::PhysicalControl);
+        QCOMPARE(window.mode(), MainWindow::Mode::Terminal);
+        QVERIFY(window.terminalArea()->isVisible());
+        QVERIFY(!window.commandLine()->isVisible());
+        QVERIFY(window.isTerminalFull());
+        QVERIFY(!window.leftPanel()->isVisible());
+        QVERIFY(window.terminal()->hasFocus());
+
+        // Ctrl+` to the panels shows them above the terminal.
+        QTest::keyClick(window.terminal(), Qt::Key_QuoteLeft, dirhatch::PhysicalControl);
+        QVERIFY(!window.isTerminalFull());
+        QVERIFY(window.leftPanel()->isVisible());
+        QVERIFY(view->hasFocus());
+        QTest::keyClick(view, Qt::Key_QuoteLeft, dirhatch::PhysicalControl);
+        QVERIFY(window.terminal()->hasFocus());
+        window.setTerminalFull(true);
+        QVERIFY(!window.leftPanel()->isVisible());
+
+        // Ctrl+O in the terminal goes back to panels mode.
+        QTest::keyClick(window.terminal(), Qt::Key_O, dirhatch::PhysicalControl);
+        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+        QVERIFY(!window.terminalArea()->isVisible());
+        QVERIFY(window.leftPanel()->isVisible());
+        QVERIFY(view->hasFocus());
+    }
+
+    void quickSearch()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+
+        QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
+        QLineEdit *search = panel->searchField();
+        QVERIFY(search->isVisible());
+        QVERIFY(search->hasFocus());
+        QVERIFY(window.commandLine()->text().isEmpty());
+
+        // The first name that starts with the text, ignoring case (names
+        // sort as .., alpha, bet2, Beta, ...).
+        QTest::keyClicks(search, QStringLiteral("BE"));
+        QCOMPARE(currentName(panel), QStringLiteral("bet2"));
+        QTest::keyClick(search, Qt::Key_Down);
+        QCOMPARE(currentName(panel), QStringLiteral("Beta"));
+        QTest::keyClick(search, Qt::Key_Down); // wraps around
+        QCOMPARE(currentName(panel), QStringLiteral("bet2"));
+        QTest::keyClick(search, Qt::Key_Up);
+        QCOMPARE(currentName(panel), QStringLiteral("Beta"));
+        QTest::keyClicks(search, QStringLiteral("x"));
+        QCOMPARE(currentName(panel), QStringLiteral("Beta")); // no match: stays
+
+        // Enter closes the field; the cursor stays on the found entry.
+        QTest::keyClick(search, Qt::Key_Return);
+        QVERIFY(!search->isVisible());
+        QVERIFY(view->hasFocus());
+        QCOMPARE(currentName(panel), QStringLiteral("Beta"));
+
+        QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
+        QTest::keyClicks(search, QStringLiteral("no"));
+        QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
+        QTest::keyClick(search, Qt::Key_Escape);
+        QVERIFY(!search->isVisible());
+        QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
+    }
+
     void terminalFollowsTheActivePanel()
     {
 #ifdef Q_OS_WIN

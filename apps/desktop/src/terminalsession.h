@@ -68,8 +68,25 @@ public:
     // Types the command that loads integrationScript() into the shell.
     void enableSyncInShell();
 
+    enum class RunResult {
+        Started,   // commandFinished() follows when the prompt is back
+        Untracked, // sent, but this shell does not mark its prompt
+        Busy,      // not sent: a program runs or the line has typed text
+    };
+    // Runs a command line typed outside the terminal (the panels' command
+    // line). While the shell is starting, the command waits for its first
+    // prompt.
+    RunResult runCommand(const QString &command);
+    bool isCommandRunning() const { return m_runningCommand; }
+
 signals:
     void runningChanged(bool running);
+    void commandFinished();
+    // The shell exited by itself (exit, Ctrl+D), not because the connection
+    // was lost or the terminal closed.
+    void shellExited();
+    // `ssh destination` in the local shell asks DirHatch to open the server.
+    void serverRequested(const QString &destination);
     void directoryChanged(const QString &path);
     void syncStateChanged();
 
@@ -78,6 +95,8 @@ private:
     void onSizeChanged(int rows, int cols);
     void onEvent(const ipc::Event &event);
     void onFinished(const ipc::Response &response);
+    void onPromptReady();
+    void finishCommand();
     void sendInput(const QByteArray &data);
     void onDirectoryReported(const QString &host, const QString &path);
     void onPromptStarted(const QString &options);
@@ -107,6 +126,12 @@ private:
     // Erase the typed cd and its prompt once the next prompt starts (bash).
     qint64 m_eraseFrom = -1;
     bool m_reportsSeen = false;
+    // A command from runCommand() runs, or waits in m_queuedCommand for the
+    // first prompt.
+    bool m_runningCommand = false;
+    // followPanel() changed the folder; the prompt is about to come back.
+    bool m_followPending = false;
+    QByteArray m_queuedCommand;
     QString m_directory;
     QString m_integrationScript;
 };

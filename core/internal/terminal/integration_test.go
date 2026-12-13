@@ -145,3 +145,58 @@ func TestUnsupportedShellHasNoIntegration(t *testing.T) {
 		t.Fatal("sh should not be supported")
 	}
 }
+
+func TestSSHIsHandedToDirHatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("zsh and bash only")
+	}
+	for _, shell := range []string{"zsh", "bash"} {
+		t.Run(shell, func(t *testing.T) {
+			program, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("%s is not installed", shell)
+			}
+			if shell == "zsh" && os.Getenv("ZDOTDIR") != "" {
+				t.Skip("ZDOTDIR is set in this environment")
+			}
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A fake ssh shows which commands reach the real one.
+			bin := filepath.Join(home, "bin")
+			os.Mkdir(bin, 0o755)
+			fake := "#!/bin/sh\necho \"real-ssh:$*\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			env := append(Environment("test"), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+			s, out, done := run(t, context.Background(), Options{
+				Program: program, Dir: home, Cols: 200, Rows: 30, Env: env, ShellIntegration: true,
+			})
+			out.waitFor(t, "\x1b]133;B\a")
+
+			s.Write([]byte("ssh -p 2222 -l bob example.org\r"))
+			out.waitFor(t, "\x1b]6973;ssh;bob%40example.org%3A2222\a")
+			out.waitFor(t, "DirHatch: opening bob@example.org:2222")
+			s.Write([]byte("ssh ssh://amy@h2:2200/\r"))
+			out.waitFor(t, "\x1b]6973;ssh;amy%40h2%3A2200\a")
+			// Everything else runs the real ssh.
+			s.Write([]byte("ssh -L 1:a:2 tunnel.example\r"))
+			out.waitFor(t, "real-ssh:-L 1:a:2 tunnel.example")
+			s.Write([]byte("ssh h3 uptime\r"))
+			out.waitFor(t, "real-ssh:h3 uptime")
+			s.Write([]byte("command ssh h4\r"))
+			out.waitFor(t, "real-ssh:h4")
+			s.Write([]byte("ssh h5 </dev/null\r"))
+			out.waitFor(t, "real-ssh:h5")
+			// Not in a shell DirHatch did not start for its local terminal.
+			s.Write([]byte("DIRHATCH_SSH= " + program + " -i\r"))
+			s.Write([]byte(". " + filepath.Join(filepath.Dir(s.IntegrationScript()), "dirhatch."+shell) + "; ssh h6\r"))
+			out.waitFor(t, "real-ssh:h6")
+			s.Write([]byte("exit\r"))
+			s.Write([]byte("exit\r"))
+			waitExit(t, done)
+		})
+	}
+}

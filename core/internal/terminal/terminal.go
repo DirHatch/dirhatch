@@ -78,6 +78,8 @@ func Environment(version string) []string {
 		"COLORTERM=truecolor",
 		"TERM_PROGRAM=DirHatch",
 		"TERM_PROGRAM_VERSION=" + version,
+		// The hooks hand a plain `ssh host` to DirHatch (local terminal only).
+		"DIRHATCH_SSH=1",
 	}
 }
 

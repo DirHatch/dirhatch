@@ -2,6 +2,8 @@
 
 #include "terminalwidget.h"
 
+#include "keys.h"
+
 #include <QApplication>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -18,14 +20,6 @@
 namespace dirhatch {
 
 namespace {
-
-#ifdef Q_OS_MACOS
-// On macOS Qt reports Cmd as Control and the Control key as Meta.
-constexpr Qt::KeyboardModifier PhysicalControl = Qt::MetaModifier;
-constexpr Qt::KeyboardModifier Command = Qt::ControlModifier;
-#else
-constexpr Qt::KeyboardModifier PhysicalControl = Qt::ControlModifier;
-#endif
 
 bool isWordChar(const QString &text)
 {
@@ -128,7 +122,8 @@ bool TerminalWidget::event(QEvent *event)
 {
     if (event->type() == QEvent::ShortcutOverride) {
         auto *key = static_cast<QKeyEvent *>(event);
-        if (isToggleShortcut(key))
+        // Ctrl+` and Ctrl+O belong to the window.
+        if (isToggleShortcut(key) || isControlKey(key, Qt::Key_O))
             return QAbstractScrollArea::event(event);
 #ifdef Q_OS_MACOS
         // Cmd shortcuts belong to the app, except copy and paste.

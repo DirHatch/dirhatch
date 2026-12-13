@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -273,14 +274,9 @@ func mustRead(t *testing.T, path string) string {
 	return string(data)
 }
 
-func TestAgentLogin(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a Unix socket")
-	}
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	signer, _ := ssh.NewSignerFromKey(priv)
-	server := startServer(t, testsshd.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
-
+// startAgent runs an SSH agent holding key and returns its socket.
+func startAgent(t *testing.T, key any) string {
+	t.Helper()
 	// Unix socket paths are short: keep it out of the long test folder.
 	dir, err := os.MkdirTemp("", "agent")
 	if err != nil {
@@ -294,7 +290,9 @@ func TestAgentLogin(t *testing.T) {
 	}
 	t.Cleanup(func() { listener.Close() })
 	keyring := agent.NewKeyring()
-	keyring.Add(agent.AddedKey{PrivateKey: priv})
+	if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -304,6 +302,62 @@ func TestAgentLogin(t *testing.T) {
 			go agent.ServeAgent(keyring, conn)
 		}
 	}()
+	return socket
+}
+
+func TestAgentForwarding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix socket and a POSIX shell")
+	}
+	if _, err := exec.LookPath("ssh-add"); err != nil {
+		t.Skip("needs ssh-add")
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(priv)
+	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
+	socket := startAgent(t, priv)
+
+	for _, forward := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ForwardAgent=%v", forward), func(t *testing.T) {
+			server := startServer(t, testsshd.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
+			config := "  IdentityAgent " + socket + "\n  IdentitiesOnly no\n"
+			if forward {
+				config += "  ForwardAgent yes\n"
+			}
+			e := newEnv(t, map[string]*testsshd.Server{"test": server}, config)
+			e.trust(t, server, server.HostKey.PublicKey())
+			c, err := connect(t, e, "test", &scripted{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			shell, err := c.OpenTerminal(ctx, TerminalOptions{Cols: 200, Rows: 30})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := &output{}
+			go shell.Run(ctx, out.add)
+			// Twice: the second time uses the already set up forwarding.
+			for i := 0; i < 2; i++ {
+				shell.Write([]byte(fmt.Sprintf("ssh-add -l; echo listed-$((%d+1))\r", i)))
+				out.waitFor(t, fmt.Sprintf("listed-%d", i+1))
+			}
+			if got := strings.Contains(out.String(), fingerprint); got != forward {
+				t.Fatalf("key listed on the server: %v, want %v; output %q", got, forward, out.String())
+			}
+		})
+	}
+}
+
+func TestAgentLogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix socket")
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(priv)
+	server := startServer(t, testsshd.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
+	socket := startAgent(t, priv)
 
 	e := newEnv(t, map[string]*testsshd.Server{"test": server}, "  IdentityAgent "+socket+"\n  IdentitiesOnly no\n")
 	e.trust(t, server, server.HostKey.PublicKey())
@@ -464,13 +518,17 @@ func (o *output) add(b []byte) {
 	o.mu.Unlock()
 }
 
+func (o *output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
 func (o *output) waitFor(t *testing.T, text string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		o.mu.Lock()
-		got := o.buf.String()
-		o.mu.Unlock()
+		got := o.String()
 		if strings.Contains(got, text) {
 			return
 		}

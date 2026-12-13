@@ -319,6 +319,98 @@ private slots:
         QVERIFY(window.terminal() != remote->widget());
     }
 
+    void terminalGoesBackWhenThePanelGoesLocal()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The test server runs POSIX shells");
+#endif
+        MainWindow window(&m_core);
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        window.connections()->setPromptHandler(&prompts);
+        window.resize(1000, 700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const QString root = QDir(m_root.path()).canonicalPath();
+        FilePanel *panel = window.leftPanel();
+        panel->view()->setFocus();
+        panel->model()->openAt({}, root);
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+
+        // Like Cmd+K: the active panel connects; the terminal follows.
+        panel->model()->openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QStringLiteral("test"),
+                                  15s);
+        TerminalSession *remote = window.terminalSession();
+        if (remote->syncState() != TerminalSession::SyncState::Off) {
+            QTRY_COMPARE_WITH_TIMEOUT(remote->syncState(), TerminalSession::SyncState::Ready, 15s);
+            // cd in the server's terminal moves the panel.
+            window.setMode(MainWindow::Mode::Terminal);
+            type(*remote->widget()->screen(), QStringLiteral("cd sub"));
+            // The test server is this computer: /var and /private/var on macOS
+            // are the same folder.
+            QTRY_COMPARE_WITH_TIMEOUT(QDir(panel->model()->path()).canonicalPath(),
+                                      root + QStringLiteral("/sub"), 15s);
+            QTRY_COMPARE_WITH_TIMEOUT(remote->syncState(), TerminalSession::SyncState::Ready, 15s);
+        }
+
+        // Back to the local disk: the terminal shows the local shell again.
+        panel->goToLocalDisk();
+        panel->view()->setFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QString(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QString(), 15s);
+        QVERIFY(window.terminal() != remote->widget());
+    }
+
+    void sshInTheTerminalOpensTheServer()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Uses the zsh and bash hooks");
+#endif
+        MainWindow window(&m_core);
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret", "secret"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        window.connections()->setPromptHandler(&prompts);
+        window.resize(1000, 700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const QString root = QDir(m_root.path()).canonicalPath();
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        view->setFocus();
+        panel->model()->openAt({}, root);
+        TerminalSession *local = window.terminalSession();
+        QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(local->directory(), root, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
+
+        for (int round = 0; round < 2; ++round) {
+            // A plain ssh opens the server in the panel and the terminal.
+            QTest::keyClicks(view, QStringLiteral("ssh test"));
+            QTest::keyClick(view, Qt::Key_Return);
+            QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QStringLiteral("test"), 15s);
+            QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(),
+                                      QStringLiteral("test"), 15s);
+            TerminalSession *remote = window.terminalSession();
+            QTRY_VERIFY_WITH_TIMEOUT(remote->syncState() == TerminalSession::SyncState::Ready ||
+                                         screenText(*remote->widget()->screen()).contains(u'$'),
+                                     15s);
+
+            // exit there brings both back to the local disk.
+            QTest::keyClicks(view, QStringLiteral("exit"));
+            QTest::keyClick(view, Qt::Key_Return);
+            QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QString(), 15s);
+            QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession(), local, 15s);
+            QCOMPARE(panel->model()->path(), root);
+            QVERIFY(!remote->isRunning());
+            QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
+        }
+        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+    }
+
     void reportsLostConnection()
     {
         ScriptedPrompts prompts;

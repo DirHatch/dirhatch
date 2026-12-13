@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -199,7 +200,7 @@ func (s *Server) serve(nc net.Conn) {
 	for nch := range channels {
 		switch nch.ChannelType() {
 		case "session":
-			go s.session(nch)
+			go s.session(conn, nch)
 		case "direct-tcpip":
 			go s.forward(nch)
 		default:
@@ -217,7 +218,7 @@ func replyToGlobalRequests(requests <-chan *ssh.Request) {
 	}
 }
 
-func (s *Server) session(nch ssh.NewChannel) {
+func (s *Server) session(conn ssh.Conn, nch ssh.NewChannel) {
 	ch, requests, err := nch.Accept()
 	if err != nil {
 		return
@@ -265,6 +266,13 @@ func (s *Server) session(nch ssh.NewChannel) {
 			var req struct{ Name, Value string }
 			if ssh.Unmarshal(r.Payload, &req) == nil {
 				env = append(env, req.Name+"="+req.Value)
+				r.Reply(true, nil)
+				continue
+			}
+		case "auth-agent-req@openssh.com":
+			if socket, stop, err := agentSocket(conn); err == nil {
+				defer stop()
+				env = append(env, "SSH_AUTH_SOCK="+socket)
 				r.Reply(true, nil)
 				continue
 			}
@@ -369,6 +377,49 @@ func (s *Server) runInPty(ch ssh.Channel, command string, env []string, cols, ro
 		sendExit(ch, err)
 	}()
 	return func(cols, rows uint32) { p.Resize(int(cols), int(rows)) }
+}
+
+// agentSocket makes a Unix socket for agent forwarding, like sshd: each
+// connection to it goes to the client's agent over a new
+// auth-agent@openssh.com channel.
+func agentSocket(conn ssh.Conn) (string, func(), error) {
+	// Unix socket paths are short: keep it out of long folders.
+	dir, err := os.MkdirTemp("", "dha")
+	if err != nil {
+		return "", nil, err
+	}
+	socket := filepath.Join(dir, "agent")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", nil, err
+	}
+	go func() {
+		for {
+			local, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer local.Close()
+				ch, requests, err := conn.OpenChannel("auth-agent@openssh.com", nil)
+				if err != nil {
+					return
+				}
+				defer ch.Close()
+				go ssh.DiscardRequests(requests)
+				go func() {
+					io.Copy(ch, local)
+					ch.CloseWrite()
+				}()
+				io.Copy(local, ch)
+			}()
+		}
+	}()
+	return socket, func() {
+		listener.Close()
+		os.RemoveAll(dir)
+	}, nil
 }
 
 // ixonOff reports whether pty-req terminal modes turn off XON/XOFF flow

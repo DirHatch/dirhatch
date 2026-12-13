@@ -3,6 +3,7 @@
 #include "filepanel.h"
 
 #include "directorymodel.h"
+#include "keys.h"
 
 #include <QDir>
 #include <QHeaderView>
@@ -22,6 +23,7 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     , m_model(new DirectoryModel(core, connections, this))
     , m_pathEdit(new QLineEdit(this))
     , m_view(new QTableView(this))
+    , m_searchEdit(new QLineEdit(this))
     , m_statusLabel(new QLabel(this))
 {
     m_pathEdit->setFrame(false);
@@ -33,6 +35,17 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
             m_view->setFocus();
     });
     m_statusLabel->setContentsMargins(6, 2, 6, 2);
+
+    m_searchEdit->setPlaceholderText(tr("Search: type the start of a name; Down/Up for more"));
+    m_searchEdit->setTextMargins(4, 2, 4, 2);
+    m_searchEdit->hide();
+    m_searchEdit->installEventFilter(this);
+    connect(m_searchEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+        const bool found = text.isEmpty() || findMatch(0, 1);
+        QPalette palette = m_searchEdit->palette();
+        palette.setColor(QPalette::Text, found ? this->palette().color(QPalette::Text) : Qt::red);
+        m_searchEdit->setPalette(palette);
+    });
 
     m_view->setModel(m_model);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -64,6 +77,7 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     layout->setSpacing(0);
     layout->addWidget(m_pathEdit);
     layout->addWidget(m_view, 1);
+    layout->addWidget(m_searchEdit);
     layout->addWidget(m_statusLabel);
 
     m_view->installEventFilter(this);
@@ -105,6 +119,33 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         }
         return QWidget::eventFilter(watched, event);
     }
+    if (watched == m_searchEdit) {
+        if (event->type() == QEvent::KeyPress) {
+            auto *key = static_cast<QKeyEvent *>(event);
+            const int row = m_view->currentIndex().row();
+            switch (key->key()) {
+            case Qt::Key_Down:
+                findMatch(row + 1, 1);
+                return true;
+            case Qt::Key_Up:
+                findMatch(row - 1, -1);
+                return true;
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+            case Qt::Key_Escape:
+                m_view->setFocus();
+                return true;
+            default:
+                break;
+            }
+        } else if (event->type() == QEvent::FocusIn) {
+            setActive(true);
+        } else if (event->type() == QEvent::FocusOut) {
+            setActive(false);
+            endQuickSearch();
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (watched == m_view) {
         switch (event->type()) {
         case QEvent::FocusIn:
@@ -123,6 +164,10 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 m_model->openParent();
                 return true;
             }
+            if (isControlKey(key, Qt::Key_S)) {
+                startQuickSearch();
+                return true;
+            }
             if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
                 emit switchPanelRequested();
                 return true;
@@ -139,6 +184,48 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         }
     }
     return QWidget::eventFilter(watched, event);
+}
+
+QString FilePanel::currentName() const
+{
+    const QModelIndex index = m_view->currentIndex();
+    if (!index.isValid() || index.data(DirectoryModel::IsParentRole).toBool())
+        return {};
+    return index.data(DirectoryModel::NameRole).toString();
+}
+
+void FilePanel::startQuickSearch()
+{
+    m_searchEdit->clear();
+    m_searchEdit->setPalette(palette());
+    m_searchEdit->show();
+    m_searchEdit->setFocus();
+}
+
+void FilePanel::endQuickSearch()
+{
+    m_searchEdit->hide();
+    m_searchEdit->clear();
+}
+
+bool FilePanel::findMatch(int start, int step)
+{
+    const QString text = m_searchEdit->text();
+    const int rows = m_model->rowCount();
+    if (text.isEmpty() || rows == 0)
+        return false;
+    for (int i = 0; i < rows; ++i) {
+        const int row = ((start + i * step) % rows + rows) % rows;
+        const QModelIndex index = m_model->index(row, DirectoryModel::NameColumn);
+        if (index.data(DirectoryModel::IsParentRole).toBool())
+            continue;
+        if (index.data(DirectoryModel::NameRole).toString().startsWith(text, Qt::CaseInsensitive)) {
+            m_view->setCurrentIndex(index);
+            m_view->scrollTo(index);
+            return true;
+        }
+    }
+    return false;
 }
 
 void FilePanel::activateCurrent()

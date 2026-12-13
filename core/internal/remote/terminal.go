@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/DirHatch/dirhatch/core/internal/terminal"
 )
@@ -55,6 +56,7 @@ func (c *Connection) OpenTerminal(ctx context.Context, opts TerminalOptions) (*S
 	if err != nil {
 		return nil, c.terminalError(err)
 	}
+	c.forwardAgent(session)
 	// IXON off: see terminal.DisableFlowControl.
 	modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.IXON: 0, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400}
 	if err := session.RequestPty("xterm-256color", max(opts.Rows, 1), max(opts.Cols, 1), modes); err != nil {
@@ -242,4 +244,52 @@ func (s *Shell) close() {
 		s.input.Close()
 		s.session.Close()
 	})
+}
+
+// forwardAgent lets programs in the session use the local SSH agent, if
+// ForwardAgent is on for the server. Each agent connection the server opens
+// gets its own connection to the local agent, like OpenSSH does.
+func (c *Connection) forwardAgent(session *ssh.Session) {
+	if !c.Target.ForwardAgent {
+		return
+	}
+	c.agentOnce.Do(func() {
+		channels := c.client.HandleChannelOpen(agentChannelType)
+		if channels == nil {
+			return
+		}
+		go func() {
+			for nch := range channels {
+				go c.serveAgentChannel(nch)
+			}
+		}()
+	})
+	// A server may refuse; the shell then works without the agent.
+	_ = agent.RequestAgentForwarding(session)
+}
+
+const agentChannelType = "auth-agent@openssh.com"
+
+func (c *Connection) serveAgentChannel(nch ssh.NewChannel) {
+	address := c.Target.ForwardAgentSocket
+	if address == "" && c.Target.IdentityAgent != "none" {
+		address = c.Target.IdentityAgent
+	}
+	conn := dialAgent(address)
+	if conn == nil {
+		nch.Reject(ssh.ConnectionFailed, "no SSH agent")
+		return
+	}
+	defer conn.Close()
+	ch, requests, err := nch.Accept()
+	if err != nil {
+		return
+	}
+	defer ch.Close()
+	go ssh.DiscardRequests(requests)
+	go func() {
+		io.Copy(ch, conn)
+		ch.CloseWrite()
+	}()
+	io.Copy(conn, ch)
 }
