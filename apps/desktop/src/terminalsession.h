@@ -131,6 +131,8 @@ private:
     bool m_runningCommand = false;
     // followPanel() changed the folder; the prompt is about to come back.
     bool m_followPending = false;
+    // The shell has shown a prompt since it started.
+    bool m_promptSeen = false;
     QByteArray m_queuedCommand;
     QString m_directory;
     QString m_integrationScript;

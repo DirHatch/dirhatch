@@ -95,6 +95,7 @@ void TerminalSession::start(const QString &folder)
     m_shellHost.clear();
     m_runningCommand = false;
     m_followPending = false;
+    m_promptSeen = false;
     m_queuedCommand.clear();
 
     if (m_destination.isEmpty()) {
@@ -240,6 +241,7 @@ void TerminalSession::onPromptReady()
 {
     m_reportsSeen = true;
     m_followPending = false;
+    m_promptSeen = true;
     setAtPrompt(true);
     if (!m_queuedCommand.isEmpty()) {
         sendInput(std::exchange(m_queuedCommand, {}));
@@ -261,7 +263,9 @@ TerminalSession::RunResult TerminalSession::runCommand(const QString &command)
     if (!isRunning() || m_runningCommand)
         return RunResult::Busy;
     const QByteArray line = command.toUtf8() + "\r";
-    if (!m_started) {
+    // Still starting: wait for the first prompt (a shell without hooks gets
+    // the command when it has started).
+    if (!m_started || (!m_promptSeen && !m_integrationScript.isEmpty())) {
         m_runningCommand = true;
         m_queuedCommand = line;
         return RunResult::Started;
