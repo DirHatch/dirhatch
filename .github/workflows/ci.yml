@@ -125,7 +125,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          cd "build/${{ matrix.preset }}/apps/desktop/tests"
+          cd "build/${{ matrix.preset }}/apps/desktop"
           timeout 600 ./tst_mainwindow.exe -v1 -o "$RUNNER_TEMP/mainwindow.txt,txt" || echo "exit code $?"
           cat "$RUNNER_TEMP/mainwindow.txt" || true
 
