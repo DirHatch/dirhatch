@@ -4,6 +4,8 @@
 
 #include <QDialog>
 
+#include <functional>
+
 class QLabel;
 class QProgressBar;
 class QPushButton;
@@ -17,8 +19,12 @@ namespace dirhatch {
 class CopyJob;
 
 // Asks where to copy (or move) names, with dest as the suggestion. Returns
-// false if the user cancelled.
-bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QString *dest);
+// false if the user cancelled. If direct is set, a "copy directly between
+// the servers" checkbox is shown while canDirect(destination text) is true;
+// *direct says whether it was checked (it starts as last time).
+bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QString *dest,
+                        bool *direct = nullptr,
+                        const std::function<bool(const QString &)> &canDirect = {});
 
 // Asks what to do about an existing destination or a failed entry, and
 // answers the job. Shown later from the event loop, never inside the
@@ -38,13 +44,17 @@ class CopyProgressDialog : public QDialog
 public:
     CopyProgressDialog(CopyJob *job, QWidget *parent = nullptr);
 
-    // A one-line summary for the status bar, like "Copying 42%".
+    // A one-line summary for the status bar, like "Copying 42% (rsync)".
     static QString summary(const CopyJob *job);
+    // How the data travels: "rsync" or "scp" (direct copies), "SFTP" when a
+    // server is involved, or "" for local copies.
+    static QString method(const CopyJob *job);
 
 private:
     void update();
 
     CopyJob *m_job;
+    QString m_baseTitle;
     QLabel *m_title;
     QLabel *m_current;
     QProgressBar *m_bar;

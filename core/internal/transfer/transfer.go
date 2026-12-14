@@ -74,6 +74,10 @@ type Progress struct {
 	BytesDone  int64
 	// Current is the source path being copied.
 	Current string
+	// Direct: copied by a program on the source server (no pausing).
+	Direct bool
+	// Method is that program: "rsync" or "scp".
+	Method string
 }
 
 // QuestionKind tells what a question is about.
@@ -94,6 +98,10 @@ type Question struct {
 	SrcInfo, DstInfo fs.FileInfo
 	// Failed: why.
 	Err error
+	// Direct: the answer applies to the whole copy, and Rename is not
+	// possible. OverwriteOnly: only Overwrite (or cancelling) is.
+	Direct        bool
+	OverwriteOnly bool
 }
 
 // Action answers a question.

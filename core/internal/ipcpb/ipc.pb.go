@@ -86,6 +86,56 @@ func (DirEntry_Type) EnumDescriptor() ([]byte, []int) {
 	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{13, 0}
 }
 
+type ConnectRequest_ForwardAgent int32
+
+const (
+	// Ask (KIND_FORWARD_AGENT) if the config does not say.
+	ConnectRequest_FORWARD_AGENT_UNSPECIFIED ConnectRequest_ForwardAgent = 0
+	ConnectRequest_FORWARD_AGENT_YES         ConnectRequest_ForwardAgent = 1
+	ConnectRequest_FORWARD_AGENT_NO          ConnectRequest_ForwardAgent = 2
+)
+
+// Enum value maps for ConnectRequest_ForwardAgent.
+var (
+	ConnectRequest_ForwardAgent_name = map[int32]string{
+		0: "FORWARD_AGENT_UNSPECIFIED",
+		1: "FORWARD_AGENT_YES",
+		2: "FORWARD_AGENT_NO",
+	}
+	ConnectRequest_ForwardAgent_value = map[string]int32{
+		"FORWARD_AGENT_UNSPECIFIED": 0,
+		"FORWARD_AGENT_YES":         1,
+		"FORWARD_AGENT_NO":          2,
+	}
+)
+
+func (x ConnectRequest_ForwardAgent) Enum() *ConnectRequest_ForwardAgent {
+	p := new(ConnectRequest_ForwardAgent)
+	*p = x
+	return p
+}
+
+func (x ConnectRequest_ForwardAgent) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ConnectRequest_ForwardAgent) Descriptor() protoreflect.EnumDescriptor {
+	return file_dirhatch_ipc_ipc_proto_enumTypes[1].Descriptor()
+}
+
+func (ConnectRequest_ForwardAgent) Type() protoreflect.EnumType {
+	return &file_dirhatch_ipc_ipc_proto_enumTypes[1]
+}
+
+func (x ConnectRequest_ForwardAgent) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ConnectRequest_ForwardAgent.Descriptor instead.
+func (ConnectRequest_ForwardAgent) EnumDescriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{21, 0}
+}
+
 type ConnectPrompt_Kind int32
 
 const (
@@ -96,6 +146,10 @@ const (
 	// Trust a new host key: answer "yes" to accept. A changed key is never
 	// asked about; the connection fails with "host_key_changed".
 	ConnectPrompt_KIND_HOST_KEY ConnectPrompt_Kind = 4
+	// Forward the local SSH agent to this server (its ForwardAgent is not
+	// in the config, and an agent is running): answer "yes" or "no". Asked
+	// after logging in; cancelling means "no".
+	ConnectPrompt_KIND_FORWARD_AGENT ConnectPrompt_Kind = 5
 )
 
 // Enum value maps for ConnectPrompt_Kind.
@@ -106,6 +160,7 @@ var (
 		2: "KIND_PASSPHRASE",
 		3: "KIND_KEYBOARD_INTERACTIVE",
 		4: "KIND_HOST_KEY",
+		5: "KIND_FORWARD_AGENT",
 	}
 	ConnectPrompt_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED":          0,
@@ -113,6 +168,7 @@ var (
 		"KIND_PASSPHRASE":           2,
 		"KIND_KEYBOARD_INTERACTIVE": 3,
 		"KIND_HOST_KEY":             4,
+		"KIND_FORWARD_AGENT":        5,
 	}
 )
 
@@ -127,11 +183,11 @@ func (x ConnectPrompt_Kind) String() string {
 }
 
 func (ConnectPrompt_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_dirhatch_ipc_ipc_proto_enumTypes[1].Descriptor()
+	return file_dirhatch_ipc_ipc_proto_enumTypes[2].Descriptor()
 }
 
 func (ConnectPrompt_Kind) Type() protoreflect.EnumType {
-	return &file_dirhatch_ipc_ipc_proto_enumTypes[1]
+	return &file_dirhatch_ipc_ipc_proto_enumTypes[2]
 }
 
 func (x ConnectPrompt_Kind) Number() protoreflect.EnumNumber {
@@ -178,11 +234,11 @@ func (x CopyQuestion_Kind) String() string {
 }
 
 func (CopyQuestion_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_dirhatch_ipc_ipc_proto_enumTypes[2].Descriptor()
+	return file_dirhatch_ipc_ipc_proto_enumTypes[3].Descriptor()
 }
 
 func (CopyQuestion_Kind) Type() protoreflect.EnumType {
-	return &file_dirhatch_ipc_ipc_proto_enumTypes[2]
+	return &file_dirhatch_ipc_ipc_proto_enumTypes[3]
 }
 
 func (x CopyQuestion_Kind) Number() protoreflect.EnumNumber {
@@ -241,11 +297,11 @@ func (x CopyAnswerRequest_Action) String() string {
 }
 
 func (CopyAnswerRequest_Action) Descriptor() protoreflect.EnumDescriptor {
-	return file_dirhatch_ipc_ipc_proto_enumTypes[3].Descriptor()
+	return file_dirhatch_ipc_ipc_proto_enumTypes[4].Descriptor()
 }
 
 func (CopyAnswerRequest_Action) Type() protoreflect.EnumType {
-	return &file_dirhatch_ipc_ipc_proto_enumTypes[3]
+	return &file_dirhatch_ipc_ipc_proto_enumTypes[4]
 }
 
 func (x CopyAnswerRequest_Action) Number() protoreflect.EnumNumber {
@@ -1936,7 +1992,10 @@ func (*TerminalAck) Descriptor() ([]byte, []int) {
 type ConnectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "alias", "user@host", "user@host:port", or "ssh://user@host:port".
-	Destination   string `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
+	Destination string `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
+	// The user's remembered answer for a server whose ForwardAgent is not
+	// set in ~/.ssh/config. The config always wins.
+	ForwardAgent  ConnectRequest_ForwardAgent `protobuf:"varint,2,opt,name=forward_agent,json=forwardAgent,proto3,enum=dirhatch.ipc.ConnectRequest_ForwardAgent" json:"forward_agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1976,6 +2035,13 @@ func (x *ConnectRequest) GetDestination() string {
 		return x.Destination
 	}
 	return ""
+}
+
+func (x *ConnectRequest) GetForwardAgent() ConnectRequest_ForwardAgent {
+	if x != nil {
+		return x.ForwardAgent
+	}
+	return ConnectRequest_FORWARD_AGENT_UNSPECIFIED
 }
 
 // ConnectPrompt asks the user for something the connection needs.
@@ -2349,8 +2415,15 @@ type CopyRequest struct {
 	DstConnectionId uint64   `protobuf:"varint,4,opt,name=dst_connection_id,json=dstConnectionId,proto3" json:"dst_connection_id,omitempty"`
 	// A folder to copy into. If it does not exist: with one entry, the new
 	// name of the copy; with several, a folder to create.
-	Dest          string `protobuf:"bytes,5,opt,name=dest,proto3" json:"dest,omitempty"`
-	Move          bool   `protobuf:"varint,6,opt,name=move,proto3" json:"move,omitempty"`
+	Dest string `protobuf:"bytes,5,opt,name=dest,proto3" json:"dest,omitempty"`
+	Move bool   `protobuf:"varint,6,opt,name=move,proto3" json:"move,omitempty"`
+	// Both sides on (different) servers: run rsync or scp on the source
+	// server, sending straight to the destination, with the local SSH agent
+	// forwarded for this copy and the destination's verified host key
+	// pinned. Existing entries are asked about once (CopyQuestion.direct);
+	// pausing is not possible. Fails with "direct_failed" and an explanation
+	// if the direct copy cannot run.
+	Direct        bool `protobuf:"varint,7,opt,name=direct,proto3" json:"direct,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2427,6 +2500,13 @@ func (x *CopyRequest) GetMove() bool {
 	return false
 }
 
+func (x *CopyRequest) GetDirect() bool {
+	if x != nil {
+		return x.Direct
+	}
+	return false
+}
+
 type CopyProgress struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Counting what to copy; the totals are not final yet.
@@ -2436,7 +2516,11 @@ type CopyProgress struct {
 	FilesDone  int64 `protobuf:"varint,4,opt,name=files_done,json=filesDone,proto3" json:"files_done,omitempty"`
 	BytesDone  int64 `protobuf:"varint,5,opt,name=bytes_done,json=bytesDone,proto3" json:"bytes_done,omitempty"`
 	// Source path being copied.
-	Current       string `protobuf:"bytes,6,opt,name=current,proto3" json:"current,omitempty"`
+	Current string `protobuf:"bytes,6,opt,name=current,proto3" json:"current,omitempty"`
+	// A direct copy (CopyRequest.direct): it cannot be paused.
+	Direct bool `protobuf:"varint,7,opt,name=direct,proto3" json:"direct,omitempty"`
+	// The program a direct copy runs on the source server: "rsync" or "scp".
+	Method        string `protobuf:"bytes,8,opt,name=method,proto3" json:"method,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2513,6 +2597,20 @@ func (x *CopyProgress) GetCurrent() string {
 	return ""
 }
 
+func (x *CopyProgress) GetDirect() bool {
+	if x != nil {
+		return x.Direct
+	}
+	return false
+}
+
+func (x *CopyProgress) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
 type CopyQuestion struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	QuestionId uint32                 `protobuf:"varint,1,opt,name=question_id,json=questionId,proto3" json:"question_id,omitempty"`
@@ -2525,7 +2623,12 @@ type CopyQuestion struct {
 	DstSize           int64 `protobuf:"varint,7,opt,name=dst_size,json=dstSize,proto3" json:"dst_size,omitempty"`
 	DstModifiedUnixMs int64 `protobuf:"varint,8,opt,name=dst_modified_unix_ms,json=dstModifiedUnixMs,proto3" json:"dst_modified_unix_ms,omitempty"`
 	// KIND_FAILED: what went wrong.
-	Error         string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	// A direct copy asks once: the answer applies to everything, and
+	// ACTION_RENAME is not possible.
+	Direct bool `protobuf:"varint,10,opt,name=direct,proto3" json:"direct,omitempty"`
+	// Only ACTION_OVERWRITE (or cancelling) is possible (scp).
+	OverwriteOnly bool `protobuf:"varint,11,opt,name=overwrite_only,json=overwriteOnly,proto3" json:"overwrite_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2621,6 +2724,20 @@ func (x *CopyQuestion) GetError() string {
 		return x.Error
 	}
 	return ""
+}
+
+func (x *CopyQuestion) GetDirect() bool {
+	if x != nil {
+		return x.Direct
+	}
+	return false
+}
+
+func (x *CopyQuestion) GetOverwriteOnly() bool {
+	if x != nil {
+		return x.OverwriteOnly
+	}
+	return false
 }
 
 type CopyAnswerRequest struct {
@@ -3146,9 +3263,14 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"-\n" +
 	"\x0eTerminalExited\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"\r\n" +
-	"\vTerminalAck\"2\n" +
+	"\vTerminalAck\"\xde\x01\n" +
 	"\x0eConnectRequest\x12 \n" +
-	"\vdestination\x18\x01 \x01(\tR\vdestination\"\xd9\x02\n" +
+	"\vdestination\x18\x01 \x01(\tR\vdestination\x12N\n" +
+	"\rforward_agent\x18\x02 \x01(\x0e2).dirhatch.ipc.ConnectRequest.ForwardAgentR\fforwardAgent\"Z\n" +
+	"\fForwardAgent\x12\x1d\n" +
+	"\x19FORWARD_AGENT_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11FORWARD_AGENT_YES\x10\x01\x12\x14\n" +
+	"\x10FORWARD_AGENT_NO\x10\x02\"\xf2\x02\n" +
 	"\rConnectPrompt\x12\x1b\n" +
 	"\tprompt_id\x18\x01 \x01(\rR\bpromptId\x124\n" +
 	"\x04kind\x18\x02 \x01(\x0e2 .dirhatch.ipc.ConnectPrompt.KindR\x04kind\x12\x12\n" +
@@ -3156,13 +3278,14 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\amessage\x18\x04 \x01(\tR\amessage\x12\x12\n" +
 	"\x04echo\x18\x05 \x01(\bR\x04echo\x12\x19\n" +
 	"\bkey_type\x18\x06 \x01(\tR\akeyType\x12 \n" +
-	"\vfingerprint\x18\a \x01(\tR\vfingerprint\"v\n" +
+	"\vfingerprint\x18\a \x01(\tR\vfingerprint\"\x8e\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rKIND_PASSWORD\x10\x01\x12\x13\n" +
 	"\x0fKIND_PASSPHRASE\x10\x02\x12\x1d\n" +
 	"\x19KIND_KEYBOARD_INTERACTIVE\x10\x03\x12\x11\n" +
-	"\rKIND_HOST_KEY\x10\x04\"\x82\x01\n" +
+	"\rKIND_HOST_KEY\x10\x04\x12\x16\n" +
+	"\x12KIND_FORWARD_AGENT\x10\x05\"\x82\x01\n" +
 	"\x14ConnectAnswerRequest\x12\x1d\n" +
 	"\n" +
 	"connect_id\x18\x01 \x01(\x04R\tconnectId\x12\x1b\n" +
@@ -3177,14 +3300,15 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\"\x15\n" +
 	"\x13ListSshHostsRequest\",\n" +
 	"\x14ListSshHostsResponse\x12\x14\n" +
-	"\x05hosts\x18\x01 \x03(\tR\x05hosts\"\xbc\x01\n" +
+	"\x05hosts\x18\x01 \x03(\tR\x05hosts\"\xd4\x01\n" +
 	"\vCopyRequest\x12*\n" +
 	"\x11src_connection_id\x18\x01 \x01(\x04R\x0fsrcConnectionId\x12\x17\n" +
 	"\asrc_dir\x18\x02 \x01(\tR\x06srcDir\x12\x14\n" +
 	"\x05names\x18\x03 \x03(\tR\x05names\x12*\n" +
 	"\x11dst_connection_id\x18\x04 \x01(\x04R\x0fdstConnectionId\x12\x12\n" +
 	"\x04dest\x18\x05 \x01(\tR\x04dest\x12\x12\n" +
-	"\x04move\x18\x06 \x01(\bR\x04move\"\xc4\x01\n" +
+	"\x04move\x18\x06 \x01(\bR\x04move\x12\x16\n" +
+	"\x06direct\x18\a \x01(\bR\x06direct\"\xf4\x01\n" +
 	"\fCopyProgress\x12\x1a\n" +
 	"\bscanning\x18\x01 \x01(\bR\bscanning\x12\x1f\n" +
 	"\vfiles_total\x18\x02 \x01(\x03R\n" +
@@ -3195,7 +3319,9 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"files_done\x18\x04 \x01(\x03R\tfilesDone\x12\x1d\n" +
 	"\n" +
 	"bytes_done\x18\x05 \x01(\x03R\tbytesDone\x12\x18\n" +
-	"\acurrent\x18\x06 \x01(\tR\acurrent\"\xf6\x02\n" +
+	"\acurrent\x18\x06 \x01(\tR\acurrent\x12\x16\n" +
+	"\x06direct\x18\a \x01(\bR\x06direct\x12\x16\n" +
+	"\x06method\x18\b \x01(\tR\x06method\"\xb5\x03\n" +
 	"\fCopyQuestion\x12\x1f\n" +
 	"\vquestion_id\x18\x01 \x01(\rR\n" +
 	"questionId\x123\n" +
@@ -3206,7 +3332,10 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x14src_modified_unix_ms\x18\x06 \x01(\x03R\x11srcModifiedUnixMs\x12\x19\n" +
 	"\bdst_size\x18\a \x01(\x03R\adstSize\x12/\n" +
 	"\x14dst_modified_unix_ms\x18\b \x01(\x03R\x11dstModifiedUnixMs\x12\x14\n" +
-	"\x05error\x18\t \x01(\tR\x05error\">\n" +
+	"\x05error\x18\t \x01(\tR\x05error\x12\x16\n" +
+	"\x06direct\x18\n" +
+	" \x01(\bR\x06direct\x12%\n" +
+	"\x0eoverwrite_only\x18\v \x01(\bR\roverwriteOnly\">\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vKIND_EXISTS\x10\x01\x12\x0f\n" +
@@ -3258,100 +3387,102 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 	return file_dirhatch_ipc_ipc_proto_rawDescData
 }
 
-var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
-	(DirEntry_Type)(0),            // 0: dirhatch.ipc.DirEntry.Type
-	(ConnectPrompt_Kind)(0),       // 1: dirhatch.ipc.ConnectPrompt.Kind
-	(CopyQuestion_Kind)(0),        // 2: dirhatch.ipc.CopyQuestion.Kind
-	(CopyAnswerRequest_Action)(0), // 3: dirhatch.ipc.CopyAnswerRequest.Action
-	(*Envelope)(nil),              // 4: dirhatch.ipc.Envelope
-	(*Request)(nil),               // 5: dirhatch.ipc.Request
-	(*Event)(nil),                 // 6: dirhatch.ipc.Event
-	(*Response)(nil),              // 7: dirhatch.ipc.Response
-	(*Cancel)(nil),                // 8: dirhatch.ipc.Cancel
-	(*HelloRequest)(nil),          // 9: dirhatch.ipc.HelloRequest
-	(*HelloResponse)(nil),         // 10: dirhatch.ipc.HelloResponse
-	(*PingRequest)(nil),           // 11: dirhatch.ipc.PingRequest
-	(*PingResponse)(nil),          // 12: dirhatch.ipc.PingResponse
-	(*ListDirRequest)(nil),        // 13: dirhatch.ipc.ListDirRequest
-	(*ListDirStarted)(nil),        // 14: dirhatch.ipc.ListDirStarted
-	(*ListDirPage)(nil),           // 15: dirhatch.ipc.ListDirPage
-	(*ListDirResponse)(nil),       // 16: dirhatch.ipc.ListDirResponse
-	(*DirEntry)(nil),              // 17: dirhatch.ipc.DirEntry
-	(*TerminalOpenRequest)(nil),   // 18: dirhatch.ipc.TerminalOpenRequest
-	(*TerminalInputRequest)(nil),  // 19: dirhatch.ipc.TerminalInputRequest
-	(*TerminalResizeRequest)(nil), // 20: dirhatch.ipc.TerminalResizeRequest
-	(*TerminalStarted)(nil),       // 21: dirhatch.ipc.TerminalStarted
-	(*TerminalOutput)(nil),        // 22: dirhatch.ipc.TerminalOutput
-	(*TerminalExited)(nil),        // 23: dirhatch.ipc.TerminalExited
-	(*TerminalAck)(nil),           // 24: dirhatch.ipc.TerminalAck
-	(*ConnectRequest)(nil),        // 25: dirhatch.ipc.ConnectRequest
-	(*ConnectPrompt)(nil),         // 26: dirhatch.ipc.ConnectPrompt
-	(*ConnectAnswerRequest)(nil),  // 27: dirhatch.ipc.ConnectAnswerRequest
-	(*ConnectResponse)(nil),       // 28: dirhatch.ipc.ConnectResponse
-	(*DisconnectRequest)(nil),     // 29: dirhatch.ipc.DisconnectRequest
-	(*ListSshHostsRequest)(nil),   // 30: dirhatch.ipc.ListSshHostsRequest
-	(*ListSshHostsResponse)(nil),  // 31: dirhatch.ipc.ListSshHostsResponse
-	(*CopyRequest)(nil),           // 32: dirhatch.ipc.CopyRequest
-	(*CopyProgress)(nil),          // 33: dirhatch.ipc.CopyProgress
-	(*CopyQuestion)(nil),          // 34: dirhatch.ipc.CopyQuestion
-	(*CopyAnswerRequest)(nil),     // 35: dirhatch.ipc.CopyAnswerRequest
-	(*CopyPauseRequest)(nil),      // 36: dirhatch.ipc.CopyPauseRequest
-	(*DeleteRequest)(nil),         // 37: dirhatch.ipc.DeleteRequest
-	(*MakeDirRequest)(nil),        // 38: dirhatch.ipc.MakeDirRequest
-	(*CopyResponse)(nil),          // 39: dirhatch.ipc.CopyResponse
-	(*Ack)(nil),                   // 40: dirhatch.ipc.Ack
-	(*Error)(nil),                 // 41: dirhatch.ipc.Error
+	(DirEntry_Type)(0),               // 0: dirhatch.ipc.DirEntry.Type
+	(ConnectRequest_ForwardAgent)(0), // 1: dirhatch.ipc.ConnectRequest.ForwardAgent
+	(ConnectPrompt_Kind)(0),          // 2: dirhatch.ipc.ConnectPrompt.Kind
+	(CopyQuestion_Kind)(0),           // 3: dirhatch.ipc.CopyQuestion.Kind
+	(CopyAnswerRequest_Action)(0),    // 4: dirhatch.ipc.CopyAnswerRequest.Action
+	(*Envelope)(nil),                 // 5: dirhatch.ipc.Envelope
+	(*Request)(nil),                  // 6: dirhatch.ipc.Request
+	(*Event)(nil),                    // 7: dirhatch.ipc.Event
+	(*Response)(nil),                 // 8: dirhatch.ipc.Response
+	(*Cancel)(nil),                   // 9: dirhatch.ipc.Cancel
+	(*HelloRequest)(nil),             // 10: dirhatch.ipc.HelloRequest
+	(*HelloResponse)(nil),            // 11: dirhatch.ipc.HelloResponse
+	(*PingRequest)(nil),              // 12: dirhatch.ipc.PingRequest
+	(*PingResponse)(nil),             // 13: dirhatch.ipc.PingResponse
+	(*ListDirRequest)(nil),           // 14: dirhatch.ipc.ListDirRequest
+	(*ListDirStarted)(nil),           // 15: dirhatch.ipc.ListDirStarted
+	(*ListDirPage)(nil),              // 16: dirhatch.ipc.ListDirPage
+	(*ListDirResponse)(nil),          // 17: dirhatch.ipc.ListDirResponse
+	(*DirEntry)(nil),                 // 18: dirhatch.ipc.DirEntry
+	(*TerminalOpenRequest)(nil),      // 19: dirhatch.ipc.TerminalOpenRequest
+	(*TerminalInputRequest)(nil),     // 20: dirhatch.ipc.TerminalInputRequest
+	(*TerminalResizeRequest)(nil),    // 21: dirhatch.ipc.TerminalResizeRequest
+	(*TerminalStarted)(nil),          // 22: dirhatch.ipc.TerminalStarted
+	(*TerminalOutput)(nil),           // 23: dirhatch.ipc.TerminalOutput
+	(*TerminalExited)(nil),           // 24: dirhatch.ipc.TerminalExited
+	(*TerminalAck)(nil),              // 25: dirhatch.ipc.TerminalAck
+	(*ConnectRequest)(nil),           // 26: dirhatch.ipc.ConnectRequest
+	(*ConnectPrompt)(nil),            // 27: dirhatch.ipc.ConnectPrompt
+	(*ConnectAnswerRequest)(nil),     // 28: dirhatch.ipc.ConnectAnswerRequest
+	(*ConnectResponse)(nil),          // 29: dirhatch.ipc.ConnectResponse
+	(*DisconnectRequest)(nil),        // 30: dirhatch.ipc.DisconnectRequest
+	(*ListSshHostsRequest)(nil),      // 31: dirhatch.ipc.ListSshHostsRequest
+	(*ListSshHostsResponse)(nil),     // 32: dirhatch.ipc.ListSshHostsResponse
+	(*CopyRequest)(nil),              // 33: dirhatch.ipc.CopyRequest
+	(*CopyProgress)(nil),             // 34: dirhatch.ipc.CopyProgress
+	(*CopyQuestion)(nil),             // 35: dirhatch.ipc.CopyQuestion
+	(*CopyAnswerRequest)(nil),        // 36: dirhatch.ipc.CopyAnswerRequest
+	(*CopyPauseRequest)(nil),         // 37: dirhatch.ipc.CopyPauseRequest
+	(*DeleteRequest)(nil),            // 38: dirhatch.ipc.DeleteRequest
+	(*MakeDirRequest)(nil),           // 39: dirhatch.ipc.MakeDirRequest
+	(*CopyResponse)(nil),             // 40: dirhatch.ipc.CopyResponse
+	(*Ack)(nil),                      // 41: dirhatch.ipc.Ack
+	(*Error)(nil),                    // 42: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
-	5,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
-	7,  // 1: dirhatch.ipc.Envelope.response:type_name -> dirhatch.ipc.Response
-	8,  // 2: dirhatch.ipc.Envelope.cancel:type_name -> dirhatch.ipc.Cancel
-	6,  // 3: dirhatch.ipc.Envelope.event:type_name -> dirhatch.ipc.Event
-	9,  // 4: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
-	11, // 5: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
-	13, // 6: dirhatch.ipc.Request.list_dir:type_name -> dirhatch.ipc.ListDirRequest
-	18, // 7: dirhatch.ipc.Request.terminal_open:type_name -> dirhatch.ipc.TerminalOpenRequest
-	19, // 8: dirhatch.ipc.Request.terminal_input:type_name -> dirhatch.ipc.TerminalInputRequest
-	20, // 9: dirhatch.ipc.Request.terminal_resize:type_name -> dirhatch.ipc.TerminalResizeRequest
-	25, // 10: dirhatch.ipc.Request.connect:type_name -> dirhatch.ipc.ConnectRequest
-	27, // 11: dirhatch.ipc.Request.connect_answer:type_name -> dirhatch.ipc.ConnectAnswerRequest
-	29, // 12: dirhatch.ipc.Request.disconnect:type_name -> dirhatch.ipc.DisconnectRequest
-	30, // 13: dirhatch.ipc.Request.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsRequest
-	32, // 14: dirhatch.ipc.Request.copy:type_name -> dirhatch.ipc.CopyRequest
-	35, // 15: dirhatch.ipc.Request.copy_answer:type_name -> dirhatch.ipc.CopyAnswerRequest
-	36, // 16: dirhatch.ipc.Request.copy_pause:type_name -> dirhatch.ipc.CopyPauseRequest
-	37, // 17: dirhatch.ipc.Request.delete_files:type_name -> dirhatch.ipc.DeleteRequest
-	38, // 18: dirhatch.ipc.Request.make_dir:type_name -> dirhatch.ipc.MakeDirRequest
-	14, // 19: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
-	15, // 20: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
-	21, // 21: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
-	22, // 22: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
-	26, // 23: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
-	33, // 24: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
-	34, // 25: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
-	10, // 26: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	12, // 27: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	16, // 28: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
-	23, // 29: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
-	24, // 30: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
-	28, // 31: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
-	31, // 32: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
-	40, // 33: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
-	39, // 34: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
-	41, // 35: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	17, // 36: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	6,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
+	8,  // 1: dirhatch.ipc.Envelope.response:type_name -> dirhatch.ipc.Response
+	9,  // 2: dirhatch.ipc.Envelope.cancel:type_name -> dirhatch.ipc.Cancel
+	7,  // 3: dirhatch.ipc.Envelope.event:type_name -> dirhatch.ipc.Event
+	10, // 4: dirhatch.ipc.Request.hello:type_name -> dirhatch.ipc.HelloRequest
+	12, // 5: dirhatch.ipc.Request.ping:type_name -> dirhatch.ipc.PingRequest
+	14, // 6: dirhatch.ipc.Request.list_dir:type_name -> dirhatch.ipc.ListDirRequest
+	19, // 7: dirhatch.ipc.Request.terminal_open:type_name -> dirhatch.ipc.TerminalOpenRequest
+	20, // 8: dirhatch.ipc.Request.terminal_input:type_name -> dirhatch.ipc.TerminalInputRequest
+	21, // 9: dirhatch.ipc.Request.terminal_resize:type_name -> dirhatch.ipc.TerminalResizeRequest
+	26, // 10: dirhatch.ipc.Request.connect:type_name -> dirhatch.ipc.ConnectRequest
+	28, // 11: dirhatch.ipc.Request.connect_answer:type_name -> dirhatch.ipc.ConnectAnswerRequest
+	30, // 12: dirhatch.ipc.Request.disconnect:type_name -> dirhatch.ipc.DisconnectRequest
+	31, // 13: dirhatch.ipc.Request.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsRequest
+	33, // 14: dirhatch.ipc.Request.copy:type_name -> dirhatch.ipc.CopyRequest
+	36, // 15: dirhatch.ipc.Request.copy_answer:type_name -> dirhatch.ipc.CopyAnswerRequest
+	37, // 16: dirhatch.ipc.Request.copy_pause:type_name -> dirhatch.ipc.CopyPauseRequest
+	38, // 17: dirhatch.ipc.Request.delete_files:type_name -> dirhatch.ipc.DeleteRequest
+	39, // 18: dirhatch.ipc.Request.make_dir:type_name -> dirhatch.ipc.MakeDirRequest
+	15, // 19: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	16, // 20: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	22, // 21: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
+	23, // 22: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
+	27, // 23: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
+	34, // 24: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
+	35, // 25: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
+	11, // 26: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	13, // 27: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	17, // 28: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	24, // 29: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
+	25, // 30: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
+	29, // 31: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
+	32, // 32: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
+	41, // 33: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
+	40, // 34: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
+	42, // 35: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	18, // 36: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
 	0,  // 37: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
 	0,  // 38: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
-	1,  // 39: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
-	2,  // 40: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
-	3,  // 41: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
-	42, // [42:42] is the sub-list for method output_type
-	42, // [42:42] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	1,  // 39: dirhatch.ipc.ConnectRequest.forward_agent:type_name -> dirhatch.ipc.ConnectRequest.ForwardAgent
+	2,  // 40: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
+	3,  // 41: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
+	4,  // 42: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -3408,7 +3539,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,

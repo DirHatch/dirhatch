@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "commandline.h"
+#include "copydialogs.h"
 #include "copyjob.h"
 #include "coreclient.h"
 #include "directorymodel.h"
@@ -11,6 +12,7 @@
 #include "terminalwidget.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -359,16 +361,20 @@ private slots:
 
         // F5 asks for the destination: the other panel's folder.
         QString suggested;
+        bool directShown = true;
         QTimer::singleShot(200, this, [&] {
             if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
                 if (auto *edit = dialog->findChild<QLineEdit *>())
                     suggested = edit->text();
+                // Only for copies between two servers.
+                directShown = dialog->findChild<QCheckBox *>()->isVisible();
                 dialog->reject();
             }
         });
         QTest::keyClick(view, Qt::Key_End);
         QTest::keyClick(view, Qt::Key_F5);
         QCOMPARE(QDir::fromNativeSeparators(suggested), target);
+        QVERIFY(!directShown);
         QVERIFY(window.copyJobs().isEmpty());
 
         // Copy two marked entries; notes.txt exists there.
@@ -383,6 +389,8 @@ private slots:
         QTest::keyClick(view, Qt::Key_Insert);
         CopyJob *job = window.copy(false, QDir::toNativeSeparators(target));
         QVERIFY(job);
+        // Local copies show no method.
+        QVERIFY(dirhatch::CopyProgressDialog::method(job).isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
         QCOMPARE(asked.size(), 1);
         QCOMPARE(QDir::fromNativeSeparators(asked.first().dst()),

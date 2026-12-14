@@ -212,10 +212,12 @@ func (s *Server) serve(nc net.Conn) {
 	}()
 
 	go replyToGlobalRequests(requests)
+	agent := &agentForwarding{conn: conn}
+	defer agent.stop()
 	for nch := range channels {
 		switch nch.ChannelType() {
 		case "session":
-			go s.session(conn, nch)
+			go s.session(agent, nch)
 		case "direct-tcpip":
 			go s.forward(nch)
 		default:
@@ -233,7 +235,7 @@ func replyToGlobalRequests(requests <-chan *ssh.Request) {
 	}
 }
 
-func (s *Server) session(conn ssh.Conn, nch ssh.NewChannel) {
+func (s *Server) session(agent *agentForwarding, nch ssh.NewChannel) {
 	ch, requests, err := nch.Accept()
 	if err != nil {
 		return
@@ -270,6 +272,8 @@ func (s *Server) session(conn ssh.Conn, nch ssh.NewChannel) {
 					return
 				}
 				server.Serve()
+				// Like sshd: clients such as scp check the exit status.
+				sendExit(ch, nil)
 				server.Close()
 				return
 			}
@@ -293,9 +297,7 @@ func (s *Server) session(conn ssh.Conn, nch ssh.NewChannel) {
 				continue
 			}
 		case "auth-agent-req@openssh.com":
-			if socket, stop, err := agentSocket(conn); err == nil {
-				defer stop()
-				env = append(env, "SSH_AUTH_SOCK="+socket)
+			if agent.request() {
 				r.Reply(true, nil)
 				continue
 			}
@@ -317,6 +319,9 @@ func (s *Server) session(conn ssh.Conn, nch ssh.NewChannel) {
 			r.Reply(true, nil)
 			if term != "" {
 				env = append(env, "TERM="+term)
+			}
+			if socket := agent.socket(); socket != "" {
+				env = append(env, "SSH_AUTH_SOCK="+socket)
 			}
 			if hasPty {
 				resize = s.runInPty(ch, command, env, cols, rows, noFlow)
@@ -354,10 +359,24 @@ func (s *Server) run(ch ssh.Channel, command string, env []string) {
 	cmd := exec.Command(shell, args...)
 	cmd.Env = environment
 	cmd.Dir = s.root
-	cmd.Stdin = ch
 	cmd.Stdout = ch
 	cmd.Stderr = ch.Stderr()
-	sendExit(ch, cmd.Run())
+	// A pipe, not the channel itself: the client may keep its input open
+	// until it gets the exit status (rsync does), and Wait must not wait
+	// for that input to end.
+	stdin, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		sendExit(ch, err)
+		return
+	}
+	go func() {
+		io.Copy(stdin, ch)
+		stdin.Close()
+	}()
+	sendExit(ch, cmd.Wait())
 }
 
 // runInPty starts the command in a pseudo-terminal and returns a function
@@ -400,6 +419,46 @@ func (s *Server) runInPty(ch ssh.Channel, command string, env []string, cols, ro
 		sendExit(ch, err)
 	}()
 	return func(cols, rows uint32) { p.Resize(int(cols), int(rows)) }
+}
+
+// agentForwarding is a connection's agent forwarding. Like OpenSSH's sshd,
+// it is granted once per connection; later requests are denied, and every
+// session started after it gets SSH_AUTH_SOCK.
+type agentForwarding struct {
+	conn    ssh.Conn
+	mu      sync.Mutex
+	asked   bool
+	path    string
+	stopper func()
+}
+
+func (a *agentForwarding) request() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.asked {
+		return false
+	}
+	a.asked = true
+	socket, stop, err := agentSocket(a.conn)
+	if err != nil {
+		return false
+	}
+	a.path, a.stopper = socket, stop
+	return true
+}
+
+func (a *agentForwarding) socket() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.path
+}
+
+func (a *agentForwarding) stop() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopper != nil {
+		a.stopper()
+	}
 }
 
 // agentSocket makes a Unix socket for agent forwarding, like sshd: each

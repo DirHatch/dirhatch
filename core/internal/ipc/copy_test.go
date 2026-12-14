@@ -92,6 +92,14 @@ waiting:
 		t.Fatalf("pause of a finished copy: %v", resp)
 	}
 
+	// A direct copy needs two servers.
+	direct := copyRequest(src, []string{"big"}, dst)
+	direct.GetCopy().Direct = true
+	c.request(9, direct)
+	if resp, _ := c.response(9); resp.GetError().GetCode() != "direct_failed" {
+		t.Fatalf("direct between local folders: %v", resp)
+	}
+
 	// Cancel while asking.
 	c.request(8, copyRequest(src, []string{"big"}, dst))
 	for {

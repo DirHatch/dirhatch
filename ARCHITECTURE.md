@@ -153,6 +153,40 @@ name for one entry. A relative path is relative to the source folder.
 - Copying a folder into itself, or a file onto itself, is refused before
   anything is copied.
 
+### Direct copies between servers
+
+Normally a copy between two servers passes through this computer: the core
+reads from one over SFTP and writes to the other (in memory; nothing is
+stored locally). When both sides are different servers, the copy dialog
+offers "Copy directly between the servers" (remembered for next time).
+Then `copy` has `direct` set and the core (`core/internal/remote/direct.go`)
+runs the copy on the source server:
+
+- rsync if the source server has rsync 3.1 or newer (for
+  `--info=progress2`) and the destination has rsync; otherwise scp.
+  `copy_progress` says which (`method`), and the progress window's title
+  and status bar button show it; copies through this computer show
+  "SFTP" (and "through this computer" between two servers).
+- The source server logs in to the destination with the local SSH agent,
+  forwarded for this command only (the copy fails with an explanation if
+  there is no agent). It checks the destination's host key against the key
+  DirHatch verified: a temporary `known_hosts` file under
+  `~/.cache/dirhatch/direct-*` on the source server, removed afterwards;
+  the server's own `~/.ssh` is not touched. `BatchMode=yes`: it never asks
+  for a password.
+- The command runs in a pseudo-terminal, so cancelling hangs it up (rsync
+  removes its temporary file; scp may leave a partial file). DirHatch
+  reads rsync's `progress2` and file names, or scp's progress meter.
+- Existing entries are asked about once, before starting: Overwrite,
+  Overwrite if Newer (`--update`), Skip Existing (`--ignore-existing`);
+  with scp only Overwrite. There is no Rename and no pausing.
+- A move uses `--remove-source-files` and then removes the empty source
+  folders (scp: removed over SFTP after the copy succeeded).
+- If it cannot run (a jump host in front of the destination, no rsync or
+  scp, the destination refuses the login, it cannot be reached), the copy
+  stops with code `direct_failed` and a message saying why; it does not
+  quietly copy through this computer instead.
+
 ### New folders and deleting
 
 - F7 asks for a name and sends `make_dir` with the full path; `a/b/c`
@@ -299,7 +333,17 @@ keeps running in the background while the other location is shown.
   the next visit starts a new shell.
 - With `ForwardAgent` on, programs in the shell can use the local SSH agent:
   each agent connection the server opens gets its own connection to the
-  local agent, as with OpenSSH.
+  local agent, as with OpenSSH. OpenSSH's sshd accepts the forwarding
+  request only once per connection and gives every later session
+  `SSH_AUTH_SOCK` by itself, so DirHatch asks only once per connection
+  (the test server behaves the same way).
+- If `~/.ssh/config` says nothing about `ForwardAgent` for a server (no
+  matching `Host` block sets it, `Host *` included) and a local agent is
+  running, the core asks after logging in (`KIND_FORWARD_AGENT`). The
+  dialog's "Remember for this server" (on by default) keeps the answer in
+  DirHatch's settings, never in `~/.ssh/config`; it is sent with later
+  `connect` requests. Panel > Forget SSH Agent Forwarding Answers clears
+  them. The config always wins over a remembered answer.
 - `ssh` in the local terminal: a plain `ssh host` (also with `-p port`,
   `-l user`, or `ssh://user@host:port`) does not run ssh. The hooks define an
   `ssh` function (only in DirHatch's local shells, marked by `DIRHATCH_SSH`,

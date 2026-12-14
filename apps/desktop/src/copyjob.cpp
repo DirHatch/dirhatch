@@ -104,6 +104,7 @@ void CopyJob::sendRequest()
     copy.setDstConnectionId(m_dstConnection);
     copy.setDest(m_spec.dest);
     copy.setMove(m_spec.move);
+    copy.setDirect(m_spec.direct);
     ipc::Request request;
     request.setCopy(copy);
     run(request);
@@ -125,8 +126,8 @@ void CopyJob::onEvent(const ipc::Event &event)
 {
     if (event.hasCopyProgress()) {
         const ipc::CopyProgress &p = event.copyProgress();
-        m_progress = Progress{p.scanning(),  p.filesTotal(), p.bytesTotal(),
-                              p.filesDone(), p.bytesDone(),  p.current()};
+        m_progress = Progress{p.scanning(),  p.filesTotal(), p.bytesTotal(), p.filesDone(),
+                              p.bytesDone(), p.current(),    p.direct(),     p.method()};
         const qint64 now = m_clock.elapsed();
         if (!m_paused)
             m_samples.push_back(Sample{now, m_progress.bytesDone});
@@ -210,12 +211,15 @@ void CopyJob::onFinished(const ipc::Response &response)
             m_connections->markLost(id);
     }
     // Errors from the copy itself already say what went wrong.
-    const bool own = code == QLatin1String("into_itself") || code == QLatin1String("same_file") ||
-                     code == QLatin1String("not_a_folder") ||
-                     code == QLatin1String("transfer_failed") ||
-                     code == QLatin1String("invalid_name");
-    finish(State::Failed, own ? response.error().message()
-                              : ConnectionManager::errorText(code, response.error().message()));
+    const bool own =
+        code == QLatin1String("into_itself") || code == QLatin1String("same_file") ||
+        code == QLatin1String("not_a_folder") || code == QLatin1String("transfer_failed") ||
+        code == QLatin1String("invalid_name") || code == QLatin1String("direct_failed");
+    QString message = own ? response.error().message()
+                          : ConnectionManager::errorText(code, response.error().message());
+    if (!message.isEmpty())
+        message[0] = message[0].toUpper();
+    finish(State::Failed, message);
 }
 
 void CopyJob::finish(State state, const QString &error)

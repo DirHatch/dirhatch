@@ -39,6 +39,18 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 	if err != nil {
 		return remoteError(err)
 	}
+	if req.GetDirect() {
+		if srcConn == nil || dstConn == nil || req.GetSrcConnectionId() == req.GetDstConnectionId() {
+			return errorResponse(remote.CodeDirectFailed, "a direct copy needs two different servers")
+		}
+		return s.runJob(ctx, id, emit, []*remote.Connection{srcConn, dstConn},
+			func(opts transfer.Options) (transfer.Result, error) {
+				return srcConn.DirectCopy(ctx, dstConn, remote.DirectOptions{
+					SrcDir: srcDir, Names: req.GetNames(), Dest: dest, Move: req.GetMove(),
+					Ask: opts.Ask, Progress: opts.Progress,
+				})
+			})
+	}
 	return s.runJob(ctx, id, emit, []*remote.Connection{srcConn, dstConn},
 		func(opts transfer.Options) (transfer.Result, error) {
 			opts.Src, opts.SrcDir, opts.Names = src, srcDir, req.GetNames()
@@ -119,7 +131,8 @@ func (s *Server) runJob(ctx context.Context, id uint64, emit func(*ipcpb.Event),
 			s.mu.Unlock()
 		}()
 
-		question := &ipcpb.CopyQuestion{QuestionId: key.promptID, Src: q.Src, Dst: q.Dst}
+		question := &ipcpb.CopyQuestion{QuestionId: key.promptID, Src: q.Src, Dst: q.Dst,
+			Direct: q.Direct, OverwriteOnly: q.OverwriteOnly}
 		switch q.Kind {
 		case transfer.Exists:
 			question.Kind = ipcpb.CopyQuestion_KIND_EXISTS
@@ -149,6 +162,8 @@ func (s *Server) runJob(ctx context.Context, id uint64, emit func(*ipcpb.Event),
 				FilesDone:  p.FilesDone,
 				BytesDone:  p.BytesDone,
 				Current:    p.Current,
+				Direct:     p.Direct,
+				Method:     p.Method,
 			}}})
 		},
 	})

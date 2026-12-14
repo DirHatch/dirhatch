@@ -438,9 +438,17 @@ void MainWindow::startCopy(bool move)
     FilePanel *other = m_lastPanel == m_left ? m_right : m_left;
     QString dest = other->model()->isLocal() ? QDir::toNativeSeparators(other->model()->path())
                                              : other->model()->displayPath();
-    if (!askCopyDestination(this, move, names, &dest))
+    const QString source = m_lastPanel->model()->destination();
+    bool direct = false;
+    const auto canDirect = [this, source](const QString &text) {
+        QString destination;
+        QString path;
+        return !source.isEmpty() && parseTypedLocation(text, &destination, &path) &&
+               !destination.isEmpty() && destination != source;
+    };
+    if (!askCopyDestination(this, move, names, &dest, &direct, canDirect))
         return;
-    if (!copy(move, dest))
+    if (!copy(move, dest, direct))
         QMessageBox::warning(this, move ? tr("Move") : tr("Copy"),
                              tr("“%1” is not a folder or server location.").arg(dest));
 }
@@ -592,30 +600,41 @@ void MainWindow::moveToTrash(FilePanel *panel, const QStringList &names)
     thread->start();
 }
 
-CopyJob *MainWindow::copy(bool move, const QString &dest)
+bool MainWindow::parseTypedLocation(const QString &text, QString *destination, QString *path) const
 {
-    FilePanel *source = m_lastPanel;
-    const QStringList names = source->selectedNames();
-    QString destination;
-    QString path;
-    if (names.isEmpty() || !FilePanel::parseLocation(dest, &destination, &path))
-        return nullptr;
-    // A panel's location as shown (user@host:port) means the panel's own
-    // connection, so the copy shares it.
+    if (!FilePanel::parseLocation(text, destination, path))
+        return false;
     for (FilePanel *panel : {m_left, m_right}) {
         QString shown;
         QString unused;
         if (!panel->model()->isLocal() &&
             FilePanel::parseLocation(panel->model()->displayPath(), &shown, &unused) &&
-            shown == destination)
-            destination = panel->model()->destination();
+            shown == *destination)
+            *destination = panel->model()->destination();
     }
+    return true;
+}
+
+CopyJob *MainWindow::copy(bool move, const QString &dest, bool direct)
+{
+    FilePanel *source = m_lastPanel;
+    const QStringList names = source->selectedNames();
+    QString destination;
+    QString path;
+    if (names.isEmpty() || !parseTypedLocation(dest, &destination, &path))
+        return nullptr;
     // A relative local path is relative to the source folder.
     if (destination.isEmpty() && source->model()->isLocal())
         path = QDir(source->model()->path()).absoluteFilePath(QDir::fromNativeSeparators(path));
 
-    CopyJob::Spec spec{
-        source->model()->destination(), source->model()->path(), names, destination, path, move};
+    CopyJob::Spec spec{source->model()->destination(),
+                       source->model()->path(),
+                       names,
+                       destination,
+                       path,
+                       move,
+                       false,
+                       direct};
     return startJob(spec);
 }
 
@@ -769,6 +788,17 @@ void MainWindow::createMenus()
     QObject::connect(local, &QAction::triggered, this, [this] {
         m_lastPanel->goToLocalDisk();
         m_lastPanel->view()->setFocus();
+    });
+    panel->addSeparator();
+    QAction *forget = panel->addAction(tr("Forget SSH Agent Forwarding Answers"));
+    forget->setToolTip(tr("DirHatch asks again whether to forward your SSH agent to servers "
+                          "that ~/.ssh/config says nothing about."));
+    QObject::connect(forget, &QAction::triggered, this, [this] {
+        ConnectionManager::forgetForwardAgentAnswers();
+        statusBar()->showMessage(
+            tr("DirHatch will ask again about forwarding the SSH agent (from the next "
+               "connection)."),
+            8000);
     });
 }
 

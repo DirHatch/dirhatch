@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSettings>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -57,7 +58,8 @@ QString fileName(const QString &path)
 
 } // namespace
 
-bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QString *dest)
+bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QString *dest,
+                        bool *direct, const std::function<bool(const QString &)> &canDirect)
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(move ? QDialog::tr("Move") : QDialog::tr("Copy"));
@@ -80,10 +82,31 @@ bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QS
     layout->addWidget(new QLabel(QDialog::tr("A folder, user@host:/path, or a new name for "
                                              "one item."),
                                  &dialog));
+    auto *directBox = new QCheckBox(QDialog::tr("Copy directly between the servers"), &dialog);
+    directBox->setToolTip(QDialog::tr(
+        "The source server sends the files straight to the destination with rsync or scp, "
+        "instead of through this computer. For this copy, the source server can use your SSH "
+        "agent to log in to the destination. Pausing is not possible."));
+    QSettings settings;
+    directBox->setChecked(settings.value(QStringLiteral("copy/direct"), false).toBool());
+    const auto updateDirect = [&] {
+        directBox->setVisible(direct && canDirect && canDirect(edit->text().trimmed()));
+    };
+    QObject::connect(edit, &QLineEdit::textChanged, &dialog, updateDirect);
+    updateDirect();
+    layout->addWidget(directBox);
     layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted || edit->text().trimmed().isEmpty())
         return false;
     *dest = edit->text().trimmed();
+    if (direct) {
+        // The dialog is closed now, so its boxes are not visible: ask
+        // whether it was offered, not whether it is shown.
+        const bool offered = !directBox->isHidden();
+        *direct = offered && directBox->isChecked();
+        if (offered)
+            settings.setValue(QStringLiteral("copy/direct"), directBox->isChecked());
+    }
     return true;
 }
 
@@ -108,7 +131,15 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
         QDialog dialog(owner);
         dialog.setWindowTitle(exists ? QDialog::tr("File Exists") : QDialog::tr("Copy Error"));
         auto *layout = new QVBoxLayout(&dialog);
-        if (exists) {
+        if (exists && question.direct()) {
+            auto *text = new QLabel(
+                QDialog::tr("Some items already exist at the destination, for example “%1”.\n"
+                            "A direct copy answers once for all of them.")
+                    .arg(fileName(question.dst())),
+                &dialog);
+            text->setWordWrap(true);
+            layout->addWidget(text);
+        } else if (exists) {
             layout->addWidget(new QLabel(
                 QDialog::tr("“%1” already exists.").arg(fileName(question.dst())), &dialog));
             auto *details = new QFormLayout;
@@ -137,6 +168,7 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
                                          : QDialog::tr("Skip all remaining errors"),
                                   &dialog);
         layout->addWidget(all);
+        all->setVisible(!question.direct());
 
         auto *buttons = new QDialogButtonBox(&dialog);
         CopyJob::Action chosen = CopyJob::Action::Cancel;
@@ -148,7 +180,13 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
             });
             return button;
         };
-        if (exists) {
+        if (exists && question.direct()) {
+            add(QDialog::tr("Overwrite"), CopyJob::Action::Overwrite)->setDefault(true);
+            if (!question.overwriteOnly()) {
+                add(QDialog::tr("Overwrite if Newer"), CopyJob::Action::OverwriteIfNewer);
+                add(QDialog::tr("Skip Existing"), CopyJob::Action::Skip);
+            }
+        } else if (exists) {
             add(QDialog::tr("Overwrite"), CopyJob::Action::Overwrite)->setDefault(true);
             add(QDialog::tr("Overwrite if Newer"), CopyJob::Action::OverwriteIfNewer);
             add(QDialog::tr("Skip"), CopyJob::Action::Skip);
@@ -177,7 +215,7 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
                 chosen = CopyJob::Action::Skip;
         }
         target->answer(id, chosen, newName.trimmed(),
-                       all->isChecked() && chosen != CopyJob::Action::Retry);
+                       question.direct() || (all->isChecked() && chosen != CopyJob::Action::Retry));
     });
 }
 
@@ -194,6 +232,7 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
     setWindowTitle(job->spec().remove ? tr("Deleting")
                    : job->spec().move ? tr("Moving")
                                       : tr("Copying"));
+    m_baseTitle = windowTitle();
     setMinimumWidth(520);
     m_current->setTextFormat(Qt::PlainText);
     m_bar->setRange(0, 1000);
@@ -224,21 +263,36 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
     update();
 }
 
+QString CopyProgressDialog::method(const CopyJob *job)
+{
+    const CopyJob::Spec &spec = job->spec();
+    if (spec.remove)
+        return {};
+    if (!job->progress().method.isEmpty())
+        return job->progress().method;
+    if (spec.direct)
+        return tr("direct"); // until the server has picked rsync or scp
+    if (!spec.srcDestination.isEmpty() || !spec.dstDestination.isEmpty())
+        return QStringLiteral("SFTP");
+    return {};
+}
+
 QString CopyProgressDialog::summary(const CopyJob *job)
 {
     const CopyJob::Progress &p = job->progress();
     const QString verb = job->spec().remove ? tr("Deleting")
                          : job->spec().move ? tr("Moving")
                                             : tr("Copying");
-    if (job->state() == CopyJob::State::Connecting)
-        return tr("%1: connecting…").arg(verb);
-    if (p.scanning)
-        return tr("%1: counting…").arg(verb);
     const int percent = p.bytesTotal > 0   ? int(p.bytesDone * 100 / p.bytesTotal)
                         : p.filesTotal > 0 ? int(p.filesDone * 100 / p.filesTotal)
                                            : 0;
-    return job->isPaused() ? tr("%1 %2% (paused)").arg(verb).arg(percent)
-                           : tr("%1 %2%").arg(verb).arg(percent);
+    const QString text = job->state() == CopyJob::State::Connecting
+                             ? tr("%1: connecting…").arg(verb)
+                         : p.scanning      ? tr("%1: counting…").arg(verb)
+                         : job->isPaused() ? tr("%1 %2% (paused)").arg(verb).arg(percent)
+                                           : tr("%1 %2%").arg(verb).arg(percent);
+    const QString how = method(job);
+    return how.isEmpty() ? text : QStringLiteral("%1 (%2)").arg(text, how);
 }
 
 void CopyProgressDialog::update()
@@ -252,11 +306,23 @@ void CopyProgressDialog::update()
                              .arg(what, spec.srcDestination.isEmpty()
                                             ? spec.srcDir
                                             : spec.srcDestination + u':' + spec.srcDir));
+    else if (spec.direct)
+        m_title->setText((spec.move ? tr("Moving %1 directly from %2 to %3 with %4")
+                                    : tr("Copying %1 directly from %2 to %3 with %4"))
+                             .arg(what, spec.srcDestination, spec.dstDestination + u':' + spec.dest,
+                                  method(m_job)));
+    else if (!spec.srcDestination.isEmpty() && !spec.dstDestination.isEmpty())
+        m_title->setText(
+            (spec.move ? tr("Moving %1 from %2 to %3 through this computer (SFTP)")
+                       : tr("Copying %1 from %2 to %3 through this computer (SFTP)"))
+                .arg(what, spec.srcDestination, spec.dstDestination + u':' + spec.dest));
     else
         m_title->setText((spec.move ? tr("Moving %1 to %2") : tr("Copying %1 to %2"))
                              .arg(what, spec.dstDestination.isEmpty()
                                             ? spec.dest
                                             : spec.dstDestination + u':' + spec.dest));
+    const QString how = method(m_job);
+    setWindowTitle(how.isEmpty() ? m_baseTitle : QStringLiteral("%1 — %2").arg(m_baseTitle, how));
     m_current->setText(fontMetrics().elidedText(p.current, Qt::ElideMiddle, 500));
 
     if (m_job->state() == CopyJob::State::Connecting || p.scanning) {
@@ -288,6 +354,8 @@ void CopyProgressDialog::update()
             m_speed->clear();
     }
     m_pause->setText(m_job->isPaused() ? tr("Resume") : tr("Pause"));
+    m_pause->setEnabled(!spec.direct);
+    m_pause->setToolTip(spec.direct ? tr("A direct copy cannot be paused.") : QString());
 }
 
 } // namespace dirhatch

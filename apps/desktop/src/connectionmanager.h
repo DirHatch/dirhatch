@@ -83,6 +83,13 @@ public:
     // Error message for an error code from the core.
     static QString errorText(const QString &code, const QString &message);
 
+    // When a server's ForwardAgent is not set in ~/.ssh/config, the core
+    // asks after logging in (KIND_FORWARD_AGENT). A prompt handler may
+    // answer "yes;remember" or "no;remember": the answer is kept in the
+    // settings under this key and sent with later connects.
+    static QString forwardAgentKey(const QString &destination);
+    static void forgetForwardAgentAnswers();
+
 private:
     struct Connection
     {

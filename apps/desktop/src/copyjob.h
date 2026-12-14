@@ -43,6 +43,9 @@ public:
         bool move = false;
         // Delete names in srcDir for good (dst and move are not used).
         bool remove = false;
+        // Run rsync or scp on the source server, sending straight to the
+        // destination server.
+        bool direct = false;
     };
 
     struct Progress
@@ -53,6 +56,8 @@ public:
         qint64 filesDone = 0;
         qint64 bytesDone = 0;
         QString current;
+        bool direct = false; // cannot be paused
+        QString method;      // direct copies: "rsync" or "scp"
     };
 
     enum class State { Connecting, Running, Finished, Failed, Cancelled };

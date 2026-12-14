@@ -82,7 +82,8 @@ public:
     // Copies (or moves) the active panel's selection to dest, as typed in
     // the copy dialog: a folder, user@host:/path, or a new name. Returns
     // nullptr if dest is not valid.
-    CopyJob *copy(bool move, const QString &dest);
+    // With direct, both sides must be servers: see CopyJob::Spec::direct.
+    CopyJob *copy(bool move, const QString &dest, bool direct = false);
     const QList<CopyJob *> &copyJobs() const { return m_jobs; }
     // Creates a folder in the active panel: a name, a/b/c, or a full path.
     void makeDir(const QString &name);
@@ -107,6 +108,10 @@ private:
     void updatePrompt();
     void openServer(const QString &destination);
     void startCopy(bool move);
+    // Splits a location typed in a dialog like FilePanel::parseLocation, but
+    // a panel's location as shown (user@host:port) gives that panel's
+    // destination, so its connection is shared.
+    bool parseTypedLocation(const QString &text, QString *destination, QString *path) const;
     void startMakeDir();
     void startDelete(bool permanent);
     void moveToTrash(FilePanel *panel, const QStringList &names);

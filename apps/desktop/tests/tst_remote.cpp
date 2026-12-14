@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "connectionmanager.h"
+#include "copydialogs.h"
 #include "copyjob.h"
 #include "coreclient.h"
 #include "directorymodel.h"
@@ -11,12 +12,17 @@
 #include "terminalwidget.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
@@ -100,6 +106,9 @@ class TestRemote : public QObject
 private slots:
     void initTestCase()
     {
+        // Keep the user's DirHatch settings out of the tests.
+        QCoreApplication::setOrganizationName(QStringLiteral("DirHatch-tests"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_remote"));
         QVERIFY(m_home.isValid() && m_root.isValid());
         const QDir root(m_root.path());
         QVERIFY(root.mkpath(QStringLiteral("sub")));
@@ -430,7 +439,7 @@ private slots:
 #endif
         MainWindow window(&m_core);
         ScriptedPrompts prompts;
-        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret", "secret"};
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
         window.connections()->setPromptHandler(&prompts);
         window.setCopyQuestionHandler([](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
@@ -457,6 +466,13 @@ private slots:
         // Upload to the server panel's folder, as shown in its path bar.
         QTest::keyClick(left->view(), Qt::Key_End);
         QVERIFY(window.copy(false, right->model()->displayPath()));
+        // The method is shown: here SFTP.
+        auto *progress = window.findChild<dirhatch::CopyProgressDialog *>();
+        QVERIFY(progress);
+        QVERIFY2(progress->windowTitle().endsWith(QStringLiteral("SFTP")),
+                 qPrintable(progress->windowTitle()));
+        QVERIFY(dirhatch::CopyProgressDialog::summary(window.copyJobs().first())
+                    .endsWith(QStringLiteral("(SFTP)")));
         QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
         QCOMPARE(readFile(server + QStringLiteral("/up.txt")), QByteArray(300000, 'u'));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
@@ -477,6 +493,68 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(left->model()->rowCount(), 3, 15s);
 
+        // "Copy directly" is offered only for another server.
+        QTest::keyClick(right->view(), Qt::Key_Home);
+        QStringList shown;
+        const auto checkDialog = [&](const QStringList &texts) {
+            QTimer::singleShot(200, this, [&, texts] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                auto *edit = dialog->findChild<QLineEdit *>();
+                auto *box = dialog->findChild<QCheckBox *>();
+                for (const QString &text : texts) {
+                    edit->setText(text);
+                    shown.append(box->isVisible() ? QStringLiteral("yes") : QStringLiteral("no"));
+                }
+                dialog->reject();
+            });
+        };
+        writeFile(server + QStringLiteral("/direct.txt"), "d");
+        right->refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
+        QTest::keyClick(right->view(), Qt::Key_End);
+        const QString other = QStringLiteral("ssh://alice@127.0.0.1:%1%2").arg(m_port).arg(local);
+        checkDialog({local, right->model()->displayPath(), other});
+        QTest::keyClick(right->view(), Qt::Key_F5);
+        QCOMPARE(shown, (QStringList{"no", "no", "yes"}));
+
+        // Ticked in the dialog: the copy is direct, and the choice is kept.
+        QSettings().remove(QStringLiteral("copy/direct"));
+        QTimer::singleShot(200, this, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            dialog->findChild<QLineEdit *>()->setText(other);
+            dialog->findChild<QCheckBox *>()->setChecked(true);
+            dialog->accept();
+        });
+        QTest::keyClick(right->view(), Qt::Key_F5);
+        QCOMPARE(window.copyJobs().size(), 1);
+        CopyJob *job = window.copyJobs().first();
+        QVERIFY(job->spec().direct);
+        QVERIFY(QSettings().value(QStringLiteral("copy/direct")).toBool());
+        QSettings().remove(QStringLiteral("copy/direct"));
+
+        // It cannot log in (the test server only takes passwords): it fails
+        // with an explanation; nothing goes through this computer.
+        CopyJob::State state = CopyJob::State::Running;
+        QString error;
+        connect(job, &CopyJob::finished, this, [&, job] {
+            state = job->state();
+            error = job->errorString();
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(state != CopyJob::State::Running, 30s);
+        QCOMPARE(state, CopyJob::State::Failed);
+        QVERIFY2(
+            error.contains(QStringLiteral("agent")) || error.contains(QStringLiteral("log in")) ||
+                error.contains(QStringLiteral("rsync")) || error.contains(QStringLiteral("scp")),
+            qPrintable(error));
+        QVERIFY(!QFileInfo::exists(local + QStringLiteral("/direct.txt")));
+        QFile::remove(server + QStringLiteral("/direct.txt"));
+        right->refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
+
         // New folder and delete on the server: no trash there.
         window.makeDir(QStringLiteral("on/server"));
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(server + QStringLiteral("/on/server")).isDir(), 15s);
@@ -494,6 +572,59 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
         QVERIFY(!QFileInfo::exists(server + QStringLiteral("/on")));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
+    }
+
+    void remembersTheForwardAgentAnswer()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Starts ssh-agent on a Unix socket");
+#endif
+        const QString sshAgent = QStandardPaths::findExecutable(QStringLiteral("ssh-agent"));
+        if (sshAgent.isEmpty())
+            QSKIP("needs ssh-agent");
+        // A running agent (no keys needed): only then is there a question.
+        QTemporaryDir socketDir(QDir::tempPath() + QStringLiteral("/dha-XXXXXX"));
+        const QString socket = socketDir.filePath(QStringLiteral("a"));
+        QProcess agent;
+        agent.start(sshAgent, {QStringLiteral("-D"), QStringLiteral("-a"), socket});
+        QVERIFY(agent.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(socket), 10s);
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("HOME"), m_home.path());
+        env.insert(QStringLiteral("SSH_AUTH_SOCK"), socket);
+        core.setEnvironment(env);
+        core.start();
+        QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 10s);
+
+        // Not in ~/.ssh/config: asked after logging in.
+        const QString destination = QStringLiteral("ssh://alice@127.0.0.1:%1").arg(m_port);
+        ConnectionManager::forgetForwardAgentAnswers();
+        using Kind = dirhatch::ipc::ConnectPrompt::Kind;
+        const auto connectOnce = [&](const QString &answer) {
+            ScriptedPrompts prompts;
+            prompts.answers[Kind::KIND_PASSWORD] = {"secret"};
+            prompts.answers[Kind::KIND_HOST_KEY] = {"yes"};
+            if (!answer.isEmpty())
+                prompts.answers[Kind::KIND_FORWARD_AGENT] = {answer};
+            ConnectionManager connections(&core);
+            connections.setPromptHandler(&prompts);
+            quint64 id = 0;
+            connections.connect(destination, this, [&](quint64 got, const QString &) { id = got; });
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(id != 0, 15s); }();
+            return prompts.asked.count(Kind::KIND_FORWARD_AGENT);
+        };
+        QCOMPARE(connectOnce(QStringLiteral("yes;remember")), 1);
+        QCOMPARE(QSettings().value(ConnectionManager::forwardAgentKey(destination)),
+                 QVariant(true));
+        // Remembered: not asked again.
+        QCOMPARE(connectOnce({}), 0);
+        // Forgotten: asked again; without "remember" nothing is kept.
+        ConnectionManager::forgetForwardAgentAnswers();
+        QCOMPARE(connectOnce(QStringLiteral("no")), 1);
+        QVERIFY(!QSettings().contains(ConnectionManager::forwardAgentKey(destination)));
+        agent.kill();
+        agent.waitForFinished();
     }
 
     void reportsLostConnection()

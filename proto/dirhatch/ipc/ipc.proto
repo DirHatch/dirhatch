@@ -205,8 +205,17 @@ message TerminalAck {}
 // ConnectPrompt events; answer each with ConnectAnswerRequest. Cancel the
 // request to stop connecting.
 message ConnectRequest {
+  enum ForwardAgent {
+    // Ask (KIND_FORWARD_AGENT) if the config does not say.
+    FORWARD_AGENT_UNSPECIFIED = 0;
+    FORWARD_AGENT_YES = 1;
+    FORWARD_AGENT_NO = 2;
+  }
   // "alias", "user@host", "user@host:port", or "ssh://user@host:port".
   string destination = 1;
+  // The user's remembered answer for a server whose ForwardAgent is not
+  // set in ~/.ssh/config. The config always wins.
+  ForwardAgent forward_agent = 2;
 }
 
 // ConnectPrompt asks the user for something the connection needs.
@@ -219,6 +228,10 @@ message ConnectPrompt {
     // Trust a new host key: answer "yes" to accept. A changed key is never
     // asked about; the connection fails with "host_key_changed".
     KIND_HOST_KEY = 4;
+    // Forward the local SSH agent to this server (its ForwardAgent is not
+    // in the config, and an agent is running): answer "yes" or "no". Asked
+    // after logging in; cancelling means "no".
+    KIND_FORWARD_AGENT = 5;
   }
 
   uint32 prompt_id = 1;
@@ -280,6 +293,13 @@ message CopyRequest {
   // name of the copy; with several, a folder to create.
   string dest = 5;
   bool move = 6;
+  // Both sides on (different) servers: run rsync or scp on the source
+  // server, sending straight to the destination, with the local SSH agent
+  // forwarded for this copy and the destination's verified host key
+  // pinned. Existing entries are asked about once (CopyQuestion.direct);
+  // pausing is not possible. Fails with "direct_failed" and an explanation
+  // if the direct copy cannot run.
+  bool direct = 7;
 }
 
 message CopyProgress {
@@ -291,6 +311,10 @@ message CopyProgress {
   int64 bytes_done = 5;
   // Source path being copied.
   string current = 6;
+  // A direct copy (CopyRequest.direct): it cannot be paused.
+  bool direct = 7;
+  // The program a direct copy runs on the source server: "rsync" or "scp".
+  string method = 8;
 }
 
 message CopyQuestion {
@@ -312,6 +336,11 @@ message CopyQuestion {
   int64 dst_modified_unix_ms = 8;
   // KIND_FAILED: what went wrong.
   string error = 9;
+  // A direct copy asks once: the answer applies to everything, and
+  // ACTION_RENAME is not possible.
+  bool direct = 10;
+  // Only ACTION_OVERWRITE (or cancelling) is possible (scp).
+  bool overwrite_only = 11;
 }
 
 message CopyAnswerRequest {
