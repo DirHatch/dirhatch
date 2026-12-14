@@ -102,6 +102,23 @@ func TestTransferWithServer(t *testing.T) {
 		t.Fatal("not moved")
 	}
 
+	// New folders and deleting on the server.
+	if err := transfer.MakeDir(c1.FS(), filepath.Join(moved, "new", "deep")); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(moved, "new", "deep")); err != nil || !info.IsDir() {
+		t.Fatalf("folder not created: %v", err)
+	}
+	result, err := transfer.Remove(context.Background(), transfer.Options{
+		Src: c1.FS(), SrcDir: moved, Names: []string{"tree", "new"}, Ask: ask,
+	})
+	if err != nil || result.Files != 7 {
+		t.Fatalf("remove: %+v, %v", result, err)
+	}
+	if entries, _ := os.ReadDir(moved); len(entries) != 0 {
+		t.Fatalf("left %d entries", len(entries))
+	}
+
 	// A cancelled upload leaves nothing behind.
 	interval := transfer.ProgressInterval
 	transfer.ProgressInterval = 0

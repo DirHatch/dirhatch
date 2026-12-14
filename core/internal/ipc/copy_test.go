@@ -104,3 +104,36 @@ waiting:
 		t.Fatalf("cancelled: %v", resp)
 	}
 }
+
+func TestDeleteAndMakeDir(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	os.MkdirAll(filepath.Join(root, "tree", "sub"), 0o755)
+	os.WriteFile(filepath.Join(root, "tree", "sub", "x"), []byte("x"), 0o644)
+	c := startAsync(t)
+
+	mkdir := func(id uint64, p string) *ipcpb.Response {
+		c.request(id, &ipcpb.Request{Body: &ipcpb.Request_MakeDir{MakeDir: &ipcpb.MakeDirRequest{Path: p}}})
+		resp, _ := c.response(id)
+		return resp
+	}
+	if resp := mkdir(2, filepath.Join(root, "new", "deep")); resp.GetAck() == nil {
+		t.Fatalf("make_dir: %v", resp)
+	}
+	if resp := mkdir(3, filepath.Join(root, "new")); resp.GetError().GetCode() != transfer.CodeExists {
+		t.Fatalf("existing: %v", resp)
+	}
+
+	c.request(4, &ipcpb.Request{Body: &ipcpb.Request_DeleteFiles{DeleteFiles: &ipcpb.DeleteRequest{
+		Dir: root, Names: []string{"tree", "new"},
+	}}})
+	resp, events := c.response(4)
+	if resp.GetCopy().GetFiles() != 5 {
+		t.Fatalf("delete: %v", resp)
+	}
+	if last := events[len(events)-1].GetCopyProgress(); last.GetFilesDone() != 5 || last.GetFilesTotal() != 5 {
+		t.Fatalf("progress %v", last)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Fatalf("left %d entries", len(entries))
+	}
+}

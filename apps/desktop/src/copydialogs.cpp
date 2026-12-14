@@ -191,7 +191,9 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
     , m_speed(new QLabel(this))
     , m_pause(new QPushButton(this))
 {
-    setWindowTitle(job->spec().move ? tr("Moving") : tr("Copying"));
+    setWindowTitle(job->spec().remove ? tr("Deleting")
+                   : job->spec().move ? tr("Moving")
+                                      : tr("Copying"));
     setMinimumWidth(520);
     m_current->setTextFormat(Qt::PlainText);
     m_bar->setRange(0, 1000);
@@ -225,7 +227,9 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
 QString CopyProgressDialog::summary(const CopyJob *job)
 {
     const CopyJob::Progress &p = job->progress();
-    const QString verb = job->spec().move ? tr("Moving") : tr("Copying");
+    const QString verb = job->spec().remove ? tr("Deleting")
+                         : job->spec().move ? tr("Moving")
+                                            : tr("Copying");
     if (job->state() == CopyJob::State::Connecting)
         return tr("%1: connecting…").arg(verb);
     if (p.scanning)
@@ -243,18 +247,24 @@ void CopyProgressDialog::update()
     const CopyJob::Progress &p = m_job->progress();
     const QString what = spec.names.size() == 1 ? QStringLiteral("“%1”").arg(spec.names.first())
                                                 : tr("%n item(s)", nullptr, int(spec.names.size()));
-    m_title->setText((spec.move ? tr("Moving %1 to %2") : tr("Copying %1 to %2"))
-                         .arg(what, spec.dstDestination.isEmpty()
-                                        ? spec.dest
-                                        : spec.dstDestination + u':' + spec.dest));
+    if (spec.remove)
+        m_title->setText(tr("Deleting %1 in %2")
+                             .arg(what, spec.srcDestination.isEmpty()
+                                            ? spec.srcDir
+                                            : spec.srcDestination + u':' + spec.srcDir));
+    else
+        m_title->setText((spec.move ? tr("Moving %1 to %2") : tr("Copying %1 to %2"))
+                             .arg(what, spec.dstDestination.isEmpty()
+                                            ? spec.dest
+                                            : spec.dstDestination + u':' + spec.dest));
     m_current->setText(fontMetrics().elidedText(p.current, Qt::ElideMiddle, 500));
 
     if (m_job->state() == CopyJob::State::Connecting || p.scanning) {
         m_bar->setRange(0, 0); // busy
-        m_counts->setText(m_job->state() == CopyJob::State::Connecting
-                              ? tr("Connecting…")
-                              : tr("Counting… %n file(s), %1", nullptr, int(p.filesTotal))
-                                    .arg(dataSize(p.bytesTotal)));
+        m_counts->setText(m_job->state() == CopyJob::State::Connecting ? tr("Connecting…")
+                          : spec.remove ? tr("Counting… %n item(s)", nullptr, int(p.filesTotal))
+                                        : tr("Counting… %n file(s), %1", nullptr, int(p.filesTotal))
+                                              .arg(dataSize(p.bytesTotal)));
         m_speed->clear();
     } else {
         m_bar->setRange(0, 1000);
@@ -262,9 +272,12 @@ void CopyProgressDialog::update()
                             : p.filesTotal > 0 ? double(p.filesDone) / double(p.filesTotal)
                                                : 0.0;
         m_bar->setValue(int(part * 1000));
-        m_counts->setText(tr("%1 of %n file(s), %2 of %3", nullptr, int(p.filesTotal))
-                              .arg(p.filesDone)
-                              .arg(dataSize(p.bytesDone), dataSize(p.bytesTotal)));
+        if (spec.remove)
+            m_counts->setText(tr("%1 of %n item(s)", nullptr, int(p.filesTotal)).arg(p.filesDone));
+        else
+            m_counts->setText(tr("%1 of %n file(s), %2 of %3", nullptr, int(p.filesTotal))
+                                  .arg(p.filesDone)
+                                  .arg(dataSize(p.bytesDone), dataSize(p.bytesTotal)));
         const double speed = m_job->speed();
         const qint64 left = m_job->secondsLeft();
         if (m_job->isPaused())

@@ -400,6 +400,8 @@ type Request struct {
 	//	*Request_Copy
 	//	*Request_CopyAnswer
 	//	*Request_CopyPause
+	//	*Request_DeleteFiles
+	//	*Request_MakeDir
 	Body          isRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -559,6 +561,24 @@ func (x *Request) GetCopyPause() *CopyPauseRequest {
 	return nil
 }
 
+func (x *Request) GetDeleteFiles() *DeleteRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_DeleteFiles); ok {
+			return x.DeleteFiles
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetMakeDir() *MakeDirRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_MakeDir); ok {
+			return x.MakeDir
+		}
+	}
+	return nil
+}
+
 type isRequest_Body interface {
 	isRequest_Body()
 }
@@ -615,6 +635,14 @@ type Request_CopyPause struct {
 	CopyPause *CopyPauseRequest `protobuf:"bytes,13,opt,name=copy_pause,json=copyPause,proto3,oneof"`
 }
 
+type Request_DeleteFiles struct {
+	DeleteFiles *DeleteRequest `protobuf:"bytes,14,opt,name=delete_files,json=deleteFiles,proto3,oneof"`
+}
+
+type Request_MakeDir struct {
+	MakeDir *MakeDirRequest `protobuf:"bytes,15,opt,name=make_dir,json=makeDir,proto3,oneof"`
+}
+
 func (*Request_Hello) isRequest_Body() {}
 
 func (*Request_Ping) isRequest_Body() {}
@@ -640,6 +668,10 @@ func (*Request_Copy) isRequest_Body() {}
 func (*Request_CopyAnswer) isRequest_Body() {}
 
 func (*Request_CopyPause) isRequest_Body() {}
+
+func (*Request_DeleteFiles) isRequest_Body() {}
+
+func (*Request_MakeDir) isRequest_Body() {}
 
 // Event is sent by the core while a request runs, before its response.
 type Event struct {
@@ -2722,6 +2754,126 @@ func (x *CopyPauseRequest) GetPaused() bool {
 	return false
 }
 
+// DeleteRequest deletes entries of one folder for good, folders with
+// everything in them (links are removed, not followed). It works like
+// CopyRequest: CopyProgress events (files_* count all entries, folders
+// included), CopyQuestion events of KIND_FAILED answered with
+// CopyAnswerRequest, CopyPauseRequest, and cancelling. The response is a
+// CopyResponse; files counts the removed entries.
+type DeleteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Dir           string                 `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	Names         []string               `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteRequest) Reset() {
+	*x = DeleteRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteRequest) ProtoMessage() {}
+
+func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
+func (*DeleteRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *DeleteRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *DeleteRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *DeleteRequest) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+// MakeDirRequest creates a folder and any missing parents. The response is
+// Ack, or Error "exists" if it is already there.
+type MakeDirRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MakeDirRequest) Reset() {
+	*x = MakeDirRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MakeDirRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MakeDirRequest) ProtoMessage() {}
+
+func (x *MakeDirRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MakeDirRequest.ProtoReflect.Descriptor instead.
+func (*MakeDirRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *MakeDirRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *MakeDirRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 type CopyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Files int64                  `protobuf:"varint,1,opt,name=files,proto3" json:"files,omitempty"`
@@ -2736,7 +2888,7 @@ type CopyResponse struct {
 
 func (x *CopyResponse) Reset() {
 	*x = CopyResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2748,7 +2900,7 @@ func (x *CopyResponse) String() string {
 func (*CopyResponse) ProtoMessage() {}
 
 func (x *CopyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2761,7 +2913,7 @@ func (x *CopyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyResponse.ProtoReflect.Descriptor instead.
 func (*CopyResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{33}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *CopyResponse) GetFiles() int64 {
@@ -2801,7 +2953,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2813,7 +2965,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2826,7 +2978,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{34}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{36}
 }
 
 type Error struct {
@@ -2841,7 +2993,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2853,7 +3005,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2866,7 +3018,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{35}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Error) GetCode() string {
@@ -2894,7 +3046,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bresponse\x18\x03 \x01(\v2\x16.dirhatch.ipc.ResponseH\x00R\bresponse\x12.\n" +
 	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancel\x12+\n" +
 	"\x05event\x18\x05 \x01(\v2\x13.dirhatch.ipc.EventH\x00R\x05eventB\x06\n" +
-	"\x04kind\"\xe3\x06\n" +
+	"\x04kind\"\xe0\a\n" +
 	"\aRequest\x122\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1a.dirhatch.ipc.HelloRequestH\x00R\x05hello\x12/\n" +
 	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04ping\x129\n" +
@@ -2913,7 +3065,9 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\vcopy_answer\x18\f \x01(\v2\x1f.dirhatch.ipc.CopyAnswerRequestH\x00R\n" +
 	"copyAnswer\x12?\n" +
 	"\n" +
-	"copy_pause\x18\r \x01(\v2\x1e.dirhatch.ipc.CopyPauseRequestH\x00R\tcopyPauseB\x06\n" +
+	"copy_pause\x18\r \x01(\v2\x1e.dirhatch.ipc.CopyPauseRequestH\x00R\tcopyPause\x12@\n" +
+	"\fdelete_files\x18\x0e \x01(\v2\x1b.dirhatch.ipc.DeleteRequestH\x00R\vdeleteFiles\x129\n" +
+	"\bmake_dir\x18\x0f \x01(\v2\x1c.dirhatch.ipc.MakeDirRequestH\x00R\amakeDirB\x06\n" +
 	"\x04body\"\xfb\x03\n" +
 	"\x05Event\x12H\n" +
 	"\x10list_dir_started\x18\x01 \x01(\v2\x1c.dirhatch.ipc.ListDirStartedH\x00R\x0elistDirStarted\x12?\n" +
@@ -3074,7 +3228,14 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\rACTION_CANCEL\x10\x06\"C\n" +
 	"\x10CopyPauseRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\x04R\x06copyId\x12\x16\n" +
-	"\x06paused\x18\x02 \x01(\bR\x06paused\"l\n" +
+	"\x06paused\x18\x02 \x01(\bR\x06paused\"\\\n" +
+	"\rDeleteRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\x12\x14\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\"I\n" +
+	"\x0eMakeDirRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"l\n" +
 	"\fCopyResponse\x12\x14\n" +
 	"\x05files\x18\x01 \x01(\x03R\x05files\x12\x14\n" +
 	"\x05bytes\x18\x02 \x01(\x03R\x05bytes\x12\x18\n" +
@@ -3098,7 +3259,7 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 }
 
 var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(DirEntry_Type)(0),            // 0: dirhatch.ipc.DirEntry.Type
 	(ConnectPrompt_Kind)(0),       // 1: dirhatch.ipc.ConnectPrompt.Kind
@@ -3137,9 +3298,11 @@ var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(*CopyQuestion)(nil),          // 34: dirhatch.ipc.CopyQuestion
 	(*CopyAnswerRequest)(nil),     // 35: dirhatch.ipc.CopyAnswerRequest
 	(*CopyPauseRequest)(nil),      // 36: dirhatch.ipc.CopyPauseRequest
-	(*CopyResponse)(nil),          // 37: dirhatch.ipc.CopyResponse
-	(*Ack)(nil),                   // 38: dirhatch.ipc.Ack
-	(*Error)(nil),                 // 39: dirhatch.ipc.Error
+	(*DeleteRequest)(nil),         // 37: dirhatch.ipc.DeleteRequest
+	(*MakeDirRequest)(nil),        // 38: dirhatch.ipc.MakeDirRequest
+	(*CopyResponse)(nil),          // 39: dirhatch.ipc.CopyResponse
+	(*Ack)(nil),                   // 40: dirhatch.ipc.Ack
+	(*Error)(nil),                 // 41: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	5,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
@@ -3159,34 +3322,36 @@ var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	32, // 14: dirhatch.ipc.Request.copy:type_name -> dirhatch.ipc.CopyRequest
 	35, // 15: dirhatch.ipc.Request.copy_answer:type_name -> dirhatch.ipc.CopyAnswerRequest
 	36, // 16: dirhatch.ipc.Request.copy_pause:type_name -> dirhatch.ipc.CopyPauseRequest
-	14, // 17: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
-	15, // 18: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
-	21, // 19: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
-	22, // 20: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
-	26, // 21: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
-	33, // 22: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
-	34, // 23: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
-	10, // 24: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	12, // 25: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	16, // 26: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
-	23, // 27: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
-	24, // 28: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
-	28, // 29: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
-	31, // 30: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
-	38, // 31: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
-	37, // 32: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
-	39, // 33: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	17, // 34: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
-	0,  // 35: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
-	0,  // 36: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
-	1,  // 37: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
-	2,  // 38: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
-	3,  // 39: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
-	40, // [40:40] is the sub-list for method output_type
-	40, // [40:40] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	37, // 17: dirhatch.ipc.Request.delete_files:type_name -> dirhatch.ipc.DeleteRequest
+	38, // 18: dirhatch.ipc.Request.make_dir:type_name -> dirhatch.ipc.MakeDirRequest
+	14, // 19: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	15, // 20: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	21, // 21: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
+	22, // 22: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
+	26, // 23: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
+	33, // 24: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
+	34, // 25: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
+	10, // 26: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	12, // 27: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	16, // 28: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	23, // 29: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
+	24, // 30: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
+	28, // 31: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
+	31, // 32: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
+	40, // 33: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
+	39, // 34: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
+	41, // 35: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	17, // 36: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	0,  // 37: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 38: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	1,  // 39: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
+	2,  // 40: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
+	3,  // 41: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
+	42, // [42:42] is the sub-list for method output_type
+	42, // [42:42] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -3214,6 +3379,8 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Request_Copy)(nil),
 		(*Request_CopyAnswer)(nil),
 		(*Request_CopyPause)(nil),
+		(*Request_DeleteFiles)(nil),
+		(*Request_MakeDir)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_ListDirStarted)(nil),
@@ -3242,7 +3409,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   36,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

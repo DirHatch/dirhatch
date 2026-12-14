@@ -199,6 +199,15 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 emit copyRequested(key->key() == Qt::Key_F6);
                 return true;
             }
+            if (key->key() == Qt::Key_F7 && plainMods == Qt::NoModifier) {
+                emit makeDirRequested();
+                return true;
+            }
+            if (key->key() == Qt::Key_F8 &&
+                (plainMods == Qt::NoModifier || plainMods == Qt::ShiftModifier)) {
+                emit deleteRequested(plainMods == Qt::ShiftModifier);
+                return true;
+            }
             if (isControlKey(key, Qt::Key_S)) {
                 startQuickSearch();
                 return true;

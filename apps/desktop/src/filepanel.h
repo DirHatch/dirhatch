@@ -21,7 +21,8 @@ class DirectoryModel;
 // (in terminal mode; see MainWindow), Home and End go to the first and last
 // entry, Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads,
 // Ctrl+S (Control+S on macOS) starts a quick search, F5 copies and F6
-// moves to the other panel.
+// moves to the other panel, F7 creates a folder, F8 deletes (local files
+// go to the Trash; Shift+F8 deletes them for good).
 //
 // Marking several entries: Insert or Space marks the entry under the
 // cursor (or unmarks it) and moves down; Shift+Down and Shift+Up do the
@@ -71,6 +72,9 @@ signals:
     void switchPanelRequested();
     // F5 (move false) or F6 (move true).
     void copyRequested(bool move);
+    void makeDirRequested();
+    // F8, or Shift+F8 (permanent).
+    void deleteRequested(bool permanent);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

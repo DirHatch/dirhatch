@@ -107,7 +107,7 @@ Ctrl+O switches between two modes (`MainWindow`):
   panels and the terminal; moving to the panels from a full-window terminal
   shows them again. Panel sync works both ways, as described below.
 
-## Copying and moving
+## Copying, moving, new folders, deleting
 
 F5 copies and F6 moves to the other panel: the marked entries, or the one
 under the cursor. A dialog shows the destination (the other panel's
@@ -152,6 +152,24 @@ name for one entry. A relative path is relative to the source folder.
   keeping their cursor, and the keyboard goes back to the panel.
 - Copying a folder into itself, or a file onto itself, is refused before
   anything is copied.
+
+### New folders and deleting
+
+- F7 asks for a name and sends `make_dir` with the full path; `a/b/c`
+  creates the missing parents. An existing name is an error ("exists").
+  The cursor moves to the new folder (the first one of `a/b/c`).
+- F8 asks first (Enter deletes, Esc cancels; the box is Qt's own, because
+  the native macOS alert never gives Enter to a destructive button), then:
+  - Local entries go to the Trash (Recycle Bin on Windows). The app does
+    this itself with `QFile::moveToTrash`, which uses each system's own
+    trash (on macOS, Finder's Put Back works); the core has no portable
+    way to do it. It runs on a worker thread so a slow disk cannot freeze
+    the window.
+  - Shift+F8, and anything on a server (servers have no trash), deletes
+    for good with a `delete_files` request. It works like a copy: counting
+    first, `copy_progress` events, the progress window, Retry/Skip/Skip
+    all for entries that fail, pausing, and cancelling. Links are removed,
+    not followed; a folder stays if something in it could not be deleted.
 
 ## Servers (SSH and SFTP)
 

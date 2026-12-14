@@ -39,8 +39,50 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 	if err != nil {
 		return remoteError(err)
 	}
+	return s.runJob(ctx, id, emit, []*remote.Connection{srcConn, dstConn},
+		func(opts transfer.Options) (transfer.Result, error) {
+			opts.Src, opts.SrcDir, opts.Names = src, srcDir, req.GetNames()
+			opts.Dst, opts.Dest, opts.Move = dst, dest, req.GetMove()
+			opts.SameFS = req.GetSrcConnectionId() == req.GetDstConnectionId()
+			return transfer.Run(ctx, opts)
+		})
+}
+
+func (s *Server) deleteFiles(ctx context.Context, id uint64, req *ipcpb.DeleteRequest,
+	emit func(*ipcpb.Event)) *ipcpb.Response {
+	fsys, conn, dir, err := s.location(req.GetConnectionId(), req.GetDir())
+	if err != nil {
+		return remoteError(err)
+	}
+	return s.runJob(ctx, id, emit, []*remote.Connection{conn},
+		func(opts transfer.Options) (transfer.Result, error) {
+			opts.Src, opts.SrcDir, opts.Names = fsys, dir, req.GetNames()
+			return transfer.Remove(ctx, opts)
+		})
+}
+
+func (s *Server) makeDir(req *ipcpb.MakeDirRequest) *ipcpb.Response {
+	fsys, conn, p, err := s.location(req.GetConnectionId(), req.GetPath())
+	if err != nil {
+		return remoteError(err)
+	}
+	if err := transfer.MakeDir(fsys, p); err != nil {
+		if conn != nil && conn.Lost() {
+			return errorResponse(remote.CodeConnectionLost,
+				fmt.Sprintf("the connection to %s was lost", conn.Target.Label()))
+		}
+		return jobError(err)
+	}
+	return ack()
+}
+
+// runJob runs a copy or delete with questions, pausing, and progress
+// events wired to the UI. conns are the connections it uses (nil for the
+// local disk).
+func (s *Server) runJob(ctx context.Context, id uint64, emit func(*ipcpb.Event),
+	conns []*remote.Connection, run func(transfer.Options) (transfer.Result, error)) *ipcpb.Response {
 	lost := func() error {
-		for _, c := range []*remote.Connection{srcConn, dstConn} {
+		for _, c := range conns {
 			if c != nil && c.Lost() {
 				return &transfer.Error{Code: remote.CodeConnectionLost,
 					Err: fmt.Errorf("the connection to %s was lost", c.Target.Label())}
@@ -96,13 +138,9 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 		}
 	}
 
-	result, err := transfer.Run(ctx, transfer.Options{
-		Src: src, SrcDir: srcDir, Names: req.GetNames(),
-		Dst: dst, Dest: dest,
-		Move:   req.GetMove(),
-		SameFS: req.GetSrcConnectionId() == req.GetDstConnectionId(),
-		Ask:    ask,
-		Pause:  gate,
+	result, err := run(transfer.Options{
+		Ask:   ask,
+		Pause: gate,
 		Progress: func(p transfer.Progress) {
 			emit(&ipcpb.Event{Body: &ipcpb.Event_CopyProgress{CopyProgress: &ipcpb.CopyProgress{
 				Scanning:   p.Scanning,
@@ -119,14 +157,7 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 		if lostErr := lost(); lostErr != nil && !(errors.As(err, &te) && te.Code == transfer.CodeCancelled) {
 			err = lostErr
 		}
-		if errors.As(err, &te) {
-			code := te.Code
-			if code == transfer.CodeCancelled {
-				code = localfs.CodeCancelled
-			}
-			return errorResponse(code, err.Error())
-		}
-		return errorResponse(transfer.CodeFailed, err.Error())
+		return jobError(err)
 	}
 	return &ipcpb.Response{Body: &ipcpb.Response_Copy{Copy: &ipcpb.CopyResponse{
 		Files:   result.Files,
@@ -134,6 +165,18 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 		Skipped: result.Skipped,
 		Errors:  result.Errors,
 	}}}
+}
+
+func jobError(err error) *ipcpb.Response {
+	var te *transfer.Error
+	if errors.As(err, &te) {
+		code := te.Code
+		if code == transfer.CodeCancelled {
+			code = localfs.CodeCancelled
+		}
+		return errorResponse(code, err.Error())
+	}
+	return errorResponse(transfer.CodeFailed, err.Error())
 }
 
 func copyAnswer(a *ipcpb.CopyAnswerRequest) (transfer.Answer, error) {

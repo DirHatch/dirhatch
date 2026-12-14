@@ -87,6 +87,16 @@ void CopyJob::connectNext()
 
 void CopyJob::sendRequest()
 {
+    if (m_spec.remove) {
+        ipc::DeleteRequest remove;
+        remove.setConnectionId(m_srcConnection);
+        remove.setDir(m_spec.srcDir);
+        remove.setNames(m_spec.names);
+        ipc::Request request;
+        request.setDeleteFiles(remove);
+        run(request);
+        return;
+    }
     ipc::CopyRequest copy;
     copy.setSrcConnectionId(m_srcConnection);
     copy.setSrcDir(m_spec.srcDir);
@@ -96,6 +106,11 @@ void CopyJob::sendRequest()
     copy.setMove(m_spec.move);
     ipc::Request request;
     request.setCopy(copy);
+    run(request);
+}
+
+void CopyJob::run(const ipc::Request &request)
+{
     m_call = m_core->call(request);
     m_copyId = m_call->id();
     m_state = State::Running;
@@ -197,7 +212,8 @@ void CopyJob::onFinished(const ipc::Response &response)
     // Errors from the copy itself already say what went wrong.
     const bool own = code == QLatin1String("into_itself") || code == QLatin1String("same_file") ||
                      code == QLatin1String("not_a_folder") ||
-                     code == QLatin1String("transfer_failed");
+                     code == QLatin1String("transfer_failed") ||
+                     code == QLatin1String("invalid_name");
     finish(State::Failed, own ? response.error().message()
                               : ConnectionManager::errorText(code, response.error().message()));
 }

@@ -44,6 +44,8 @@ message Request {
     CopyRequest copy = 11;
     CopyAnswerRequest copy_answer = 12;
     CopyPauseRequest copy_pause = 13;
+    DeleteRequest delete_files = 14;
+    MakeDirRequest make_dir = 15;
   }
 }
 
@@ -337,6 +339,25 @@ message CopyAnswerRequest {
 message CopyPauseRequest {
   uint64 copy_id = 1;
   bool paused = 2;
+}
+
+// DeleteRequest deletes entries of one folder for good, folders with
+// everything in them (links are removed, not followed). It works like
+// CopyRequest: CopyProgress events (files_* count all entries, folders
+// included), CopyQuestion events of KIND_FAILED answered with
+// CopyAnswerRequest, CopyPauseRequest, and cancelling. The response is a
+// CopyResponse; files counts the removed entries.
+message DeleteRequest {
+  uint64 connection_id = 1;
+  string dir = 2;
+  repeated string names = 3;
+}
+
+// MakeDirRequest creates a folder and any missing parents. The response is
+// Ack, or Error "exists" if it is already there.
+message MakeDirRequest {
+  uint64 connection_id = 1;
+  string path = 2;
 }
 
 message CopyResponse {

@@ -18,11 +18,14 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
@@ -32,9 +35,12 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTableView>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <memory>
 
 namespace dirhatch {
 
@@ -130,8 +136,11 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
         updatePrompt();
     });
 
-    for (FilePanel *panel : {m_left, m_right})
+    for (FilePanel *panel : {m_left, m_right}) {
         connect(panel, &FilePanel::copyRequested, this, &MainWindow::startCopy);
+        connect(panel, &FilePanel::makeDirRequested, this, &MainWindow::startMakeDir);
+        connect(panel, &FilePanel::deleteRequested, this, &MainWindow::startDelete);
+    }
     connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
             qOverload<>(&QWidget::setFocus));
     connect(m_right, &FilePanel::switchPanelRequested, m_left->view(),
@@ -436,6 +445,153 @@ void MainWindow::startCopy(bool move)
                              tr("“%1” is not a folder or server location.").arg(dest));
 }
 
+void MainWindow::startMakeDir()
+{
+    bool ok = false;
+    const QString name =
+        QInputDialog::getText(this, tr("New Folder"),
+                              tr("Name (a/b/c creates the folders inside each other):"),
+                              QLineEdit::Normal, {}, &ok)
+            .trimmed();
+    if (ok && !name.isEmpty())
+        makeDir(name);
+}
+
+void MainWindow::makeDir(const QString &name)
+{
+    FilePanel *panel = m_lastPanel;
+    DirectoryModel *model = panel->model();
+    QString path = QDir::fromNativeSeparators(name);
+    while (path.endsWith(u'/') && path.size() > 1)
+        path.chop(1);
+    const bool absolute = model->isLocal() ? QDir::isAbsolutePath(path) : path.startsWith(u'/');
+    if (!absolute)
+        path =
+            model->path() + (model->path().endsWith(u'/') ? QString() : QStringLiteral("/")) + path;
+    // The cursor goes to the new folder, or the first one of a/b/c.
+    const QString select = absolute ? QString() : name.section(u'/', 0, 0).section(u'\\', 0, 0);
+
+    ipc::MakeDirRequest makeDir;
+    makeDir.setConnectionId(model->connectionId());
+    makeDir.setPath(model->isLocal() ? QDir::toNativeSeparators(path) : path);
+    ipc::Request request;
+    request.setMakeDir(makeDir);
+    CoreCall *call = m_core->call(request);
+    const QString destination = model->destination();
+    const QString folder = model->path();
+    connect(call, &CoreCall::finished, this,
+            [this, panel, destination, folder, select, name](const ipc::Response &response) {
+                if (response.hasError()) {
+                    const QString code = response.error().code();
+                    const QString text =
+                        code == QLatin1String("exists")
+                            ? tr("“%1” already exists.").arg(name)
+                            : ConnectionManager::errorText(code, response.error().message());
+                    statusBar()->showMessage(text, 10000);
+                    auto *box = new QMessageBox(QMessageBox::Warning, tr("New Folder"), text,
+                                                QMessageBox::Ok, this);
+                    box->setAttribute(Qt::WA_DeleteOnClose);
+                    box->open();
+                    return;
+                }
+                for (FilePanel *p : {m_left, m_right}) {
+                    if (p->model()->destination() != destination || p->model()->path() != folder)
+                        continue;
+                    if (p == panel && !select.isEmpty())
+                        p->model()->open(folder, {}, select);
+                    else
+                        p->refresh();
+                }
+            });
+}
+
+void MainWindow::startDelete(bool permanent)
+{
+    FilePanel *panel = m_lastPanel;
+    const QStringList names = panel->selectedNames();
+    if (names.isEmpty())
+        return;
+    const bool trash = !permanent && panel->model()->isLocal();
+    QString what = names.size() == 1 ? QStringLiteral("“%1”").arg(names.first())
+                                     : tr("%n item(s)", nullptr, int(names.size()));
+    if (panel->model()->markedCount() > 0 && panel->model()->markedSize() > 0)
+        what += QStringLiteral(" (%1)").arg(
+            QLocale().formattedDataSize(qint64(panel->model()->markedSize())));
+#ifdef Q_OS_WIN
+    const QString trashName = tr("Recycle Bin");
+#else
+    const QString trashName = tr("Trash");
+#endif
+    QMessageBox box(QMessageBox::Question, tr("Delete"), {}, QMessageBox::NoButton, this);
+    QPushButton *yes = nullptr;
+    if (trash) {
+        box.setText(tr("Move %1 to the %2?").arg(what, trashName));
+        yes = box.addButton(tr("Move to %1").arg(trashName), QMessageBox::AcceptRole);
+    } else {
+        box.setText(panel->model()->isLocal()
+                        ? tr("Delete %1 for good?").arg(what)
+                        : tr("Delete %1 on %2 for good?")
+                              .arg(what, panel->model()->displayPath().section(u':', 0, 0)));
+        box.setInformativeText(panel->model()->isLocal()
+                                   ? tr("This cannot be undone.")
+                                   : tr("Servers have no trash: this cannot be undone."));
+        box.setIcon(QMessageBox::Warning);
+        yes = box.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+    }
+    box.addButton(QMessageBox::Cancel);
+    // Enter deletes, Esc cancels. The native macOS alert never gives Enter
+    // to a destructive button, so this one is Qt's own.
+    box.setOptions(QMessageBox::Option::DontUseNativeDialog);
+    box.setDefaultButton(yes);
+    box.setEscapeButton(QMessageBox::Cancel);
+    yes->setFocus();
+    box.exec();
+    if (box.clickedButton() != yes)
+        return;
+    if (trash)
+        moveToTrash(panel, names);
+    else
+        startJob(CopyJob::Spec{
+            panel->model()->destination(), panel->model()->path(), names, {}, {}, false, true});
+}
+
+void MainWindow::moveToTrash(FilePanel *panel, const QStringList &names)
+{
+    // The operating system's own trash (Qt calls the native API), on a
+    // worker thread: a slow disk must not freeze the window.
+    const QString folder = panel->model()->path();
+    auto failures = std::make_shared<QStringList>();
+    QThread *thread = QThread::create([folder, names, failures] {
+        for (const QString &name : names) {
+            QFile file(QDir(folder).filePath(name));
+            if (!file.moveToTrash())
+                failures->append(name + QStringLiteral(": ") + file.errorString());
+        }
+    });
+    m_trashThreads.append(thread);
+    connect(thread, &QThread::finished, this, [this, thread, folder, names, failures] {
+        m_trashThreads.removeOne(thread);
+        thread->deleteLater();
+        for (FilePanel *p : {m_left, m_right}) {
+            if (p->model()->isLocal() && p->model()->path() == folder)
+                p->refresh();
+        }
+        const qsizetype moved = names.size() - failures->size();
+        statusBar()->showMessage(tr("Moved %n item(s) to the Trash", nullptr, int(moved)), 10000);
+        if (!failures->isEmpty()) {
+            auto *box = new QMessageBox(
+                QMessageBox::Warning, tr("Delete"),
+                tr("Some items could not be moved to the Trash. Shift+F8 deletes them for good."),
+                QMessageBox::Ok, this);
+            box->setDetailedText(failures->join(u'\n'));
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        }
+        emit trashFinished();
+    });
+    thread->start();
+}
+
 CopyJob *MainWindow::copy(bool move, const QString &dest)
 {
     FilePanel *source = m_lastPanel;
@@ -460,6 +616,11 @@ CopyJob *MainWindow::copy(bool move, const QString &dest)
 
     CopyJob::Spec spec{
         source->model()->destination(), source->model()->path(), names, destination, path, move};
+    return startJob(spec);
+}
+
+CopyJob *MainWindow::startJob(const CopyJob::Spec &spec)
+{
     auto *job = new CopyJob(m_core, m_connections, spec, this);
     auto *dialog = new CopyProgressDialog(job, this);
     auto *button = new QToolButton(this);
@@ -512,28 +673,33 @@ void MainWindow::onCopyFinished(CopyJob *job)
     // Show the result in both panels where it changed something.
     for (FilePanel *panel : {m_left, m_right}) {
         const QString at = panel->model()->destination();
-        if (at == spec.dstDestination || (spec.move && at == spec.srcDestination))
+        if ((!spec.remove && at == spec.dstDestination) ||
+            ((spec.move || spec.remove) && at == spec.srcDestination))
             panel->refresh();
     }
     const QString verb = spec.move ? tr("Moved") : tr("Copied");
+    const QString title = spec.remove ? tr("Delete") : spec.move ? tr("Move") : tr("Copy");
     switch (job->state()) {
     case CopyJob::State::Finished: {
-        QString text = tr("%1 %n file(s)", nullptr, int(job->filesDone())).arg(verb);
+        QString text = spec.remove ? tr("Deleted %n item(s)", nullptr, int(job->filesDone()))
+                                   : tr("%1 %n file(s)", nullptr, int(job->filesDone())).arg(verb);
         if (job->skipped() > 0)
             text += tr(", %n skipped", nullptr, int(job->skipped()));
         if (job->errors() > 0)
-            text += tr(", %n not copied because of errors", nullptr, int(job->errors()));
+            text += spec.remove
+                        ? tr(", %n not deleted because of errors", nullptr, int(job->errors()))
+                        : tr(", %n not copied because of errors", nullptr, int(job->errors()));
         statusBar()->showMessage(text, 10000);
         break;
     }
     case CopyJob::State::Cancelled:
-        statusBar()->showMessage(spec.move ? tr("Move cancelled") : tr("Copy cancelled"), 10000);
+        statusBar()->showMessage(tr("%1 cancelled").arg(title), 10000);
         break;
     case CopyJob::State::Failed: {
         statusBar()->showMessage(job->errorString(), 10000);
         if (!m_copyQuestions) {
-            auto *box = new QMessageBox(QMessageBox::Warning, spec.move ? tr("Move") : tr("Copy"),
-                                        job->errorString(), QMessageBox::Ok, this);
+            auto *box = new QMessageBox(QMessageBox::Warning, title, job->errorString(),
+                                        QMessageBox::Ok, this);
             box->setAttribute(Qt::WA_DeleteOnClose);
             box->open();
         }
@@ -567,6 +733,11 @@ MainWindow::~MainWindow()
     }
     m_sessions.clear();
     m_terminalSession = nullptr;
+    for (QThread *thread : std::as_const(m_trashThreads)) {
+        thread->disconnect(this);
+        thread->wait();
+        delete thread;
+    }
     // Copies hold server connections too.
     for (CopyJob *job : std::as_const(m_jobs)) {
         job->disconnect(this);

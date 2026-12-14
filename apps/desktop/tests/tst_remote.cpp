@@ -10,13 +10,17 @@
 #include "terminalsession.h"
 #include "terminalwidget.h"
 
+#include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QMessageBox>
 #include <QProcess>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 using dirhatch::ConnectionManager;
 using dirhatch::CopyJob;
@@ -472,6 +476,24 @@ private slots:
         QVERIFY(!QFileInfo::exists(server + QStringLiteral("/up.txt")));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(left->model()->rowCount(), 3, 15s);
+
+        // New folder and delete on the server: no trash there.
+        window.makeDir(QStringLiteral("on/server"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(server + QStringLiteral("/on/server")).isDir(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(right->currentName(), QStringLiteral("on"), 15s);
+        QString asked;
+        QTimer::singleShot(200, this, [&asked] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                asked = box->informativeText();
+                box->defaultButton()->click();
+            }
+        });
+        QTest::keyClick(right->view(), Qt::Key_F8);
+        QVERIFY2(asked.contains(QStringLiteral("no trash")), qPrintable(asked));
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QVERIFY(!QFileInfo::exists(server + QStringLiteral("/on")));
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
     }
 
     void reportsLostConnection()

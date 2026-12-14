@@ -12,6 +12,7 @@
 
 class QKeyEvent;
 class QSplitter;
+class QThread;
 class QStackedWidget;
 class QTimer;
 class QToolButton;
@@ -46,6 +47,8 @@ class TerminalWidget;
 //
 // F5 copies and F6 moves the marked entries (or the one under the cursor)
 // from the active panel to the other one, after asking for the destination.
+// F7 creates a folder. F8 deletes after asking: local entries go to the
+// Trash, Shift+F8 deletes them for good; servers have no trash.
 // Each copy has a progress window; its Background button hides it, and a
 // button in the status bar shows it again.
 //
@@ -81,11 +84,17 @@ public:
     // nullptr if dest is not valid.
     CopyJob *copy(bool move, const QString &dest);
     const QList<CopyJob *> &copyJobs() const { return m_jobs; }
+    // Creates a folder in the active panel: a name, a/b/c, or a full path.
+    void makeDir(const QString &name);
     // Answers copy questions instead of the dialogs (for tests).
     void setCopyQuestionHandler(CopyJob::QuestionHandler handler)
     {
         m_copyQuestions = std::move(handler);
     }
+
+signals:
+    // Moving entries to the Trash (F8 on the local disk) has finished.
+    void trashFinished();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -98,6 +107,10 @@ private:
     void updatePrompt();
     void openServer(const QString &destination);
     void startCopy(bool move);
+    void startMakeDir();
+    void startDelete(bool permanent);
+    void moveToTrash(FilePanel *panel, const QStringList &names);
+    CopyJob *startJob(const CopyJob::Spec &spec);
     void onCopyFinished(CopyJob *job);
     void onShellExited(TerminalSession *session);
     void updateCoreStatus();
@@ -129,6 +142,7 @@ private:
     bool m_autoShown = false;
     QTimer *m_runTimer;
     QList<CopyJob *> m_jobs;
+    QList<QThread *> m_trashThreads;
     CopyJob::QuestionHandler m_copyQuestions;
     // The panel opening a server for `ssh` in the terminal.
     FilePanel *m_serverPanel = nullptr;

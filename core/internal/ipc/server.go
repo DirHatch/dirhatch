@@ -183,6 +183,10 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 		return s.terminalOpen(ctx, id, body.TerminalOpen, emit)
 	case *ipcpb.Request_Copy:
 		return s.copyFiles(ctx, id, body.Copy, emit)
+	case *ipcpb.Request_DeleteFiles:
+		return s.deleteFiles(ctx, id, body.DeleteFiles, emit)
+	case *ipcpb.Request_MakeDir:
+		return s.makeDir(body.MakeDir)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}

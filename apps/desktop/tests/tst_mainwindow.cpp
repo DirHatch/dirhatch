@@ -15,7 +15,11 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSignalSpy>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
@@ -418,6 +422,81 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(state != CopyJob::State::Running, 15s);
         QCOMPARE(state, CopyJob::State::Failed);
         QVERIFY2(error.contains(QStringLiteral("into itself")), qPrintable(error));
+    }
+
+    void makesFoldersAndDeletes()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+
+        // F7: nested folders; the cursor lands on the new one.
+        QTimer::singleShot(200, this, [] {
+            if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                dialog->setTextValue(QStringLiteral("made/inner"));
+                dialog->accept();
+            }
+        });
+        QTest::keyClick(view, Qt::Key_F7);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(m_dir + QStringLiteral("/made/inner")).isDir(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("made"), 15s);
+
+        // An existing name is reported.
+        window.makeDir(QStringLiteral("made"));
+        QMessageBox *box = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((box = window.findChild<QMessageBox *>()) && box->isVisible(),
+                                 15s);
+        QVERIFY2(box->text().contains(QStringLiteral("already exists")), qPrintable(box->text()));
+        box->close();
+
+        // F8 asks first; Esc cancels and keeps everything, Enter deletes.
+        const auto answer = [this](bool accept, QString *text) {
+            QTimer::singleShot(200, this, [accept, text] {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    *text = box->text() + u' ' + box->informativeText();
+                    if (accept)
+                        QTest::keyClick(box, Qt::Key_Return);
+                    else
+                        QTest::keyClick(box, Qt::Key_Escape);
+                }
+            });
+        };
+        QString asked;
+        answer(false, &asked);
+        QTest::keyClick(view, Qt::Key_F8);
+        QVERIFY2(asked.contains(QStringLiteral("Trash")) ||
+                     asked.contains(QStringLiteral("Recycle")),
+                 qPrintable(asked));
+        QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/made")));
+
+        // Shift+F8 deletes marked entries for good, folders included.
+        QTest::keyClick(view, Qt::Key_Insert); // made
+        QTest::keyClick(view, Qt::Key_End);
+        QTest::keyClick(view, Qt::Key_Insert); // notes.txt
+        answer(true, &asked);
+        QTest::keyClick(view, Qt::Key_F8, Qt::ShiftModifier);
+        QVERIFY2(asked.contains(QStringLiteral("cannot be undone")), qPrintable(asked));
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(m_dir + QStringLiteral("/made")), 15s);
+        QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/notes.txt")));
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->rowCount(), 6, 15s);
+
+#ifdef Q_OS_LINUX
+        // F8 moves to the Trash (here a Trash in the test folder).
+        qputenv("XDG_DATA_HOME", (m_dir + QStringLiteral("/data")).toLocal8Bit());
+        QTest::keyClick(view, Qt::Key_Home);
+        QTest::keyClick(view, Qt::Key_Down); // alpha
+        QSignalSpy trashed(&window, &MainWindow::trashFinished);
+        answer(true, &asked);
+        QTest::keyClick(view, Qt::Key_F8);
+        QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, 15s);
+        QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/alpha")));
+        QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/data/Trash/files/alpha")));
+        qunsetenv("XDG_DATA_HOME");
+#endif
     }
 
     void quickSearch()

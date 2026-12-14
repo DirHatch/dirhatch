@@ -13,6 +13,7 @@
 namespace dirhatch::ipc {
 class CopyQuestion;
 class Event;
+class Request;
 class Response;
 } // namespace dirhatch::ipc
 
@@ -22,7 +23,7 @@ class ConnectionManager;
 class CoreCall;
 class CoreClient;
 
-// One copy or move, run by the core. It connects to the servers involved
+// One copy, move, or permanent delete, run by the core. It connects to the servers involved
 // (sharing open connections), keeps them open while it runs, and reports
 // progress. Questions (an existing destination, a failed entry) go to the
 // question handler, which answers them with answer().
@@ -40,6 +41,8 @@ public:
         // Folder to copy into, or the new name for one entry.
         QString dest;
         bool move = false;
+        // Delete names in srcDir for good (dst and move are not used).
+        bool remove = false;
     };
 
     struct Progress
@@ -92,6 +95,7 @@ signals:
 private:
     void connectNext();
     void sendRequest();
+    void run(const ipc::Request &request);
     void onEvent(const ipc::Event &event);
     void onFinished(const ipc::Response &response);
     void finish(State state, const QString &error = {});
