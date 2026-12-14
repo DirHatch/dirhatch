@@ -493,7 +493,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(panel->model()->rowCount(), 6, 15s);
 
 #ifdef Q_OS_LINUX
-        // F8 moves to the Trash (here a Trash in the test folder).
+        // F8 moves to the Trash (here a Trash in the test folder). The data
+        // folder must exist: otherwise Qt cannot tell that it is on the same
+        // disk and tries a Trash at the top of the disk instead.
+        QVERIFY(QDir().mkpath(m_dir + QStringLiteral("/data")));
         qputenv("XDG_DATA_HOME", (m_dir + QStringLiteral("/data")).toLocal8Bit());
         QTest::keyClick(view, Qt::Key_Home);
         QTest::keyClick(view, Qt::Key_Down); // alpha
