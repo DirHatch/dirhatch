@@ -15,9 +15,14 @@
 # and puts a backslash before every character except letters, digits, _, -,
 # and $. So the command must be one line without $. It is
 #
-#   exec /bin/sh -c "`printf '<boot script, encoded>'`" dirhatch
+#   exec /bin/sh -c "`printf '<script, encoded>'`" dirhatch
 #
-# and the boot script (boot.sh, with the hook files after it) does the rest.
+# sudo keeps this command line while the new shell runs, so `ps` shows it to
+# every user. When the target is root and DIR is on a local disk, the script
+# is short: it reads the boot script (boot.sh with the hook files after it)
+# from DIR/bundle.sh, checks its SHA-256, and runs it. Otherwise, for
+# example for another user who cannot read DIR or a home folder on NFS
+# (where root may not read it), the script is the whole boot script.
 
 dir=$1 base_uid=$2 core=$3 program=$4
 [ $# -ge 4 ] || exit 0
@@ -49,11 +54,15 @@ encode() {
     LC_ALL=C awk '{ printf "%s\\n", $0 }'
 }
 
-# boot prints the boot script. $1: s (start the shell $2) or t (start the
-# target user's $SHELL).
-boot() {
+# vars prints the boot script's settings. $1: s (start the shell $2) or t
+# (start the target user's $SHELL).
+vars() {
   printf 'DH_KIND=%s DH_SHELL=%s DH_BASE_UID=%s DH_CORE=%s\n' \
     "$(q "$1")" "$(q "$2")" "$(q "$base_uid")" "$(q "$core")"
+}
+
+# body prints the boot script without its settings.
+body() {
   cat "$dir/boot.sh"
   for f in $files; do
     printf "__dh_put %s <<'__DIRHATCH_EOF__'\n" "$f"
@@ -63,13 +72,62 @@ boot() {
   printf '__dh_start\n'
 }
 
+# sha prints the SHA-256 of its input in hex (Linux, BusyBox, macOS), or
+# nothing.
+sha() {
+  { sha256sum || shasum -a 256; } 2>/dev/null | cut -c1-64
+}
+
+# local_disk: root can read DIR. Network file systems may map root to
+# nobody (NFS root_squash).
+local_disk() {
+  case $(uname -s 2>/dev/null) in Linux) ;; *) return 0 ;; esac
+  fs=$(stat -f -c %T "$dir" 2>/dev/null) || return 1
+  case $fs in
+    nfs* | cifs | smb* | fuse* | 9p | afs | ceph | gluster* | lustre | gpfs | UNKNOWN* | '') return 1 ;;
+  esac
+}
+
+# short prints the short script, or fails.
+short() {
+  [ -n "$to_root" ] && local_disk || return 1
+  bundle=$dir/bundle.sh
+  if [ ! -f "$bundle" ]; then
+    tmp=$dir/.bundle.$$
+    if ! body >"$tmp" 2>/dev/null || ! mv -f "$tmp" "$bundle" 2>/dev/null; then
+      rm -f "$tmp"
+      return 1
+    fi
+  fi
+  sum=$(printf '%s\n' "$(cat "$bundle")" | sha)
+  [ ${#sum} -eq 64 ] || return 1
+  vars "$1" "$2"
+  # The hash is checked on the very text that runs, read once.
+  printf 's=`cat %s 2>/dev/null` && [ "`printf %s "$s" | { sha256sum || shasum -a 256; } 2>/dev/null | cut -c1-64`" = %s ] && eval "$s"\n' \
+    "$(q "$bundle")" "'%s\n'" "$sum"
+  printf "echo 'DirHatch: no panel sync in this shell: its user cannot read the hooks.' >&2\n"
+  printf '[ "$DH_KIND" = s ] && [ -x "$DH_SHELL" ] && exec "$DH_SHELL"\nexec "${SHELL:-/bin/sh}"\n'
+}
+
 # code sets c to the command that runs the boot script.
 code() {
-  data=$(boot "$1" "$2" | encode)
+  data=$(short "$1" "$2" | encode)
+  if [ -z "$data" ]; then
+    data=$({
+      vars "$1" "$2"
+      body
+    } | encode)
+  fi
   [ -n "$data" ] || exit 0
   c=$(printf 'exec /bin/sh -c "`printf %s`" dirhatch' "'$data'")
   # One argument may not be longer than 128 KiB on Linux.
   [ ${#c} -le 60000 ] || exit 0
+}
+
+# root: $1 names root (sudo -u, su USER).
+root() {
+  case $1 in '' | root | '#0') return 0 ;; esac
+  return 1
 }
 
 # su_words sets words to the su arguments that start the boot script, from
@@ -100,6 +158,8 @@ su_words() {
       ;;
   esac
 
+  to_root=
+  root "$user" && to_root=1
   code t ''
   command="$(escape /bin/sh) $(escape -c) $(escape "$c")"
   case $flavor in
@@ -129,7 +189,7 @@ case $program in
     printf 'su %s\n' "$words"
     ;;
   sudo)
-    kept= mode=
+    kept= mode= target=
     while [ $# -gt 0 ]; do
       case $1 in
         --)
@@ -151,11 +211,14 @@ case $program in
               H | E | k | n) ;;
               u | g)
                 # The value is the rest of this word, or the next word.
+                value=$opt
                 if [ -z "$opt" ]; then
                   [ $# -ge 2 ] || exit 0
                   shift
                   kept="$kept $(q "$1")"
+                  value=$1
                 fi
+                [ "$o" = g ] || target=$value
                 opt=
                 ;;
               *) exit 0 ;;
@@ -168,6 +231,8 @@ case $program in
     done
 
     if [ $# -eq 0 ]; then
+      to_root=
+      root "$target" && to_root=1
       case $mode in
         s) code s "${SHELL:-/bin/sh}" ;;
         i) code t '' ;;

@@ -336,6 +336,15 @@ The user types the password only in the terminal; DirHatch never sees it.
   `%` doubled, newlines as `\n`, and every quote, `$`, backslash, and
   backquote as an octal escape. For `su`, which gives the command to the
   target's shell as is, `switch.sh` escapes it the way sudo does.
+- sudo keeps its command line while the root shell runs, and `ps` shows it
+  to every user. So when the target is root and the hooks folder is on a
+  local disk, DATA is short (about 700 bytes): `switch.sh` writes the boot
+  script once to `bundle.sh` in the hooks folder, and DATA reads that file
+  into memory, checks its SHA-256 (given in DATA), and runs that same text.
+  If the check fails, the shell starts without hooks and says why. For
+  other targets (they often cannot read the user's home) and on Linux
+  network file systems (NFS may map root to nobody), DATA is the whole boot
+  script (about 30 KB).
 - `su` adapters: util-linux gets `--session-command` (plain `-c` starts a
   new session without a terminal: no job control, no Ctrl+C), BusyBox
   `-c`, macOS and BSD the user name (`root` if none was typed) and then

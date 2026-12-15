@@ -105,6 +105,8 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 		{"sudo su zsh", "zsh", "zsh", "sudo su", false, ""},
 		{"own sudo function zsh", "zsh", "zsh", "sudo -s", false, ownSudo},
 		{"own sudo function bash", "bash", "bash", "sudo -s", false, ownSudo},
+		// Not root: the whole boot script goes in the command line.
+		{"sudo -u another user", "bash", "zsh", "sudo -u nobody -s", false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,4 +259,83 @@ func scriptsDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// copyScripts writes the hook files to a new folder, like installScripts.
+func copyScripts(t *testing.T) string {
+	t.Helper()
+	files, _, err := IntegrationFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, data := range files {
+		target := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(target), 0o755)
+		if err := os.WriteFile(target, data, ScriptMode(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// fakeShell is a $SHELL that only says it started.
+func fakeShell(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "fakeshell")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho plain-shell-started\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// switchLine returns what switch.sh prints for args, with shell as $SHELL.
+func switchLine(t *testing.T, dir, shell string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("sh", append([]string{filepath.Join(dir, "switch.sh"), dir, "501", ""}, args...)...)
+	cmd.Env = append(os.Environ(), "SHELL="+shell)
+	line, err := cmd.Output()
+	if err != nil || len(line) == 0 {
+		t.Fatalf("switch.sh %v: %q %v", args, line, err)
+	}
+	return string(line)
+}
+
+// runSudoLine runs a `sudo ... -- COMMAND` line from switch.sh without sudo.
+func runSudoLine(t *testing.T, line string) string {
+	t.Helper()
+	run := exec.Command("sh", "-c", `sudo() { while [ "$1" != -- ]; do shift; done; shift; "$@"; }; eval "$1"`,
+		"sh", line)
+	run.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
+	out, _ := run.CombinedOutput()
+	return string(out)
+}
+
+func TestSwitchShortCommandChecksTheBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell only")
+	}
+	dir := copyScripts(t)
+	shell := fakeShell(t)
+	line := switchLine(t, dir, shell, "sudo", "-s")
+	// sudo keeps its command line while the root shell runs: keep it short.
+	if len(line) > 2000 || strings.Contains(line, "__dh_put") {
+		t.Fatalf("command line of %d bytes: %.200q", len(line), line)
+	}
+
+	// Changed after switch.sh read it: the shell starts without the hooks,
+	// and the changed text does not run.
+	bundle := filepath.Join(dir, "bundle.sh")
+	data, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundle, append([]byte("echo changed-text-ran\n"), data...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := runSudoLine(t, line)
+	if strings.Contains(out, "changed-text-ran") || !strings.Contains(out, "plain-shell-started") ||
+		!strings.Contains(out, "no panel sync") {
+		t.Fatalf("output %q", out)
+	}
 }
