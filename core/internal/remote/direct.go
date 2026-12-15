@@ -55,6 +55,9 @@ func directError(format string, args ...any) error {
 func (c *Connection) DirectCopy(ctx context.Context, dst *Connection, o DirectOptions) (transfer.Result, error) {
 	var result transfer.Result
 	from, to := c.Target.Label(), dst.Target.Label()
+	if c.IsLend() || dst.IsLend() {
+		return result, directError("a direct copy is not possible from or to a root panel")
+	}
 	if dst.hostKey == nil {
 		return result, directError("the host key of %s is not known", to)
 	}

@@ -46,6 +46,9 @@ var _ terminal.Shell = (*Shell)(nil)
 // OpenTerminal starts the user's login shell on the server in a
 // pseudo-terminal.
 func (c *Connection) OpenTerminal(ctx context.Context, opts TerminalOptions) (*Shell, error) {
+	if c.IsLend() {
+		return nil, &Error{Code: CodeConnectFailed, Err: errors.New("a root panel has no terminal of its own")}
+	}
 	program := c.loginShell(ctx)
 	scriptsDir := ""
 	if opts.Integration && terminal.SupportsIntegration(program) {

@@ -19,6 +19,15 @@ func main() {
 		fmt.Printf("dirhatch-core %s (build %s)\n", buildinfo.Version, buildinfo.BuildID)
 		return
 	}
+	// A root shell on this computer starts the core as its SFTP server when
+	// the system has none (see lend.sh in the shell integration).
+	if len(os.Args) > 1 && os.Args[1] == "sftp-server" {
+		if err := serveSFTP(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "dirhatch-core sftp-server:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log.Info("core started", "version", buildinfo.Version, "build", buildinfo.BuildID)
