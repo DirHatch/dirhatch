@@ -904,7 +904,19 @@ void MainWindow::updateSyncStatus()
 
     // After sudo -s or su: who runs the terminal's shell now.
     const bool otherUser = m_terminalSession->isRunning() && m_terminalSession->isOtherUser();
-    m_shellUser->setText(otherUser ? tr("Terminal: %1").arg(m_terminalSession->user()) : QString());
+    QString who = tr("Terminal: %1").arg(m_terminalSession->user());
+    QString why;
+    if (otherUser && !m_terminalSession->hasLend()) {
+        // Only a root shell started with sudo -s, sudo -i, or su (with the
+        // hooks) lends its rights; see ADR-0014.
+        who += u' ' + tr("(panels: %1)").arg(m_terminalSession->baseUser());
+        why = m_terminalSession->isRoot()
+                  ? tr("The panels work as root only after sudo -s, sudo -i, sudo su, or su typed "
+                       "in DirHatch's terminal.")
+                  : tr("The panels work as another user only for root.");
+    }
+    m_shellUser->setText(otherUser ? who : QString());
+    m_shellUser->setToolTip(why);
     m_shellUser->setStyleSheet(otherUser && m_terminalSession->isRoot()
                                    ? QStringLiteral("QLabel { background: #c62828; color: white; "
                                                     "font-weight: bold; padding: 1px 6px; }")

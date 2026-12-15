@@ -92,6 +92,10 @@ public:
     // The innermost shell runs as another user than the shell DirHatch
     // started (after sudo -s or su).
     bool isOtherUser() const;
+    // The user of the shell DirHatch started.
+    QString baseUser() const;
+    // A root shell in this terminal lends its rights to the panels.
+    bool hasLend() const { return m_lend != 0; }
 
 signals:
     void runningChanged(bool running);

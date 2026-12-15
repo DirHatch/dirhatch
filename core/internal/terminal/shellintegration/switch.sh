@@ -2,8 +2,7 @@
 #
 # DirHatch shell integration: turns `sudo -s`, `sudo -i`, `sudo su [-]`, and
 # `su [-] [user]` into a command that starts the new user's shell with the
-# DirHatch hooks. The sudo and su wrappers in dirhatch.bash and dirhatch.zsh
-# run it:
+# DirHatch hooks. bin/sudo and bin/su run it (see wrap.sh):
 #
 #   sh switch.sh DIR BASE_UID CORE sudo|su ARGS...
 #
@@ -24,8 +23,8 @@ dir=$1 base_uid=$2 core=$3 program=$4
 [ $# -ge 4 ] || exit 0
 shift 4
 
-files='dirhatch.bash dirhatch.zsh bash-init.sh switch.sh boot.sh lend.sh
-zsh/.zshenv zsh/.zprofile zsh/.zshrc'
+files='dirhatch.bash dirhatch.zsh bash-init.sh switch.sh boot.sh lend.sh wrap.sh
+bin/sudo bin/su zsh/.zshenv zsh/.zprofile zsh/.zshrc'
 for f in $files; do
   [ -r "$dir/$f" ] || exit 0
 done
@@ -127,7 +126,7 @@ su_words() {
 case $program in
   su)
     su_words "$@"
-    printf 'command su %s\n' "$words"
+    printf 'su %s\n' "$words"
     ;;
   sudo)
     kept= mode=
@@ -174,11 +173,11 @@ case $program in
         i) code t '' ;;
         *) exit 0 ;;
       esac
-      printf 'command sudo%s -- /bin/sh -c %s\n' "$kept" "$(q "$c")"
+      printf 'sudo%s -- /bin/sh -c %s\n' "$kept" "$(q "$c")"
     elif [ "$1" = su ] && [ -z "$mode" ]; then
       shift
       su_words "$@"
-      printf 'command sudo%s su %s\n' "$kept" "$words"
+      printf 'sudo%s su %s\n' "$kept" "$words"
     fi
     ;;
 esac

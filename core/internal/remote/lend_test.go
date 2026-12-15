@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -339,5 +341,91 @@ func startRootLend(t *testing.T) (dir, token string, exitShell func()) {
 	return m[1], m[2], func() {
 		shell.Process.Kill()
 		shell.Wait()
+	}
+}
+
+// TestRootLendFromTerminal types `sudo -s` into a shell with the DirHatch
+// hooks, where sudo works without a password (CI), and opens the lend that
+// the root shell offers: the same way as the app.
+func TestRootLendFromTerminal(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("must run as a normal user")
+	}
+	if exec.Command("sudo", "-n", "true").Run() != nil {
+		t.Skip("needs sudo without a password")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("needs bash")
+	}
+	home := t.TempDir()
+	// Like a user's own function that always runs `command sudo`.
+	os.WriteFile(filepath.Join(home, ".bashrc"), []byte(`sudo() { command sudo "$@"; }`+"\n"), 0o644)
+	shell, err := terminal.Start(terminal.Options{
+		Program: bash, Dir: home, Cols: 200, Rows: 40, ShellIntegration: true,
+		Env: append(terminal.Environment("test"), "HOME="+home, "SHELL="+bash),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var out strings.Builder
+	done := make(chan int, 1)
+	go func() {
+		done <- shell.Run(context.Background(), func(b []byte) {
+			mu.Lock()
+			out.Write(b)
+			mu.Unlock()
+		})
+	}()
+	defer func() {
+		shell.Write([]byte("exit\rexit\r"))
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+		}
+	}()
+	waitOut := func(re *regexp.Regexp) []string {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			mu.Lock()
+			text := out.String()
+			mu.Unlock()
+			if m := re.FindStringSubmatch(text); m != nil {
+				return m
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no %v in %q", re, text)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	waitOut(regexp.MustCompile("\x1b\\]133;B\a"))
+	shell.Write([]byte("sudo -s\r"))
+	m := waitOut(regexp.MustCompile("\x1b\\]6973;lend(-failed;[^\a]*|;([^;\a]+);([0-9a-f]+))\a"))
+	if m[2] == "" {
+		t.Skipf("no root panel here: %s", m[1])
+	}
+	lend, err := OpenLocalLend(context.Background(), Lend{Dir: m[2], Token: m[3], BaseUID: uint32(os.Getuid())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lend.Close()
+	rootHome := "/root"
+	if runtime.GOOS == "darwin" {
+		rootHome = "/var/root"
+	}
+	if _, err := lend.FS().ReadDir(rootHome); err != nil {
+		t.Fatalf("root's home through the lend: %v", err)
+	}
+
+	// exit in the root shell ends the lend.
+	shell.Write([]byte("exit\r"))
+	select {
+	case <-lend.lost:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lend did not end with the root shell")
 	}
 }

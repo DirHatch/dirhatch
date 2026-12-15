@@ -90,16 +90,21 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("zsh and bash only")
 	}
+	// The user's own sudo function, like `sudo -s` -> `command sudo -H -s`.
+	const ownSudo = "sudo() { if [ \"$1\" = -s ]; then command sudo -H -s; else command sudo \"$@\"; fi; }\n"
 	cases := []struct {
 		name, outer, inner, command string
 		login                       bool
+		rc                          string
 	}{
-		{"sudo -s zsh", "zsh", "zsh", "sudo -s", false},
-		{"sudo -s bash", "bash", "bash", "sudo -s", false},
-		{"sudo -i bash from zsh", "zsh", "bash", "sudo -i", true},
-		{"sudo -i zsh from bash", "bash", "zsh", "sudo -iu root", true},
-		{"su - bash", "bash", "bash", "su -", true},
-		{"sudo su zsh", "zsh", "zsh", "sudo su", false},
+		{"sudo -s zsh", "zsh", "zsh", "sudo -s", false, ""},
+		{"sudo -s bash", "bash", "bash", "sudo -s", false, ""},
+		{"sudo -i bash from zsh", "zsh", "bash", "sudo -i", true, ""},
+		{"sudo -i zsh from bash", "bash", "zsh", "sudo -iu root", true, ""},
+		{"su - bash", "bash", "bash", "su -", true, ""},
+		{"sudo su zsh", "zsh", "zsh", "sudo su", false, ""},
+		{"own sudo function zsh", "zsh", "zsh", "sudo -s", false, ownSudo},
+		{"own sudo function bash", "bash", "bash", "sudo -s", false, ownSudo},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,7 +134,7 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 				"bin/sudo": fakeSudo, "bin/su": fakeSu,
 				// Profiles count how often they run: once per login.
 				".bash_profile": "echo profile-run\n", ".zprofile": "echo profile-run\n",
-				".bashrc": "echo rc-run\n", ".zshrc": "echo rc-run\n",
+				".bashrc": "echo rc-run\n" + tc.rc, ".zshrc": "echo rc-run\n" + tc.rc,
 			}
 			for name, text := range files {
 				if err := os.WriteFile(filepath.Join(home, name), []byte(text), 0o755); err != nil {
@@ -146,6 +151,10 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 			out.waitFor(t, "\x1b]133;B\a")
 			base := waitForPid(t, out, func(string) bool { return true })
 
+			// Other sudo commands run the real program.
+			s.Write([]byte("sudo echo pass-$((1+1))\r"))
+			out.waitFor(t, "pass-2")
+
 			before := strings.Count(out.String(), "profile-run")
 			s.Write([]byte(tc.command + "\r"))
 			out.waitFor(t, "fake-s")
@@ -159,6 +168,10 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 			out.waitFor(t, osc7(filepath.Join(home, "sub")))
 			s.Write([]byte("echo in-$((20+3))-${__dirhatch_switched:+switched}\r"))
 			out.waitFor(t, "in-23-switched")
+			// The new shell has its own bin/, not the first shell's.
+			baseBin := filepath.Join(filepath.Dir(s.IntegrationScript()), "bin")
+			s.Write([]byte("case :$PATH: in *:" + baseBin + ":*) echo base-bin-$((1+1));; *) echo own-bin-$((2+2));; esac\r"))
+			out.waitFor(t, "own-bin-4")
 
 			s.Write([]byte("exit\r"))
 			waitForPid(t, out, func(p string) bool { return p == base })

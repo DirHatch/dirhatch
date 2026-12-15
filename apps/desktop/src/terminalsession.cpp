@@ -81,6 +81,7 @@ TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget,
                         m_connections->lend(m_destination) != m_lend) {
                         m_lend = 0;
                         m_lendPid = 0;
+                        emit userChanged();
                     }
                 });
     }
@@ -398,6 +399,11 @@ bool TerminalSession::isOtherUser() const
     return m_shells.size() > 1 && m_shells.last().uid != m_shells.first().uid;
 }
 
+QString TerminalSession::baseUser() const
+{
+    return m_shells.isEmpty() ? QString() : m_shells.first().name;
+}
+
 bool TerminalSession::hasShell(qint64 pid) const
 {
     return std::any_of(m_shells.cbegin(), m_shells.cend(),
@@ -469,6 +475,7 @@ void TerminalSession::onLendOffered(const QString &dir, const QString &token)
         m_lend = id;
         m_lendPid = pid;
         m_connections->setLend(m_destination, id, response.connect().label());
+        emit userChanged();
     });
 }
 
@@ -489,6 +496,8 @@ void TerminalSession::endLend()
     m_lendPid = 0;
     if (lend && m_connections && m_connections->lend(m_destination) == lend)
         m_connections->clearLend(m_destination);
+    if (lend)
+        emit userChanged();
 }
 
 void TerminalSession::resetShells()

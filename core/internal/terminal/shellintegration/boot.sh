@@ -21,7 +21,9 @@ __dh_put() {
   cat >"$__dh_dir/$1" || {
     rm -rf "$__dh_dir"
     __dh_dir=
+    return
   }
+  case $1 in bin/*) chmod 700 "$__dh_dir/$1" ;; esac
 }
 
 __dh_start() {

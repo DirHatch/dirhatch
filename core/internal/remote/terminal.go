@@ -150,6 +150,9 @@ func (c *Connection) installScripts() (string, error) {
 			return "", err
 		}
 		_, err = f.Write(data)
+		if err == nil {
+			err = f.Chmod(terminal.ScriptMode(name))
+		}
 		if closeErr := f.Close(); err == nil {
 			err = closeErr
 		}

@@ -16,7 +16,9 @@ typeset -g __dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
 typeset -g __dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
 typeset -g __dirhatch_core=${DIRHATCH_CORE-}
 typeset -g __dirhatch_lent=
-unset DIRHATCH_SWITCH_DIR DIRHATCH_BASE_UID
+unset DIRHATCH_SWITCH_DIR
+# For bin/sudo and bin/su (see wrap.sh).
+export DIRHATCH_BASE_UID=$__dirhatch_base_uid
 
 __dirhatch_urlencode() {
   emulate -L zsh
@@ -47,6 +49,9 @@ __dirhatch_precmd() {
       sh "$__dirhatch_dir/lend.sh" "$$" "$__dirhatch_base_uid" "$__dirhatch_core"
     fi
   fi
+  # `sudo -s` and `su` keep the hooks (see wrap.sh). Before every prompt,
+  # in case the user's setup changed PATH after the hooks were loaded.
+  [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
   # "dirhatch=zle" tells DirHatch it can use the key below to change folder.
   printf '\e]133;A;dirhatch=zle\a'
   # Themes may rebuild the prompt before every command: mark its end again.
@@ -61,26 +66,6 @@ if [[ -n $__dirhatch_switched ]]; then
   __dirhatch_cleanup() { rm -rf -- "$__dirhatch_switched"; }
   add-zsh-hook zshexit __dirhatch_cleanup
 fi
-
-# `sudo -s`, `sudo -i`, `sudo su [-]`, and `su [-] [user]` start the new
-# shell with these hooks, so panel sync keeps working; a root shell also
-# lends its rights to the file panels. switch.sh decides; other commands run
-# as usual, and `command sudo` / `command su` always run the real program.
-# Not if sudo or su is already a function, or DIRHATCH_SUDO_HOOKS=0.
-__dirhatch_switch() {
-  emulate -L zsh
-  local program=$1 cmd
-  shift
-  if [[ -t 0 && -t 1 && ${DIRHATCH_SUDO_HOOKS-} != 0 ]] &&
-    cmd=$(sh "$__dirhatch_dir/switch.sh" "$__dirhatch_dir" "$__dirhatch_base_uid" \
-      "$__dirhatch_core" "$program" "$@" 2>/dev/null) && [[ -n $cmd ]]; then
-    eval "$cmd"
-  else
-    command "$program" "$@"
-  fi
-}
-(( $+functions[sudo] )) || sudo() { __dirhatch_switch sudo "$@"; }
-(( $+functions[su] )) || su() { __dirhatch_switch su "$@"; }
 
 # DirHatch sends ESC [5001~, then the folder percent-encoded, then BEL. The
 # shell changes folder and redraws its prompt; whatever the user has typed

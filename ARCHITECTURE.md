@@ -318,12 +318,17 @@ Decided in ADR-0014. After `sudo -s` the terminal and the panels of that
 location (this computer or one server) work as root, and go back on `exit`.
 The user types the password only in the terminal; DirHatch never sees it.
 
-- The hooks wrap `sudo` and `su` (only if they are not functions already,
-  and not with `DIRHATCH_SUDO_HOOKS=0`). `switch.sh` decides: for
+- Before each prompt the hooks put their `bin/` folder first in `PATH`. It
+  has small `sudo` and `su` programs (`wrap.sh`). A program, not a shell
+  function: users often have their own `sudo` function or alias, and those
+  run `command sudo`, which skips functions but searches `PATH`. The program
+  removes its folder from `PATH` (so the real program, and the root shell,
+  never find it again), runs only on a terminal, and asks `switch.sh`: for
   `sudo -s`, `sudo -i` (with `-u`, `-g`, `-H`, `-E`, `-k`, `-n`, also joined
   like `-iu root`), `sudo su [-] [user]`, and `su [-] [user]` with nothing
-  after them, it prints the real command with `/bin/sh -c CODE` added;
-  anything else runs unchanged, and so does `command sudo`.
+  after them, it runs the real command with `/bin/sh -c CODE` added;
+  anything else runs the real program unchanged. `/usr/bin/sudo` and
+  `DIRHATCH_SUDO_HOOKS=0` skip it.
 - With `-s` and `-i`, sudo backslash-escapes the command for the shell's
   `-c` but leaves `$` alone, and a newline becomes a line continuation. So
   CODE is one line without `$`: `` exec /bin/sh -c "`printf '<DATA>'`" ``.

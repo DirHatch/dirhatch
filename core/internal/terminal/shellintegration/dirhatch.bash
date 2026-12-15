@@ -14,7 +14,9 @@ __dirhatch_dir=${BASH_SOURCE[0]%/*}
 __dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
 __dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
 __dirhatch_core=${DIRHATCH_CORE-}
-unset DIRHATCH_SWITCH_DIR DIRHATCH_BASE_UID
+unset DIRHATCH_SWITCH_DIR
+# For bin/sudo and bin/su (see wrap.sh).
+export DIRHATCH_BASE_UID=$__dirhatch_base_uid
 
 # DirHatch types " cd ..." (with a leading space) when the panel changes
 # folder; keep those commands out of the history.
@@ -57,6 +59,9 @@ __dirhatch_prompt() {
       sh "$__dirhatch_dir/lend.sh" "$$" "$__dirhatch_base_uid" "$__dirhatch_core"
     fi
   fi
+  # `sudo -s` and `su` keep the hooks (see wrap.sh). Before every prompt,
+  # in case the user's setup changed PATH after the hooks were loaded.
+  [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
   printf '\e]133;A\a'
   # Other prompt commands may rebuild the prompt: mark its end again.
   [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'\[\e]133;B\a\]'
@@ -70,29 +75,6 @@ PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }__dirhatch_prompt"
 # user's own setup already uses the EXIT trap.
 if [[ -n $__dirhatch_switched && -z $(trap -p EXIT) ]]; then
   trap 'rm -rf -- "$__dirhatch_switched"' EXIT
-fi
-
-# `sudo -s`, `sudo -i`, `sudo su [-]`, and `su [-] [user]` start the new
-# shell with these hooks, so panel sync keeps working; a root shell also
-# lends its rights to the file panels. switch.sh decides; other commands run
-# as usual, and `command sudo` / `command su` always run the real program.
-# Not if sudo or su is already a function, or DIRHATCH_SUDO_HOOKS=0.
-__dirhatch_switch() {
-  local program=$1 cmd
-  shift
-  if [[ -t 0 && -t 1 && ${DIRHATCH_SUDO_HOOKS-} != 0 ]] &&
-    cmd=$(sh "$__dirhatch_dir/switch.sh" "$__dirhatch_dir" "$__dirhatch_base_uid" \
-      "$__dirhatch_core" "$program" "$@" 2>/dev/null) && [[ -n $cmd ]]; then
-    eval "$cmd"
-  else
-    command "$program" "$@"
-  fi
-}
-if ! declare -F sudo >/dev/null; then
-  sudo() { __dirhatch_switch sudo "$@"; }
-fi
-if ! declare -F su >/dev/null; then
-  su() { __dirhatch_switch su "$@"; }
 fi
 
 # A plain `ssh host` (also with -p port or -l user) opens the server in

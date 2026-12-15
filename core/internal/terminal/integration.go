@@ -134,7 +134,7 @@ func installScripts() (string, error) {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(target, data, 0o644); err != nil {
+		if err := os.WriteFile(target, data, ScriptMode(name)); err != nil {
 			return "", err
 		}
 	}
@@ -149,6 +149,15 @@ func installScripts() (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+// ScriptMode returns the permissions of a hook file: bin/sudo and bin/su
+// are programs that the hooks put first in PATH.
+func ScriptMode(name string) os.FileMode {
+	if strings.HasPrefix(name, "bin/") {
+		return 0o755
+	}
+	return 0o644
 }
 
 // ManualScript returns the script that loads the hooks into a zsh or bash
