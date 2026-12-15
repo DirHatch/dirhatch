@@ -510,6 +510,118 @@ private slots:
 #endif
     }
 
+    void copiesAndRenamesInTheSameFolder()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+        const auto names = [panel] {
+            QStringList list;
+            for (int row = 0; row < panel->model()->rowCount(); ++row)
+                list.append(
+                    panel->model()->index(row, 0).data(DirectoryModel::NameRole).toString());
+            return list;
+        };
+        const auto answer = [this](const QString &text, QString *shown, QString *selected) {
+            QTimer::singleShot(200, this, [text, shown, selected] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *edit = dialog ? dialog->findChild<QLineEdit *>() : nullptr;
+                if (!edit)
+                    return;
+                *shown = edit->text();
+                *selected = edit->selectedText();
+                edit->setText(text);
+                dialog->accept();
+            });
+        };
+
+        // Shift+F5 on notes.txt: a copy with a free name; the extension is
+        // not selected, and the cursor goes to the copy.
+        QTest::keyClick(view, Qt::Key_End);
+        QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
+        QString shown, selected;
+        answer(QStringLiteral("notes copy.txt"), &shown, &selected);
+        QTest::keyClick(view, Qt::Key_F5, Qt::ShiftModifier);
+        QCOMPARE(shown, QStringLiteral("notes (2).txt"));
+        QCOMPARE(selected, QStringLiteral("notes (2)"));
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("notes copy.txt"), 15s);
+        QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/notes.txt")));
+
+        // Shift+F6 renames it.
+        answer(QStringLiteral("renamed.txt"), &shown, &selected);
+        QTest::keyClick(view, Qt::Key_F6, Qt::ShiftModifier);
+        QCOMPARE(shown, QStringLiteral("notes copy.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("renamed.txt"), 15s);
+        QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/notes copy.txt")));
+
+        // Only the case of a folder's name: renamed, not moved into itself
+        // on a disk that ignores case.
+        view->setCurrentIndex(panel->model()->index(names().indexOf(QStringLiteral("alpha")), 0));
+        QVERIFY(window.copyInPlace(true, QStringLiteral("ALPHA")));
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("ALPHA"), 15s);
+        QVERIFY(!names().contains(QStringLiteral("alpha")));
+        QVERIFY(QDir(m_dir + QStringLiteral("/ALPHA")).isEmpty());
+
+        // Not a new name in this folder.
+        for (const char *bad : {"", "ALPHA", "..", ".", "a/b"})
+            QVERIFY2(!window.copyInPlace(false, QLatin1String(bad)), bad);
+    }
+
+    void altOAndAltIOpenInTheOtherPanel()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *left = window.leftPanel();
+        FilePanel *right = window.rightPanel();
+        QTableView *view = left->view();
+        QTRY_VERIFY_WITH_TIMEOUT(left->model()->rowCount() == 7, 15s);
+        int gamma = -1;
+        for (int row = 0; row < left->model()->rowCount(); ++row) {
+            if (left->model()->index(row, 0).data(DirectoryModel::NameRole) == "gamma")
+                gamma = row;
+        }
+        view->setCurrentIndex(left->model()->index(gamma, 0));
+
+        // Alt+O: the folder under the cursor. The keyboard stays here, and
+        // nothing is typed into the command line (Option+O types "ø").
+        QTest::keyClick(view, Qt::Key_O, Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()),
+                                  m_dir + QStringLiteral("/gamma"), 15s);
+        QVERIFY(view->hasFocus());
+        QVERIFY(window.commandLine()->text().isEmpty());
+
+        // Alt+I: this panel's folder.
+        QTest::keyClick(view, Qt::Key_I, Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()), m_dir, 15s);
+
+#ifdef Q_OS_MACOS
+        // What macOS really sends for Option+O: "ø", with the O key's code.
+        QKeyEvent optionO(QEvent::KeyPress, Qt::Key_Ooblique, Qt::AltModifier, 0, 0x1F, 0,
+                          QStringLiteral("ø"));
+        QApplication::sendEvent(view, &optionO);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()),
+                                  m_dir + QStringLiteral("/gamma"), 15s);
+        QVERIFY(window.commandLine()->text().isEmpty());
+        QTest::keyClick(view, Qt::Key_I, Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()), m_dir, 15s);
+#endif
+
+        // Alt+O on a file works like Alt+I; on ".." it opens the parent.
+        right->model()->open(m_dir + QStringLiteral("/gamma"));
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()),
+                                  m_dir + QStringLiteral("/gamma"), 15s);
+        QTest::keyClick(view, Qt::Key_End);
+        QTest::keyClick(view, Qt::Key_O, Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()), m_dir, 15s);
+        QTest::keyClick(view, Qt::Key_Home);
+        QTest::keyClick(view, Qt::Key_O, Qt::AltModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()), canonical(m_root.path()), 15s);
+    }
+
     void quickSearch()
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));

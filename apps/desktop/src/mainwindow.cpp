@@ -138,6 +138,7 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
 
     for (FilePanel *panel : {m_left, m_right}) {
         connect(panel, &FilePanel::copyRequested, this, &MainWindow::startCopy);
+        connect(panel, &FilePanel::copyInPlaceRequested, this, &MainWindow::startCopyInPlace);
         connect(panel, &FilePanel::makeDirRequested, this, &MainWindow::startMakeDir);
         connect(panel, &FilePanel::deleteRequested, this, &MainWindow::startDelete);
     }
@@ -336,10 +337,34 @@ void MainWindow::applyLayout()
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    if (event->type() == QEvent::KeyPress && m_mode == Mode::Panels &&
-        (watched == m_left->view() || watched == m_right->view()))
-        return handleCommandLineKey(static_cast<QKeyEvent *>(event));
+    if (event->type() == QEvent::KeyPress &&
+        (watched == m_left->view() || watched == m_right->view())) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        // Before the command line: Option+O on macOS types a letter.
+        const bool altO = isAltLetter(key, Qt::Key_O);
+        if (altO || isAltLetter(key, Qt::Key_I)) {
+            openInOtherPanel(watched == m_left->view() ? m_left : m_right, altO);
+            return true;
+        }
+        if (m_mode == Mode::Panels)
+            return handleCommandLineKey(key);
+    }
     return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::openInOtherPanel(FilePanel *panel, bool underCursor)
+{
+    FilePanel *other = panel == m_left ? m_right : m_left;
+    DirectoryModel *model = panel->model();
+    QString child;
+    if (underCursor) {
+        const QModelIndex index = panel->view()->currentIndex();
+        if (index.data(DirectoryModel::IsParentRole).toBool())
+            child = QStringLiteral("..");
+        else if (index.data(DirectoryModel::IsDirectoryRole).toBool())
+            child = index.data(DirectoryModel::NameRole).toString();
+    }
+    other->model()->openAt(model->destination(), model->path(), child);
 }
 
 namespace {
@@ -463,6 +488,56 @@ void MainWindow::startCopy(bool move)
     if (!copy(move, dest, direct))
         QMessageBox::warning(this, move ? tr("Move") : tr("Copy"),
                              tr("“%1” is not a folder or server location.").arg(dest));
+}
+
+void MainWindow::startCopyInPlace(bool move)
+{
+    const QString name = m_lastPanel->currentName();
+    if (name.isEmpty())
+        return;
+    const bool folder =
+        m_lastPanel->view()->currentIndex().data(DirectoryModel::IsDirectoryRole).toBool();
+    QString newName = move     ? name
+                      : folder ? name + QStringLiteral(" (2)")
+                               : suggestedCopyName(name);
+    if (!askNewName(this, move, folder, name, &newName) || newName == name)
+        return;
+    if (!copyInPlace(move, newName))
+        QMessageBox::warning(this, move ? tr("Rename") : tr("Copy"),
+                             tr("“%1” is not a new name in this folder. To copy or move to "
+                                "another folder, use F5 or F6.")
+                                 .arg(newName));
+}
+
+CopyJob *MainWindow::copyInPlace(bool move, const QString &newName)
+{
+    FilePanel *panel = m_lastPanel;
+    DirectoryModel *model = panel->model();
+    const QString name = panel->currentName();
+#ifdef Q_OS_WIN
+    const bool badChar = newName.contains(u'/') || (model->isLocal() && newName.contains(u'\\'));
+#else
+    const bool badChar = newName.contains(u'/');
+#endif
+    if (name.isEmpty() || newName.isEmpty() || newName == name || badChar ||
+        newName == QLatin1String(".") || newName == QLatin1String(".."))
+        return nullptr;
+
+    const QString dir = model->path();
+    const QString dest =
+        model->isLocal() ? QDir(dir).filePath(newName)
+                         : dir + (dir.endsWith(u'/') ? QString() : QStringLiteral("/")) + newName;
+    CopyJob *job = startJob(CopyJob::Spec{
+        model->destination(), dir, {name}, model->destination(), dest, move, false, false});
+    // Put the cursor on the new name once it is there.
+    const QString destination = model->destination();
+    connect(job, &CopyJob::finished, panel, [job, panel, destination, dir, newName] {
+        DirectoryModel *m = panel->model();
+        if (job->state() == CopyJob::State::Finished && m->destination() == destination &&
+            m->path() == dir)
+            m->open(dir, {}, newName);
+    });
+    return job;
 }
 
 void MainWindow::startMakeDir()
