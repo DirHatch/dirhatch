@@ -40,6 +40,9 @@ const (
 	PromptKeyboardInteractive
 	// PromptHostKey asks to trust a new host key: answer "yes" to accept.
 	PromptHostKey
+	// PromptForwardAgent asks whether to forward the local SSH agent to a
+	// server whose ForwardAgent is not set in the config: answer "yes".
+	PromptForwardAgent
 )
 
 // Prompt is a question for the user.

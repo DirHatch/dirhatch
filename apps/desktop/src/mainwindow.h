@@ -6,10 +6,13 @@
 #include <QMainWindow>
 #include <QSet>
 
+#include "copyjob.h"
+
 #include <memory>
 
 class QKeyEvent;
 class QSplitter;
+class QThread;
 class QStackedWidget;
 class QTimer;
 class QToolButton;
@@ -42,6 +45,13 @@ class TerminalWidget;
 // in its corner, in the whole window. Ctrl+` moves between the panels and
 // the terminal.
 //
+// F5 copies and F6 moves the marked entries (or the one under the cursor)
+// from the active panel to the other one, after asking for the destination.
+// F7 creates a folder. F8 deletes after asking: local entries go to the
+// Trash, Shift+F8 deletes them for good; servers have no trash.
+// Each copy has a progress window; its Background button hides it, and a
+// button in the status bar shows it again.
+//
 // A plain `ssh host` in the local shell opens the server in the active
 // panel, and the terminal shows DirHatch's shell there. `exit` in a
 // server's shell takes the active panel back to the local disk.
@@ -69,6 +79,24 @@ public:
     void setTerminalFull(bool full);
     QWidget *terminalArea() const { return m_terminalArea; }
 
+    // Copies (or moves) the active panel's selection to dest, as typed in
+    // the copy dialog: a folder, user@host:/path, or a new name. Returns
+    // nullptr if dest is not valid.
+    // With direct, both sides must be servers: see CopyJob::Spec::direct.
+    CopyJob *copy(bool move, const QString &dest, bool direct = false);
+    const QList<CopyJob *> &copyJobs() const { return m_jobs; }
+    // Creates a folder in the active panel: a name, a/b/c, or a full path.
+    void makeDir(const QString &name);
+    // Answers copy questions instead of the dialogs (for tests).
+    void setCopyQuestionHandler(CopyJob::QuestionHandler handler)
+    {
+        m_copyQuestions = std::move(handler);
+    }
+
+signals:
+    // Moving entries to the Trash (F8 on the local disk) has finished.
+    void trashFinished();
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -79,6 +107,16 @@ private:
     void runCommandLine();
     void updatePrompt();
     void openServer(const QString &destination);
+    void startCopy(bool move);
+    // Splits a location typed in a dialog like FilePanel::parseLocation, but
+    // a panel's location as shown (user@host:port) gives that panel's
+    // destination, so its connection is shared.
+    bool parseTypedLocation(const QString &text, QString *destination, QString *path) const;
+    void startMakeDir();
+    void startDelete(bool permanent);
+    void moveToTrash(FilePanel *panel, const QStringList &names);
+    CopyJob *startJob(const CopyJob::Spec &spec);
+    void onCopyFinished(CopyJob *job);
     void onShellExited(TerminalSession *session);
     void updateCoreStatus();
     void toggleTerminalFocus();
@@ -108,6 +146,9 @@ private:
     // goes back to panels mode when the command is done.
     bool m_autoShown = false;
     QTimer *m_runTimer;
+    QList<CopyJob *> m_jobs;
+    QList<QThread *> m_trashThreads;
+    CopyJob::QuestionHandler m_copyQuestions;
     // The panel opening a server for `ssh` in the terminal.
     FilePanel *m_serverPanel = nullptr;
     QHash<QString, TerminalSession *> m_sessions;

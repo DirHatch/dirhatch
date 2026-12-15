@@ -22,6 +22,10 @@ qt_add_library(dirhatch_desktop STATIC
     src/commandline.cpp
     src/commandline.h
     src/connectionmanager.cpp
+    src/copydialogs.cpp
+    src/copydialogs.h
+    src/copyjob.cpp
+    src/copyjob.h
     src/connectionmanager.h
     src/coreclient.cpp
     src/coreclient.h

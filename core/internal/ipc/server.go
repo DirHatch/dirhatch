@@ -17,6 +17,7 @@ import (
 	"github.com/DirHatch/dirhatch/core/internal/ipcpb"
 	"github.com/DirHatch/dirhatch/core/internal/remote"
 	"github.com/DirHatch/dirhatch/core/internal/terminal"
+	"github.com/DirHatch/dirhatch/core/internal/transfer"
 )
 
 // Error codes sent in ipcpb.Error.
@@ -42,6 +43,8 @@ type Server struct {
 	terminals   map[uint64]terminal.Shell
 	connections map[uint64]*remote.Connection
 	prompts     map[promptKey]chan promptAnswer
+	copyAnswers map[promptKey]chan *ipcpb.CopyAnswerRequest
+	copyGates   map[uint64]*transfer.Gate
 	wg          sync.WaitGroup
 
 	// Only used by the read loop goroutine.
@@ -60,6 +63,8 @@ func NewServer(in io.Reader, out io.Writer, log *slog.Logger, buildID, version s
 		terminals:   make(map[uint64]terminal.Shell),
 		connections: make(map[uint64]*remote.Connection),
 		prompts:     make(map[promptKey]chan promptAnswer),
+		copyAnswers: make(map[promptKey]chan *ipcpb.CopyAnswerRequest),
+		copyGates:   make(map[uint64]*transfer.Gate),
 	}
 }
 
@@ -113,6 +118,12 @@ func (s *Server) handleRequest(ctx context.Context, id uint64, req *ipcpb.Reques
 		return
 	case *ipcpb.Request_ConnectAnswer:
 		s.reply(id, s.connectAnswer(body.ConnectAnswer))
+		return
+	case *ipcpb.Request_CopyAnswer:
+		s.reply(id, s.copyAnswerRequest(body.CopyAnswer))
+		return
+	case *ipcpb.Request_CopyPause:
+		s.reply(id, s.copyPause(body.CopyPause))
 		return
 	}
 
@@ -170,6 +181,12 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 		return listSSHHosts()
 	case *ipcpb.Request_TerminalOpen:
 		return s.terminalOpen(ctx, id, body.TerminalOpen, emit)
+	case *ipcpb.Request_Copy:
+		return s.copyFiles(ctx, id, body.Copy, emit)
+	case *ipcpb.Request_DeleteFiles:
+		return s.deleteFiles(ctx, id, body.DeleteFiles, emit)
+	case *ipcpb.Request_MakeDir:
+		return s.makeDir(body.MakeDir)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}

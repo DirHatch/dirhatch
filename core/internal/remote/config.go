@@ -14,9 +14,11 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	sshconfig "github.com/kevinburke/ssh_config"
@@ -38,6 +40,9 @@ type Target struct {
 	// one at ForwardAgentSocket, or else the login agent.
 	ForwardAgent       bool
 	ForwardAgentSocket string
+	// ForwardAgentSet: the config says something about ForwardAgent for
+	// this host (otherwise the user may be asked).
+	ForwardAgentSet bool
 	// ProxyJump lists the jump hosts, first one first.
 	ProxyJump []string
 
@@ -69,6 +74,9 @@ func (t Target) Label() string {
 type Config struct {
 	home     string
 	settings *sshconfig.UserSettings
+
+	decodeOnce sync.Once
+	decoded    []*sshconfig.Config // the user's and the system's file
 }
 
 // NewConfig uses the config of the user whose home folder is home.
@@ -78,12 +86,45 @@ func NewConfig(home string) *Config {
 	return &Config{home: home, settings: settings}
 }
 
+// isSet reports whether a config file sets key for alias (settings report
+// defaults for keys that are not set).
+func (c *Config) isSet(alias, key string) bool {
+	c.decodeOnce.Do(func() {
+		for _, file := range []string{filepath.Join(c.home, ".ssh", "config"), systemConfigFile()} {
+			f, err := os.Open(file)
+			if err != nil {
+				continue
+			}
+			if cfg, err := sshconfig.Decode(f); err == nil {
+				c.decoded = append(c.decoded, cfg)
+			}
+			f.Close()
+		}
+	})
+	for _, cfg := range c.decoded {
+		if v, err := cfg.Get(alias, key); err == nil && v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func systemConfigFile() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("ProgramData"), "ssh", "ssh_config")
+	}
+	return "/etc/ssh/ssh_config"
+}
+
 // Destination is what the user typed, split into parts.
 type Destination struct {
 	User string
 	Host string
 	Port int // 0 if not given
 	Path string
+	// ForwardAgent is the user's answer for a server whose ForwardAgent is
+	// not in the config: "yes", "no", or "" to ask after connecting.
+	ForwardAgent string
 }
 
 // ParseDestination understands "host", "user@host", "user@host:port",
@@ -200,6 +241,7 @@ func (c *Config) Resolve(d Destination) (Target, error) {
 		}
 	}
 
+	t.ForwardAgentSet = c.isSet(alias, "ForwardAgent")
 	switch a := get("ForwardAgent"); {
 	case a == "" || strings.EqualFold(a, "no"):
 	case strings.EqualFold(a, "yes"):

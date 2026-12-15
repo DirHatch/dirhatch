@@ -37,6 +37,12 @@ func (s *Server) connect(ctx context.Context, id uint64, req *ipcpb.ConnectReque
 	if err != nil {
 		return errorResponse(remote.CodeConnectFailed, err.Error())
 	}
+	switch req.GetForwardAgent() {
+	case ipcpb.ConnectRequest_FORWARD_AGENT_YES:
+		dest.ForwardAgent = "yes"
+	case ipcpb.ConnectRequest_FORWARD_AGENT_NO:
+		dest.ForwardAgent = "no"
+	}
 
 	var nextPrompt uint32
 	prompter := func(ctx context.Context, p remote.Prompt) (string, error) {
@@ -160,6 +166,8 @@ func promptKind(k remote.PromptKind) ipcpb.ConnectPrompt_Kind {
 		return ipcpb.ConnectPrompt_KIND_KEYBOARD_INTERACTIVE
 	case remote.PromptHostKey:
 		return ipcpb.ConnectPrompt_KIND_HOST_KEY
+	case remote.PromptForwardAgent:
+		return ipcpb.ConnectPrompt_KIND_FORWARD_AGENT
 	default:
 		return ipcpb.ConnectPrompt_KIND_UNSPECIFIED
 	}

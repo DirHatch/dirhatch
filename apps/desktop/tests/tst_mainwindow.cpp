@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "commandline.h"
+#include "copydialogs.h"
+#include "copyjob.h"
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "filepanel.h"
@@ -9,15 +11,24 @@
 #include "terminalsession.h"
 #include "terminalwidget.h"
 
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSignalSpy>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 using dirhatch::CommandLine;
+using dirhatch::CopyJob;
 using dirhatch::CoreClient;
 using dirhatch::DirectoryModel;
 using dirhatch::FilePanel;
@@ -275,6 +286,228 @@ private slots:
         QCOMPARE(window.commandLine()->cursorPosition(), 2);
         QCOMPARE(view->currentIndex().row(), 1);
         QTest::keyClick(view, Qt::Key_Escape);
+    }
+
+    void marksEntries()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        DirectoryModel *model = panel->model();
+        QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() == 7, 15s);
+        // .., alpha, bet2, Beta, gamma, two words, notes.txt
+
+        // Without marks, the entry under the cursor; ".." is never marked.
+        QTest::keyClick(view, Qt::Key_Home);
+        QVERIFY(panel->selectedNames().isEmpty());
+        QTest::keyClick(view, Qt::Key_Insert);
+        QCOMPARE(model->markedCount(), 0);
+        QCOMPARE(view->currentIndex().row(), 1);
+        QCOMPARE(panel->selectedNames(), QStringList{"alpha"});
+
+        // Insert and Space mark and move down; Shift+arrows too.
+        QTest::keyClick(view, Qt::Key_Insert);
+        QTest::keyClick(view, Qt::Key_Space);
+        QCOMPARE(view->currentIndex().row(), 3);
+        QVERIFY(window.commandLine()->text().isEmpty());
+        QTest::keyClick(view, Qt::Key_End);
+        QTest::keyClick(view, Qt::Key_Up, Qt::ShiftModifier);
+        QCOMPARE(view->currentIndex().row(), 5);
+        QCOMPARE(panel->selectedNames(), (QStringList{"alpha", "bet2", "notes.txt"}));
+        QVERIFY(model->data(model->index(6, 0), DirectoryModel::MarkedRole).toBool());
+
+        // Again unmarks.
+        QTest::keyClick(view, Qt::Key_Down);
+        QTest::keyClick(view, Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(model->markedCount(), 2);
+
+        // The mouse: Ctrl/Cmd+click toggles one, Shift+click marks a range.
+        const auto click = [&](int row, Qt::KeyboardModifiers mods) {
+            QTest::mouseClick(view->viewport(), Qt::LeftButton, mods,
+                              view->visualRect(model->index(row, 0)).center());
+        };
+        click(1, Qt::ControlModifier);
+        QCOMPARE(panel->selectedNames(), QStringList{"bet2"});
+        QCOMPARE(view->currentIndex().row(), 1);
+        click(4, Qt::ShiftModifier);
+        QCOMPARE(panel->selectedNames(), (QStringList{"alpha", "bet2", "Beta", "gamma"}));
+
+        // Opening a folder clears the marks.
+        model->reload();
+        QTRY_COMPARE_WITH_TIMEOUT(model->state(), DirectoryModel::State::Loaded, 15s);
+        QCOMPARE(model->markedCount(), 0);
+    }
+
+    void copiesAndMovesToTheOtherPanel()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        const QString target = m_dir + QStringLiteral("/target");
+        QVERIFY(QDir().mkpath(target));
+        QFile old(target + QStringLiteral("/notes.txt"));
+        QVERIFY(old.open(QIODevice::WriteOnly) && old.write("old") == 3);
+        old.close();
+        FilePanel *left = window.leftPanel();
+        FilePanel *right = window.rightPanel();
+        right->model()->open(target);
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
+        left->refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(left->model()->rowCount() == 8, 15s);
+        QTableView *view = left->view();
+        view->setFocus();
+
+        // F5 asks for the destination: the other panel's folder.
+        QString suggested;
+        bool directShown = true;
+        QTimer::singleShot(200, this, [&] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                if (auto *edit = dialog->findChild<QLineEdit *>())
+                    suggested = edit->text();
+                // Only for copies between two servers.
+                directShown = dialog->findChild<QCheckBox *>()->isVisible();
+                dialog->reject();
+            }
+        });
+        QTest::keyClick(view, Qt::Key_End);
+        QTest::keyClick(view, Qt::Key_F5);
+        QCOMPARE(QDir::fromNativeSeparators(suggested), target);
+        QVERIFY(!directShown);
+        QVERIFY(window.copyJobs().isEmpty());
+
+        // Copy two marked entries; notes.txt exists there.
+        QList<dirhatch::ipc::CopyQuestion> asked;
+        window.setCopyQuestionHandler([&](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
+            asked.append(q);
+            job->answer(q.questionId(), CopyJob::Action::Overwrite);
+        });
+        QTest::keyClick(view, Qt::Key_Insert, {}, 50);
+        QTest::keyClick(view, Qt::Key_Home);
+        QTest::keyClick(view, Qt::Key_Down);
+        QTest::keyClick(view, Qt::Key_Insert);
+        CopyJob *job = window.copy(false, QDir::toNativeSeparators(target));
+        QVERIFY(job);
+        // Local copies show no method.
+        QVERIFY(dirhatch::CopyProgressDialog::method(job).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(QDir::fromNativeSeparators(asked.first().dst()),
+                 target + QStringLiteral("/notes.txt"));
+        QFile copied(target + QStringLiteral("/notes.txt"));
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), QByteArray());
+        QVERIFY(QFileInfo(target + QStringLiteral("/alpha")).isDir());
+        // The other panel shows the result; the source marks are gone.
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 3, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(left->model()->markedCount(), 0, 15s);
+
+        // Move: renamed, gone from the source.
+        QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
+        QTest::keyClicks(left->searchField(), QStringLiteral("gam"));
+        QTest::keyClick(left->searchField(), Qt::Key_Return);
+        QVERIFY(window.copy(true, QStringLiteral("target")));
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QVERIFY(QFileInfo(target + QStringLiteral("/gamma")).isDir());
+        QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/gamma")));
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 4, 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(left->model()->rowCount() == 7, 15s);
+
+        // Errors are reported: copying a folder into itself.
+        QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
+        QTest::keyClicks(left->searchField(), QStringLiteral("target"));
+        QTest::keyClick(left->searchField(), Qt::Key_Return);
+        job = window.copy(false, QStringLiteral("target/inside"));
+        QVERIFY(job);
+        // The window deletes the job when it is done.
+        CopyJob::State state = CopyJob::State::Running;
+        QString error;
+        connect(job, &CopyJob::finished, this, [&, job] {
+            state = job->state();
+            error = job->errorString();
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(state != CopyJob::State::Running, 15s);
+        QCOMPARE(state, CopyJob::State::Failed);
+        QVERIFY2(error.contains(QStringLiteral("into itself")), qPrintable(error));
+    }
+
+    void makesFoldersAndDeletes()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+
+        // F7: nested folders; the cursor lands on the new one.
+        QTimer::singleShot(200, this, [] {
+            if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                dialog->setTextValue(QStringLiteral("made/inner"));
+                dialog->accept();
+            }
+        });
+        QTest::keyClick(view, Qt::Key_F7);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(m_dir + QStringLiteral("/made/inner")).isDir(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("made"), 15s);
+
+        // An existing name is reported.
+        window.makeDir(QStringLiteral("made"));
+        QMessageBox *box = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((box = window.findChild<QMessageBox *>()) && box->isVisible(),
+                                 15s);
+        QVERIFY2(box->text().contains(QStringLiteral("already exists")), qPrintable(box->text()));
+        box->close();
+
+        // F8 asks first; Esc cancels and keeps everything, Enter deletes.
+        const auto answer = [this](bool accept, QString *text) {
+            QTimer::singleShot(200, this, [accept, text] {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    *text = box->text() + u' ' + box->informativeText();
+                    if (accept)
+                        QTest::keyClick(box, Qt::Key_Return);
+                    else
+                        QTest::keyClick(box, Qt::Key_Escape);
+                }
+            });
+        };
+        QString asked;
+        answer(false, &asked);
+        QTest::keyClick(view, Qt::Key_F8);
+        QVERIFY2(asked.contains(QStringLiteral("Trash")) ||
+                     asked.contains(QStringLiteral("Recycle")),
+                 qPrintable(asked));
+        QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/made")));
+
+        // Shift+F8 deletes marked entries for good, folders included.
+        QTest::keyClick(view, Qt::Key_Insert); // made
+        QTest::keyClick(view, Qt::Key_End);
+        QTest::keyClick(view, Qt::Key_Insert); // notes.txt
+        answer(true, &asked);
+        QTest::keyClick(view, Qt::Key_F8, Qt::ShiftModifier);
+        QVERIFY2(asked.contains(QStringLiteral("cannot be undone")), qPrintable(asked));
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(m_dir + QStringLiteral("/made")), 15s);
+        QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/notes.txt")));
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->rowCount(), 6, 15s);
+
+#ifdef Q_OS_LINUX
+        // F8 moves to the Trash (here a Trash in the test folder). The data
+        // folder must exist: otherwise Qt cannot tell that it is on the same
+        // disk and tries a Trash at the top of the disk instead.
+        QVERIFY(QDir().mkpath(m_dir + QStringLiteral("/data")));
+        qputenv("XDG_DATA_HOME", (m_dir + QStringLiteral("/data")).toLocal8Bit());
+        QTest::keyClick(view, Qt::Key_Home);
+        QTest::keyClick(view, Qt::Key_Down); // alpha
+        QSignalSpy trashed(&window, &MainWindow::trashFinished);
+        answer(true, &asked);
+        QTest::keyClick(view, Qt::Key_F8);
+        QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, 15s);
+        QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/alpha")));
+        QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/data/Trash/files/alpha")));
+        qunsetenv("XDG_DATA_HOME");
+#endif
     }
 
     void quickSearch()

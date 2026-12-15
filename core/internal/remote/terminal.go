@@ -265,6 +265,20 @@ func (c *Connection) forwardAgent(session *ssh.Session) {
 	if !c.Target.ForwardAgent {
 		return
 	}
+	// A server may refuse; the shell then works without the agent.
+	_ = c.requestAgent(session)
+}
+
+// requestAgent forwards the local agent to session, whatever ForwardAgent
+// says. OpenSSH's sshd accepts this only once per connection (later
+// requests are denied) and then gives every new session SSH_AUTH_SOCK, so
+// it is asked only once.
+func (c *Connection) requestAgent(session *ssh.Session) error {
+	c.agentMu.Lock()
+	defer c.agentMu.Unlock()
+	if c.agentForwarded {
+		return nil
+	}
 	c.agentOnce.Do(func() {
 		channels := c.client.HandleChannelOpen(agentChannelType)
 		if channels == nil {
@@ -276,18 +290,27 @@ func (c *Connection) forwardAgent(session *ssh.Session) {
 			}
 		}()
 	})
-	// A server may refuse; the shell then works without the agent.
-	_ = agent.RequestAgentForwarding(session)
+	if err := agent.RequestAgentForwarding(session); err != nil {
+		return err
+	}
+	c.agentForwarded = true
+	return nil
+}
+
+// agentAddress is the local agent that forwarding uses ("" means
+// SSH_AUTH_SOCK, "none" means none).
+func (c *Connection) agentAddress() string {
+	address := c.Target.ForwardAgentSocket
+	if address == "" && c.Target.IdentityAgent != "none" {
+		address = c.Target.IdentityAgent
+	}
+	return address
 }
 
 const agentChannelType = "auth-agent@openssh.com"
 
 func (c *Connection) serveAgentChannel(nch ssh.NewChannel) {
-	address := c.Target.ForwardAgentSocket
-	if address == "" && c.Target.IdentityAgent != "none" {
-		address = c.Target.IdentityAgent
-	}
-	conn := dialAgent(address)
+	conn := dialAgent(c.agentAddress())
 	if conn == nil {
 		nch.Reject(ssh.ConnectionFailed, "no SSH agent")
 		return

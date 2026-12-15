@@ -107,6 +107,104 @@ Ctrl+O switches between two modes (`MainWindow`):
   panels and the terminal; moving to the panels from a full-window terminal
   shows them again. Panel sync works both ways, as described below.
 
+## Copying, moving, new folders, deleting
+
+F5 copies and F6 moves to the other panel: the marked entries, or the one
+under the cursor. A dialog shows the destination (the other panel's
+folder), which can be edited: another folder, `user@host:/path`, or a new
+name for one entry. A relative path is relative to the source folder.
+
+- Marking: Insert or Space marks the entry under the cursor and moves down;
+  Shift+Down and Shift+Up toggle and move. Ctrl+click (Cmd+click on macOS)
+  marks one entry, Shift+click a range. Marked names are bold and in the
+  link color; the status line shows how many and their size. Opening a
+  folder clears the marks.
+- The app sends one `copy` request (`CopyJob`), with a connection ID for
+  each side (0 for the local disk), so any pair works: local to server,
+  server to local, server to server, and on one side. The job retains the
+  connections while it runs. A location typed as a panel shows it
+  (`user@host:port/path`) uses that panel's connection.
+- The core (`core/internal/transfer`, over `core/internal/vfs`) first
+  counts what to copy, then copies. `copy_progress` events (at most ten a
+  second) carry totals, bytes and files done, and the current file; the
+  progress window computes the speed over the last three seconds and the
+  time left.
+- Each file is written to a hidden temporary file next to the target and
+  renamed into place at the end, so a cancelled or failed copy never leaves
+  a half-written file, and an overwritten file stays intact until the new
+  one is complete. Permissions and modification times are kept (folders
+  get theirs after their entries are copied); symbolic links are copied as
+  links.
+- Files on servers are read with SFTP `WriteTo` and written with
+  `ReadFromWithConcurrency`, so many requests are in flight at once.
+- A move on one location renames each entry; that fails across disks, and
+  an existing folder at the target is merged, so those entries are copied
+  and then removed. A source folder is only removed if everything in it
+  was moved.
+- `copy_question` events ask about an existing file (Overwrite, Overwrite
+  if Newer, Skip, Rename, optionally for all remaining files) or a failed
+  entry (Retry, Skip, Skip all); answers are `copy_answer` requests. A lost
+  connection ends the copy instead of asking.
+- `copy_pause` pauses and resumes; cancelling the request stops the copy.
+- The progress window's Background button hides it; a button in the status
+  bar shows each running copy and brings its window back. Several copies
+  can run at once. When a copy ends, panels showing either side reload,
+  keeping their cursor, and the keyboard goes back to the panel.
+- Copying a folder into itself, or a file onto itself, is refused before
+  anything is copied.
+
+### Direct copies between servers
+
+Normally a copy between two servers passes through this computer: the core
+reads from one over SFTP and writes to the other (in memory; nothing is
+stored locally). When both sides are different servers, the copy dialog
+offers "Copy directly between the servers" (remembered for next time).
+Then `copy` has `direct` set and the core (`core/internal/remote/direct.go`)
+runs the copy on the source server:
+
+- rsync if the source server has rsync 3.1 or newer (for
+  `--info=progress2`) and the destination has rsync; otherwise scp.
+  `copy_progress` says which (`method`), and the progress window's title
+  and status bar button show it; copies through this computer show
+  "SFTP" (and "through this computer" between two servers).
+- The source server logs in to the destination with the local SSH agent,
+  forwarded for this command only (the copy fails with an explanation if
+  there is no agent). It checks the destination's host key against the key
+  DirHatch verified: a temporary `known_hosts` file under
+  `~/.cache/dirhatch/direct-*` on the source server, removed afterwards;
+  the server's own `~/.ssh` is not touched. `BatchMode=yes`: it never asks
+  for a password.
+- The command runs in a pseudo-terminal, so cancelling hangs it up (rsync
+  removes its temporary file; scp may leave a partial file). DirHatch
+  reads rsync's `progress2` and file names, or scp's progress meter.
+- Existing entries are asked about once, before starting: Overwrite,
+  Overwrite if Newer (`--update`), Skip Existing (`--ignore-existing`);
+  with scp only Overwrite. There is no Rename and no pausing.
+- A move uses `--remove-source-files` and then removes the empty source
+  folders (scp: removed over SFTP after the copy succeeded).
+- If it cannot run (a jump host in front of the destination, no rsync or
+  scp, the destination refuses the login, it cannot be reached), the copy
+  stops with code `direct_failed` and a message saying why; it does not
+  quietly copy through this computer instead.
+
+### New folders and deleting
+
+- F7 asks for a name and sends `make_dir` with the full path; `a/b/c`
+  creates the missing parents. An existing name is an error ("exists").
+  The cursor moves to the new folder (the first one of `a/b/c`).
+- F8 asks first (Enter deletes, Esc cancels; the box is Qt's own, because
+  the native macOS alert never gives Enter to a destructive button), then:
+  - Local entries go to the Trash (Recycle Bin on Windows). The app does
+    this itself with `QFile::moveToTrash`, which uses each system's own
+    trash (on macOS, Finder's Put Back works); the core has no portable
+    way to do it. It runs on a worker thread so a slow disk cannot freeze
+    the window.
+  - Shift+F8, and anything on a server (servers have no trash), deletes
+    for good with a `delete_files` request. It works like a copy: counting
+    first, `copy_progress` events, the progress window, Retry/Skip/Skip
+    all for entries that fail, pausing, and cancelling. Links are removed,
+    not followed; a folder stays if something in it could not be deleted.
+
 ## Servers (SSH and SFTP)
 
 A panel can show a folder on a server. The core connects with a pure-Go SSH
@@ -235,7 +333,17 @@ keeps running in the background while the other location is shown.
   the next visit starts a new shell.
 - With `ForwardAgent` on, programs in the shell can use the local SSH agent:
   each agent connection the server opens gets its own connection to the
-  local agent, as with OpenSSH.
+  local agent, as with OpenSSH. OpenSSH's sshd accepts the forwarding
+  request only once per connection and gives every later session
+  `SSH_AUTH_SOCK` by itself, so DirHatch asks only once per connection
+  (the test server behaves the same way).
+- If `~/.ssh/config` says nothing about `ForwardAgent` for a server (no
+  matching `Host` block sets it, `Host *` included) and a local agent is
+  running, the core asks after logging in (`KIND_FORWARD_AGENT`). The
+  dialog's "Remember for this server" (on by default) keeps the answer in
+  DirHatch's settings, never in `~/.ssh/config`; it is sent with later
+  `connect` requests. Panel > Forget SSH Agent Forwarding Answers clears
+  them. The config always wins over a remembered answer.
 - `ssh` in the local terminal: a plain `ssh host` (also with `-p port`,
   `-l user`, or `ssh://user@host:port`) does not run ssh. The hooks define an
   `ssh` function (only in DirHatch's local shells, marked by `DIRHATCH_SSH`,
@@ -255,6 +363,8 @@ keeps running in the background while the other location is shown.
 | `core/internal/localfs/` | Reading folders on the local disk |
 | `core/internal/terminal/` | Running a shell in a pseudo-terminal |
 | `core/internal/remote/` | SSH connections and SFTP folders |
+| `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
+| `core/internal/transfer/` | Copying and moving between any two locations |
 | `core/internal/testsshd/` | Test SSH server (not shipped) |
 | `third_party/` | Copies of small libraries with their licenses (libvterm) |
 | `proto/` | Protobuf schemas shared by C++ and Go |

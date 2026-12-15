@@ -28,6 +28,12 @@ type Connection struct {
 	closeOnce sync.Once
 	lost      chan struct{} // closed when the connection ends
 	agentOnce sync.Once
+	// agentMu guards agentForwarded: sshd forwards the agent once per
+	// connection, and every later session gets SSH_AUTH_SOCK by itself.
+	agentMu        sync.Mutex
+	agentForwarded bool
+	// hostKey is the server's key, as checked when connecting.
+	hostKey ssh.PublicKey
 }
 
 // SFTP returns the SFTP client.
@@ -82,7 +88,7 @@ func Connect(ctx context.Context, cfg *Config, dest Destination, prompt Prompter
 			closeHops()
 			return nil, &Error{Code: CodeConnectFailed, Err: err}
 		}
-		client, err := dialHop(ctx, previous, jt, prompt)
+		client, _, err := dialHop(ctx, previous, jt, prompt)
 		if err != nil {
 			closeHops()
 			return nil, err
@@ -91,7 +97,7 @@ func Connect(ctx context.Context, cfg *Config, dest Destination, prompt Prompter
 		previous = client
 	}
 
-	client, err := dialHop(ctx, previous, target, prompt)
+	client, hostKey, err := dialHop(ctx, previous, target, prompt)
 	if err != nil {
 		closeHops()
 		return nil, err
@@ -108,22 +114,57 @@ func Connect(ctx context.Context, cfg *Config, dest Destination, prompt Prompter
 	}
 
 	c := &Connection{Target: target, Home: home, client: client, sftp: sftpClient, hops: hops,
-		lost: make(chan struct{})}
+		lost: make(chan struct{}), hostKey: hostKey}
 	go func() {
 		client.Wait()
 		close(c.lost)
 		c.Close()
 	}()
 	go c.keepAlive(target.ServerAliveInterval)
+	c.decideForwardAgent(ctx, dest.ForwardAgent, prompt)
 	return c, nil
 }
 
-// dialHop connects to target directly or, if via is set, through it.
-func dialHop(ctx context.Context, via *ssh.Client, target Target, prompt Prompter) (*ssh.Client, error) {
+// decideForwardAgent asks the user whether to forward the agent to a server
+// whose ForwardAgent is not in the config, unless answer already says.
+// Only when a local agent is running: otherwise there is nothing to forward.
+func (c *Connection) decideForwardAgent(ctx context.Context, answer string, prompt Prompter) {
+	if c.Target.ForwardAgentSet {
+		return
+	}
+	switch answer {
+	case "yes":
+		c.Target.ForwardAgent = true
+		return
+	case "no":
+		return
+	}
+	if c.Target.IdentityAgent == "none" && c.Target.ForwardAgentSocket == "" {
+		return
+	}
+	agentConn := dialAgent(c.agentAddress())
+	if agentConn == nil {
+		return
+	}
+	agentConn.Close()
+	reply, err := prompt(ctx, Prompt{
+		Kind: PromptForwardAgent,
+		Host: c.Target.Label(),
+		Message: fmt.Sprintf("Forward your SSH agent to %s?\n\nPrograms on the server (and its "+
+			"administrators) can then use your SSH keys while DirHatch is connected, for example "+
+			"for git or ssh in the server's terminal.", c.Target.Label()),
+	})
+	c.Target.ForwardAgent = err == nil && reply == "yes"
+}
+
+// dialHop connects to target directly or, if via is set, through it. It
+// returns the server's host key too.
+func dialHop(ctx context.Context, via *ssh.Client, target Target, prompt Prompter) (*ssh.Client, ssh.PublicKey, error) {
 	address := target.Address()
 
 	var conn net.Conn
 	var err error
+	var hostKey ssh.PublicKey
 	dialCtx, cancel := context.WithTimeout(ctx, target.ConnectTimeout)
 	defer cancel()
 	if via == nil {
@@ -134,22 +175,28 @@ func dialHop(ctx context.Context, via *ssh.Client, target Target, prompt Prompte
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ErrCancelled
+			return nil, nil, ErrCancelled
 		}
-		return nil, &Error{Code: CodeConnectFailed, Err: fmt.Errorf("connecting to %s: %w", address, err)}
+		return nil, nil, &Error{Code: CodeConnectFailed, Err: fmt.Errorf("connecting to %s: %w", address, err)}
 	}
 
 	checker, err := newHostKeyChecker(ctx, target, prompt)
 	if err != nil {
 		conn.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	methods, closeAgent := authMethods(ctx, target, prompt)
 	defer closeAgent()
 	config := &ssh.ClientConfig{
-		User:              target.User,
-		Auth:              methods,
-		HostKeyCallback:   checker.check,
+		User: target.User,
+		Auth: methods,
+		HostKeyCallback: func(address string, remote net.Addr, key ssh.PublicKey) error {
+			err := checker.check(address, remote, key)
+			if err == nil {
+				hostKey = key
+			}
+			return err
+		},
 		HostKeyAlgorithms: checker.algorithms(address),
 	}
 
@@ -172,15 +219,15 @@ func dialHop(ctx context.Context, via *ssh.Client, target Target, prompt Prompte
 	case r := <-done:
 		if r.err != nil {
 			conn.Close()
-			return nil, handshakeError(ctx, target, r.err)
+			return nil, nil, handshakeError(ctx, target, r.err)
 		}
-		return r.client, nil
+		return r.client, hostKey, nil
 	case <-ctx.Done():
 		conn.Close()
 		if r := <-done; r.client != nil {
 			r.client.Close()
 		}
-		return nil, ErrCancelled
+		return nil, nil, ErrCancelled
 	}
 }
 

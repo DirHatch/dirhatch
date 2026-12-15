@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package remote
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"time"
+
+	"github.com/pkg/sftp"
+
+	"github.com/DirHatch/dirhatch/core/internal/vfs"
+)
+
+// FS returns the server's files for file operations.
+func (c *Connection) FS() vfs.FS { return sftpFS{c} }
+
+type sftpFS struct{ c *Connection }
+
+var _ vfs.FS = sftpFS{}
+
+func (sftpFS) Join(elem ...string) string { return path.Join(elem...) }
+func (sftpFS) Dir(p string) string        { return path.Dir(p) }
+func (sftpFS) Base(p string) string       { return path.Base(p) }
+
+func (f sftpFS) Stat(p string) (fs.FileInfo, error)  { return f.c.sftp.Stat(p) }
+func (f sftpFS) Lstat(p string) (fs.FileInfo, error) { return f.c.sftp.Lstat(p) }
+
+func (f sftpFS) ReadDir(p string) ([]fs.FileInfo, error) { return f.c.sftp.ReadDir(p) }
+
+func (f sftpFS) Open(p string) (io.ReadCloser, error) {
+	file, err := f.c.sftp.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	return remoteReader{file}, nil
+}
+
+func (f sftpFS) Create(p string, perm fs.FileMode) (io.WriteCloser, error) {
+	file, err := f.c.sftp.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return nil, err
+	}
+	// The server applies its umask; the mode is set again after copying.
+	file.Chmod(perm)
+	return remoteWriter{file}, nil
+}
+
+func (f sftpFS) Mkdir(p string, perm fs.FileMode) error {
+	if err := f.c.sftp.Mkdir(p); err != nil {
+		return err
+	}
+	return f.c.sftp.Chmod(p, perm)
+}
+
+func (f sftpFS) Readlink(p string) (string, error)       { return f.c.sftp.ReadLink(p) }
+func (f sftpFS) Symlink(target, p string) error          { return f.c.sftp.Symlink(target, p) }
+func (f sftpFS) Chmod(p string, mode fs.FileMode) error  { return f.c.sftp.Chmod(p, mode) }
+func (f sftpFS) Chtimes(p string, mtime time.Time) error { return f.c.sftp.Chtimes(p, mtime, mtime) }
+func (f sftpFS) Remove(p string) error                   { return f.c.sftp.Remove(p) }
+
+func (f sftpFS) Rename(oldpath, newpath string) error {
+	err := f.c.sftp.PosixRename(oldpath, newpath)
+	var status *sftp.StatusError
+	if err == nil || !errors.As(err, &status) || status.FxCode() != sftp.ErrSSHFxOpUnsupported {
+		return err
+	}
+	// Without posix-rename, a plain rename fails if newpath exists.
+	if info, statErr := f.c.sftp.Lstat(newpath); statErr == nil && !info.IsDir() {
+		if err := f.c.sftp.Remove(newpath); err != nil {
+			return err
+		}
+	}
+	return f.c.sftp.Rename(oldpath, newpath)
+}
+
+// remoteReader and remoteWriter keep the fast WriteTo and ReadFrom of SFTP
+// files (many requests in flight).
+type remoteReader struct{ *sftp.File }
+
+func (remoteReader) Remote() {}
+
+type remoteWriter struct{ *sftp.File }
+
+func (remoteWriter) Remote() {}
+
+func (w remoteWriter) ReadFrom(r io.Reader) (int64, error) {
+	return w.File.ReadFromWithConcurrency(r, 0)
+}

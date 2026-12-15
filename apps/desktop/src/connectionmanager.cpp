@@ -4,10 +4,14 @@
 
 #include "coreclient.h"
 
+#include <QCheckBox>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QSettings>
 #include <QTimer>
+#include <QUrl>
 
 namespace dirhatch {
 
@@ -21,6 +25,25 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
     // Show the dialog from the event loop, not from inside the code that
     // reads messages from the core.
     QTimer::singleShot(0, m_parent, [parent = m_parent, prompt, reply = std::move(reply)] {
+        if (prompt.kind() == ipc::ConnectPrompt::Kind::KIND_FORWARD_AGENT) {
+            QMessageBox box(QMessageBox::Question, QObject::tr("Forward SSH Agent"),
+                            prompt.message(), QMessageBox::NoButton, parent);
+            box.setOptions(QMessageBox::Option::DontUseNativeDialog);
+            QPushButton *yes = box.addButton(QObject::tr("Forward"), QMessageBox::AcceptRole);
+            QPushButton *no = box.addButton(QObject::tr("Don't Forward"), QMessageBox::RejectRole);
+            box.setDefaultButton(yes);
+            box.setEscapeButton(no);
+            auto *remember = new QCheckBox(QObject::tr("Remember for this server"), &box);
+            remember->setChecked(true);
+            box.setCheckBox(remember);
+            box.exec();
+            QString answer =
+                box.clickedButton() == yes ? QStringLiteral("yes") : QStringLiteral("no");
+            if (remember->isChecked())
+                answer += QStringLiteral(";remember");
+            reply(answer);
+            return;
+        }
         if (prompt.kind() == ipc::ConnectPrompt::Kind::KIND_HOST_KEY) {
             const auto answer = QMessageBox::question(
                 parent, QObject::tr("New server key"),
@@ -51,6 +74,17 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
                                   prompt.echo() ? QLineEdit::Normal : QLineEdit::Password, {}, &ok);
         reply(ok ? std::optional<QString>(text) : std::nullopt);
     });
+}
+
+QString ConnectionManager::forwardAgentKey(const QString &destination)
+{
+    return QStringLiteral("forwardAgent/") +
+           QString::fromLatin1(QUrl::toPercentEncoding(destination.toLower()));
+}
+
+void ConnectionManager::forgetForwardAgentAnswers()
+{
+    QSettings().remove(QStringLiteral("forwardAgent"));
 }
 
 ConnectionManager::ConnectionManager(CoreClient *core, QObject *parent)
@@ -103,28 +137,41 @@ void ConnectionManager::connect(const QString &destination, QObject *context, Do
 
     ipc::ConnectRequest connect;
     connect.setDestination(destination);
+    const QVariant remembered = QSettings().value(forwardAgentKey(destination));
+    if (remembered.isValid())
+        connect.setForwardAgent(remembered.toBool()
+                                    ? ipc::ConnectRequest::ForwardAgent::FORWARD_AGENT_YES
+                                    : ipc::ConnectRequest::ForwardAgent::FORWARD_AGENT_NO);
     ipc::Request request;
     request.setConnect(connect);
     CoreCall *call = m_core->call(request);
     m_connecting.insert(destination, call);
     const quint64 connectId = call->id();
 
-    QObject::connect(call, &CoreCall::eventReceived, this,
-                     [this, connectId](const ipc::Event &event) {
-                         if (!event.hasConnectPrompt())
-                             return;
-                         const ipc::ConnectPrompt prompt = event.connectPrompt();
-                         const quint32 promptId = prompt.promptId();
-                         if (!m_prompts) {
-                             answer(connectId, promptId, std::nullopt);
-                             return;
-                         }
-                         m_prompts->ask(prompt, [self = QPointer(this), connectId,
-                                                 promptId](std::optional<QString> reply) {
-                             if (self)
-                                 self->answer(connectId, promptId, reply);
-                         });
-                     });
+    QObject::connect(
+        call, &CoreCall::eventReceived, this,
+        [this, connectId, destination](const ipc::Event &event) {
+            if (!event.hasConnectPrompt())
+                return;
+            const ipc::ConnectPrompt prompt = event.connectPrompt();
+            const quint32 promptId = prompt.promptId();
+            if (!m_prompts) {
+                answer(connectId, promptId, std::nullopt);
+                return;
+            }
+            const bool forwardAgent = prompt.kind() == ipc::ConnectPrompt::Kind::KIND_FORWARD_AGENT;
+            m_prompts->ask(prompt, [self = QPointer(this), connectId, promptId, forwardAgent,
+                                    destination](std::optional<QString> reply) {
+                // "yes;remember" or "no;remember": keep the answer.
+                if (forwardAgent && reply && reply->endsWith(u";remember")) {
+                    reply->chop(int(qstrlen(";remember")));
+                    QSettings().setValue(forwardAgentKey(destination),
+                                         *reply == QLatin1String("yes"));
+                }
+                if (self)
+                    self->answer(connectId, promptId, reply);
+            });
+        });
     QObject::connect(
         call, &CoreCall::finished, this, [this, destination](const ipc::Response &response) {
             m_connecting.remove(destination);

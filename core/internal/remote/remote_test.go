@@ -394,7 +394,9 @@ func TestAgentLogin(t *testing.T) {
 	server := startServer(t, testsshd.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
 	socket := startAgent(t, priv)
 
-	e := newEnv(t, map[string]*testsshd.Server{"test": server}, "  IdentityAgent "+socket+"\n  IdentitiesOnly no\n")
+	// ForwardAgent set: the question about it is tested on its own.
+	e := newEnv(t, map[string]*testsshd.Server{"test": server},
+		"  IdentityAgent "+socket+"\n  IdentitiesOnly no\n  ForwardAgent no\n")
 	e.trust(t, server, server.HostKey.PublicKey())
 	p := &scripted{}
 	if _, err := connect(t, e, "test", p); err != nil {
@@ -663,5 +665,47 @@ func TestRemoteTerminal(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("closing the shell did not end it")
+	}
+}
+
+func TestForwardAgentQuestion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix socket")
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	socket := startAgent(t, priv)
+	server := startServer(t, testsshd.Options{Password: "secret"})
+	for _, tc := range []struct {
+		name, extra, answer, remembered string
+		asked, forward                  bool
+	}{
+		{"not configured: asked", "  IdentityAgent " + socket + "\n", "yes", "", true, true},
+		{"not configured: declined", "  IdentityAgent " + socket + "\n", "no", "", true, false},
+		{"remembered", "  IdentityAgent " + socket + "\n", "", "yes", false, true},
+		{"configured", "  IdentityAgent " + socket + "\n  ForwardAgent no\n", "", "", false, false},
+		{"no agent", "", "", "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, map[string]*testsshd.Server{"test": server}, tc.extra)
+			e.trust(t, server, server.HostKey.PublicKey())
+			p := &scripted{answers: map[PromptKind][]string{PromptPassword: {"secret"}}}
+			if tc.answer != "" {
+				p.answers[PromptForwardAgent] = []string{tc.answer}
+			}
+			d, _ := ParseDestination("test")
+			d.ForwardAgent = tc.remembered
+			c, err := Connect(context.Background(), e.cfg, d, p.prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			asked := false
+			for _, q := range p.asked {
+				asked = asked || q.Kind == PromptForwardAgent
+			}
+			if asked != tc.asked || c.Target.ForwardAgent != tc.forward {
+				t.Fatalf("asked %v, forward %v", asked, c.Target.ForwardAgent)
+			}
+		})
 	}
 }

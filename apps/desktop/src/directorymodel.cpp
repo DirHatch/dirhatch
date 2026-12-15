@@ -8,7 +8,9 @@
 #include <QDateTime>
 #include <QFileIconProvider>
 #include <QFont>
+#include <QGuiApplication>
 #include <QLocale>
+#include <QPalette>
 
 #include <algorithm>
 #include <numeric>
@@ -179,7 +181,10 @@ void DirectoryModel::onEvent(const ipc::Event &event)
             m_lastLocalPath = m_path;
         m_hasParent = event.listDirStarted().hasParent();
         m_entries.clear();
+        const bool hadMarks = std::exchange(m_markedCount, 0) > 0;
         endResetModel();
+        if (hadMarks)
+            emit marksChanged();
         emit folderOpened();
         return;
     }
@@ -287,6 +292,56 @@ int DirectoryModel::columnCount(const QModelIndex &parent) const
     return parent.isValid() ? 0 : ColumnCount;
 }
 
+bool DirectoryModel::isMarked(int row) const
+{
+    return row >= firstEntryRow() && row < rowCount() && entryAt(row).marked;
+}
+
+void DirectoryModel::setMarked(int row, bool marked)
+{
+    if (row < firstEntryRow() || row >= rowCount())
+        return;
+    Entry &e = m_entries[size_t(row - firstEntryRow())];
+    if (e.marked == marked)
+        return;
+    e.marked = marked;
+    m_markedCount += marked ? 1 : -1;
+    emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+    emit marksChanged();
+}
+
+QStringList DirectoryModel::markedNames() const
+{
+    QStringList names;
+    for (const Entry &e : m_entries) {
+        if (e.marked)
+            names.append(e.name);
+    }
+    return names;
+}
+
+quint64 DirectoryModel::markedSize() const
+{
+    quint64 size = 0;
+    for (const Entry &e : m_entries) {
+        if (e.marked && !e.isDirectory)
+            size += e.size;
+    }
+    return size;
+}
+
+void DirectoryModel::clearMarks()
+{
+    if (m_markedCount == 0)
+        return;
+    for (Entry &e : m_entries)
+        e.marked = false;
+    m_markedCount = 0;
+    if (rowCount() > 0)
+        emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
+    emit marksChanged();
+}
+
 QVariant DirectoryModel::data(const QModelIndex &index, int role) const
 {
     if (!checkIndex(index, CheckIndexOption::IndexIsValid))
@@ -328,12 +383,19 @@ QVariant DirectoryModel::data(const QModelIndex &index, int role) const
             return icon(e.isDirectory);
         return {};
     case Qt::FontRole:
-        if (e.isSymlink) {
+        if (e.isSymlink || e.marked) {
             QFont font;
-            font.setItalic(true);
+            font.setItalic(e.isSymlink);
+            font.setBold(e.marked);
             return font;
         }
         return {};
+    case Qt::ForegroundRole:
+        if (e.marked)
+            return QGuiApplication::palette().color(QPalette::Link);
+        return {};
+    case MarkedRole:
+        return e.marked;
     case Qt::TextAlignmentRole:
         if (index.column() != NameColumn)
             return QVariant::fromValue(Qt::AlignRight | Qt::AlignVCenter);
