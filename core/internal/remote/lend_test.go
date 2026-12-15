@@ -265,15 +265,16 @@ func TestRootLend(t *testing.T) {
 		t.Skip("must run as a normal user")
 	}
 	var dir, token string
-	var shellPid int
+	var exitShell func()
 	if given := os.Getenv("DIRHATCH_TEST_ROOT_LEND"); given != "" {
 		var pid string
 		if n, _ := fmt.Sscan(given, &dir, &token, &pid); n != 3 {
 			t.Fatalf("DIRHATCH_TEST_ROOT_LEND=%q", given)
 		}
-		shellPid, _ = strconv.Atoi(pid)
+		shellPid, _ := strconv.Atoi(pid)
+		exitShell = func() { syscall.Kill(shellPid, syscall.SIGKILL) }
 	} else {
-		dir, token, shellPid = startRootLend(t)
+		dir, token, exitShell = startRootLend(t)
 	}
 
 	lend, err := OpenLocalLend(context.Background(), Lend{Dir: dir, Token: token, BaseUID: uint32(os.Getuid())})
@@ -290,7 +291,7 @@ func TestRootLend(t *testing.T) {
 	}
 
 	// The supervisor stops the server when the root shell exits.
-	syscall.Kill(shellPid, syscall.SIGKILL)
+	exitShell()
 	select {
 	case <-lend.lost:
 	case <-time.After(5 * time.Second):
@@ -298,8 +299,9 @@ func TestRootLend(t *testing.T) {
 	}
 }
 
-// startRootLend runs lend.sh with sudo -n for a stand-in root shell.
-func startRootLend(t *testing.T) (dir, token string, shellPid int) {
+// startRootLend runs lend.sh with sudo -n for a stand-in root shell, and
+// returns how to make that shell exit.
+func startRootLend(t *testing.T) (dir, token string, exitShell func()) {
 	t.Helper()
 	if exec.Command("sudo", "-n", "true").Run() != nil {
 		t.Skip("needs sudo without a password")
@@ -316,10 +318,7 @@ func startRootLend(t *testing.T) (dir, token string, shellPid int) {
 	if err := shell.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		shell.Process.Kill()
-		shell.Wait()
-	})
+	t.Cleanup(func() { shell.Process.Kill() })
 
 	cmd := exec.Command("sudo", "-n", "sh", script, strconv.Itoa(shell.Process.Pid), strconv.Itoa(os.Getuid()), "")
 	stdout, _ := cmd.StdoutPipe()
@@ -335,5 +334,10 @@ func startRootLend(t *testing.T) (dir, token string, shellPid int) {
 	if m == nil {
 		t.Fatalf("no lend in %q", out)
 	}
-	return m[1], m[2], shell.Process.Pid
+	// Reaped at once, like sudo reaps a root shell: a zombie still counts
+	// as running for kill -0.
+	return m[1], m[2], func() {
+		shell.Process.Kill()
+		shell.Wait()
+	}
 }

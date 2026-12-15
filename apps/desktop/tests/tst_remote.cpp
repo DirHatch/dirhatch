@@ -630,6 +630,10 @@ private slots:
 
     void rootLendSwitchesThePanels()
     {
+#ifdef Q_OS_WIN
+        QSKIP("Lends on this computer are for macOS and Linux; the stand-in below reads local "
+              "paths over SFTP");
+#endif
         // A lend is a connection ID to the UI. Tests cannot make folders
         // that root owns, so a connection to the test server stands in for
         // a lend on this computer (it serves the same files).

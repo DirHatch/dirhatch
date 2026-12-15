@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QPalette>
+#include <QTimer>
 
 #include <algorithm>
 #include <numeric>
@@ -65,7 +66,7 @@ DirectoryModel::~DirectoryModel()
 {
     cancelCall();
     releasePending();
-    if (m_connection && m_connections)
+    if (m_connection && m_connections && !m_connectionIsLend)
         m_connections->release(m_connection);
 }
 
@@ -86,6 +87,7 @@ void DirectoryModel::openAt(const QString &destination, const QString &path, con
     // A root shell lends its rights to this location: read through it.
     if (const quint64 lend = m_connections ? m_connections->lend(destination) : 0) {
         m_pendingConnection = lend;
+        m_pendingIsLend = true;
         startListing(destination, lend, path, child);
         return;
     }
@@ -134,9 +136,10 @@ void DirectoryModel::startListing(const QString &destination, quint64 connection
 
 void DirectoryModel::releasePending()
 {
-    if (m_pendingConnection && m_connections)
+    if (m_pendingConnection && m_connections && !m_pendingIsLend)
         m_connections->release(m_pendingConnection);
     m_pendingConnection = 0;
+    m_pendingIsLend = false;
 }
 
 QString DirectoryModel::displayPath() const
@@ -168,17 +171,18 @@ void DirectoryModel::reload()
     open(m_path);
 }
 
-bool DirectoryModel::isLend() const
-{
-    return m_connections && m_connections->isLend(m_connection);
-}
-
 void DirectoryModel::onLendChanged(const QString &destination)
 {
     if (destination != m_destination || m_state == State::Empty)
         return;
-    open(m_path);
-    m_homeOnFailure = true;
+    // Later: a lend may end while this model handles an answer (a lost
+    // connection), and opening now would replace the call being handled.
+    QTimer::singleShot(0, this, [this, destination] {
+        if (destination != m_destination)
+            return;
+        open(m_path);
+        m_homeOnFailure = true;
+    });
 }
 
 void DirectoryModel::cancelCall()
@@ -192,9 +196,10 @@ void DirectoryModel::onEvent(const ipc::Event &event)
 {
     if (event.hasListDirStarted()) {
         // The new folder is open: from now on the model is where it is.
-        if (m_connection && m_connections)
+        if (m_connection && m_connections && !m_connectionIsLend)
             m_connections->release(m_connection);
         m_connection = std::exchange(m_pendingConnection, 0);
+        m_connectionIsLend = std::exchange(m_pendingIsLend, false);
         m_destination = m_pendingDestination;
         m_label = m_connections && m_connection ? m_connections->label(m_connection) : QString();
         beginResetModel();

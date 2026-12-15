@@ -1,0 +1,4 @@
+# The shell hooks run on macOS, Linux, and servers, also when DirHatch is
+# built on Windows: keep their line ends LF.
+core/internal/terminal/shellintegration/** text eol=lf
+*.sh text eol=lf

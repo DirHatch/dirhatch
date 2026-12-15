@@ -78,7 +78,7 @@ public:
     // lends its rights to this location (ADR-0014), the lend's ID.
     quint64 connectionId() const { return m_connection; }
     // The folder is read through a root shell's lend.
-    bool isLend() const;
+    bool isLend() const { return m_connectionIsLend; }
 
     // Marked entries, for copying several at once. Opening a folder (also
     // reloading) clears the marks. The ".." row cannot be marked.
@@ -137,10 +137,13 @@ private:
 
     // Where the folder being opened is, until the core reports it opened.
     QString m_pendingDestination;
-    quint64 m_pendingConnection = 0; // retained
+    quint64 m_pendingConnection = 0; // retained, unless it is a lend
+    bool m_pendingIsLend = false;
 
     QString m_destination;
-    quint64 m_connection = 0; // retained, 0 for the local disk
+    quint64 m_connection = 0; // retained unless a lend, 0 for the local disk
+    // Lends belong to the terminal that opened them: never retained here.
+    bool m_connectionIsLend = false;
     QString m_label;
     // A lend started or ended: if the folder cannot be read now, go home.
     bool m_homeOnFailure = false;

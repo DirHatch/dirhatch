@@ -418,10 +418,10 @@ void FilePanel::goToLocalDisk()
 
 void FilePanel::updatePath()
 {
+    m_userBadge->setVisible(m_model->isLend());
     if (m_pathEdit->hasFocus())
         return;
     const QString path = m_model->path();
-    m_userBadge->setVisible(m_model->isLend());
     m_pathEdit->setText(m_model->isLocal() ? QDir::toNativeSeparators(path)
                                            : m_model->displayPath());
     m_pathEdit->setToolTip(m_pathEdit->text());
