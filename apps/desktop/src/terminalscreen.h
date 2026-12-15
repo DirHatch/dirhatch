@@ -108,6 +108,18 @@ signals:
     // The DirHatch hooks ask to open a server instead of running a plain
     // `ssh destination` (OSC 6973 "ssh;" + percent-encoded destination).
     void serverRequested(const QString &destination);
+    // Who runs the shell, before each prompt (OSC 6973 "user;" uid, name
+    // percent-encoded, and pid). A new pid is a shell started inside the
+    // terminal, for example by sudo -s.
+    void userReported(uint uid, const QString &name, qint64 pid);
+    // A root shell lends its rights to the file panels (OSC 6973 "lend;"
+    // folder of the pipes and token; see ADR-0014). Anything printed in the
+    // terminal can send this: the core checks the pipes before it trusts
+    // them.
+    void lendOffered(const QString &dir, const QString &token);
+    // A root shell could not lend its rights (OSC 6973 "lend-failed;"
+    // reason, for example "no-sftp-server").
+    void lendFailed(const QString &reason);
 
 private:
     struct Private;

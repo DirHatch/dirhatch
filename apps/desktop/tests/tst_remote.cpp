@@ -16,6 +16,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QProcess>
@@ -625,6 +626,49 @@ private slots:
         QVERIFY(!QSettings().contains(ConnectionManager::forwardAgentKey(destination)));
         agent.kill();
         agent.waitForFinished();
+    }
+
+    void rootLendSwitchesThePanels()
+    {
+        // A lend is a connection ID to the UI. Tests cannot make folders
+        // that root owns, so a connection to the test server stands in for
+        // a lend on this computer (it serves the same files).
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+        DirectoryModel server(&m_core, &connections);
+        server.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(server.state(), DirectoryModel::State::Loaded, 15s);
+        const quint64 standIn = server.connectionId();
+
+        QTemporaryDir local;
+        writeFile(QDir(local.path()).filePath(QStringLiteral("mine.txt")), "x");
+        FilePanel panel(&m_core, &connections);
+        panel.model()->openAt({}, local.path());
+        QTRY_COMPARE_WITH_TIMEOUT(panel.model()->state(), DirectoryModel::State::Loaded, 15s);
+        auto *badge = panel.findChild<QLabel *>(QStringLiteral("userBadge"));
+        QVERIFY(badge);
+        QVERIFY(!panel.model()->isLend());
+        QVERIFY(!badge->isVisibleTo(&panel));
+
+        QSignalSpy changed(&connections, &ConnectionManager::lendChanged);
+        connections.setLend({}, standIn, QStringLiteral("root@here"));
+        QCOMPARE(changed.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(panel.model()->isLend(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(panel.model()->state(), DirectoryModel::State::Loaded, 15s);
+        QCOMPARE(panel.model()->connectionId(), standIn);
+        QVERIFY(panel.model()->isLocal());
+        QVERIFY(names(*panel.model()).contains(QStringLiteral("mine.txt")));
+        QVERIFY(badge->isVisibleTo(&panel));
+
+        // The lend ends (the root shell exited): back to the user.
+        connections.clearLend({});
+        QTRY_VERIFY_WITH_TIMEOUT(!panel.model()->isLend(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(panel.model()->state(), DirectoryModel::State::Loaded, 15s);
+        QCOMPARE(panel.model()->connectionId(), 0u);
+        QVERIFY(!badge->isVisibleTo(&panel));
     }
 
     void reportsLostConnection()

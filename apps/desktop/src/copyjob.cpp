@@ -51,6 +51,11 @@ CopyJob::~CopyJob()
 void CopyJob::start()
 {
     m_clock.start();
+    // Where a root shell lends its rights (ADR-0014), copy through the lend.
+    if (m_connections) {
+        m_srcConnection = m_connections->lend(m_spec.srcDestination);
+        m_dstConnection = m_connections->lend(m_spec.dstDestination);
+    }
     connectNext();
 }
 

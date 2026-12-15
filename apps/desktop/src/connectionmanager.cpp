@@ -117,6 +117,10 @@ quint64 ConnectionManager::openConnection(const QString &destination) const
 
 QString ConnectionManager::label(quint64 id) const
 {
+    for (const Lend &lend : m_lends) {
+        if (lend.id == id)
+            return lend.label;
+    }
     return m_connections.value(id).label;
 }
 
@@ -233,6 +237,52 @@ void ConnectionManager::markLost(quint64 id)
 {
     if (m_connections.contains(id))
         m_connections[id].lost = true;
+    // The root shell is gone (its supervisor stopped the server).
+    for (auto it = m_lends.cbegin(); it != m_lends.cend(); ++it) {
+        if (it.value().id == id) {
+            clearLend(it.key());
+            break;
+        }
+    }
+}
+
+void ConnectionManager::setLend(const QString &destination, quint64 id, const QString &label)
+{
+    if (m_lends.contains(destination))
+        clearLend(destination);
+    m_lends.insert(destination, Lend{id, label});
+    emit lendChanged(destination);
+}
+
+void ConnectionManager::clearLend(const QString &destination)
+{
+    const auto it = m_lends.constFind(destination);
+    if (it == m_lends.cend())
+        return;
+    const quint64 id = it.value().id;
+    m_lends.erase(it);
+    ipc::DisconnectRequest disconnect;
+    disconnect.setConnectionId(id);
+    ipc::Request request;
+    request.setDisconnect(disconnect);
+    m_core->call(request);
+    emit lendChanged(destination);
+}
+
+quint64 ConnectionManager::lend(const QString &destination) const
+{
+    return m_lends.value(destination).id;
+}
+
+bool ConnectionManager::isLend(quint64 id) const
+{
+    if (!id)
+        return false;
+    for (const Lend &lend : m_lends) {
+        if (lend.id == id)
+            return true;
+    }
+    return false;
 }
 
 void ConnectionManager::close(quint64 id)
@@ -248,6 +298,11 @@ void ConnectionManager::close(quint64 id)
 void ConnectionManager::forgetAll()
 {
     m_connections.clear();
+    // The core that held the lends is gone.
+    const QStringList destinations = m_lends.keys();
+    m_lends.clear();
+    for (const QString &destination : destinations)
+        emit lendChanged(destination);
 }
 
 void ConnectionManager::listHosts(QObject *context, std::function<void(const QStringList &)> done)
@@ -283,6 +338,11 @@ QString ConnectionManager::errorText(const QString &code, const QString &message
         return tr("Connecting was interrupted.");
     if (code == CoreClient::CodeNotReady)
         return tr("The core is not ready.");
+    // Root mode: the core checks what a root shell offers (ADR-0014).
+    if (code == QLatin1String("lend_refused"))
+        return tr("DirHatch did not trust the root shell's offer (%1).").arg(message);
+    if (code == QLatin1String("lend_failed"))
+        return tr("The root shell's SFTP server did not answer (%1).").arg(message);
     return tr("Could not connect: %1").arg(message);
 }
 

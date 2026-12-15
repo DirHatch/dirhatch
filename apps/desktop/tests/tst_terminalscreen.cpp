@@ -167,6 +167,32 @@ private slots:
         QCOMPARE(server.first().first().toString(), "bob@example.org:2222");
     }
 
+    void reportsUserAndLend()
+    {
+        TerminalScreen screen(5, 20);
+        QSignalSpy user(&screen, &TerminalScreen::userReported);
+        QSignalSpy lend(&screen, &TerminalScreen::lendOffered);
+        QSignalSpy failed(&screen, &TerminalScreen::lendFailed);
+
+        screen.write("\x1b]6973;user;0;r%C3%B6ot;4242\x07");
+        QCOMPARE(user.count(), 1);
+        QCOMPARE(user.first().at(0).toUInt(), 0u);
+        QCOMPARE(user.first().at(1).toString(), QString::fromUtf8("r\xc3\xb6ot"));
+        QCOMPARE(user.first().at(2).toLongLong(), 4242);
+        // Broken reports are ignored.
+        screen.write("\x1b]6973;user;x;root;1\x07\x1b]6973;user;0;root\x07");
+        QCOMPARE(user.count(), 1);
+
+        screen.write("\x1b]6973;lend;/tmp/dirhatch-lend.abc;0123abcd\x07");
+        QCOMPARE(lend.count(), 1);
+        QCOMPARE(lend.first().at(0).toString(), "/tmp/dirhatch-lend.abc");
+        QCOMPARE(lend.first().at(1).toString(), "0123abcd");
+        screen.write("\x1b]6973;lend-failed;no-sftp-server\x07");
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().first().toString(), "no-sftp-server");
+        QCOMPARE(screenLine(screen, 0), "");
+    }
+
     void eraseLinesMovesTheRestUp()
     {
         TerminalScreen screen(5, 20);

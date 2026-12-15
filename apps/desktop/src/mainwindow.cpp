@@ -151,6 +151,10 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     m_restartCore->setFocusPolicy(Qt::NoFocus);
 
     statusBar()->addWidget(m_coreStatus, 1);
+    m_shellUser = new QLabel(this);
+    m_shellUser->setObjectName(QStringLiteral("shellUser"));
+    m_shellUser->hide();
+    statusBar()->addPermanentWidget(m_shellUser);
     statusBar()->addPermanentWidget(m_syncStatus);
     statusBar()->addPermanentWidget(m_enableSync);
     statusBar()->addPermanentWidget(m_restartCore);
@@ -236,6 +240,14 @@ TerminalSession *MainWindow::sessionFor(const QString &destination)
         m_runTimer->stop();
         if (m_autoShown)
             setMode(Mode::Panels);
+    });
+    connect(session, &TerminalSession::userChanged, this, [this, session] {
+        if (session == m_terminalSession)
+            updateSyncStatus();
+    });
+    connect(session, &TerminalSession::lendMessage, this, [this, session](const QString &message) {
+        if (session == m_terminalSession)
+            statusBar()->showMessage(message, 15000);
     });
     connect(session, &TerminalSession::syncStateChanged, this, [this, session] {
         if (session != m_terminalSession)
@@ -519,7 +531,9 @@ void MainWindow::startDelete(bool permanent)
     const QStringList names = panel->selectedNames();
     if (names.isEmpty())
         return;
-    const bool trash = !permanent && panel->model()->isLocal();
+    // Root's files do not go to the user's Trash.
+    const bool asRoot = panel->model()->isLend();
+    const bool trash = !permanent && panel->model()->isLocal() && !asRoot;
     QString what = names.size() == 1 ? QStringLiteral("“%1”").arg(names.first())
                                      : tr("%n item(s)", nullptr, int(names.size()));
     if (panel->model()->markedCount() > 0 && panel->model()->markedSize() > 0)
@@ -540,9 +554,12 @@ void MainWindow::startDelete(bool permanent)
                         ? tr("Delete %1 for good?").arg(what)
                         : tr("Delete %1 on %2 for good?")
                               .arg(what, panel->model()->displayPath().section(u':', 0, 0)));
-        box.setInformativeText(panel->model()->isLocal()
-                                   ? tr("This cannot be undone.")
-                                   : tr("Servers have no trash: this cannot be undone."));
+        QString info = panel->model()->isLocal()
+                           ? tr("This cannot be undone.")
+                           : tr("Servers have no trash: this cannot be undone.");
+        if (asRoot)
+            info += u' ' + tr("It runs as root.");
+        box.setInformativeText(info);
         box.setIcon(QMessageBox::Warning);
         yes = box.addButton(tr("Delete"), QMessageBox::DestructiveRole);
     }
@@ -884,6 +901,15 @@ void MainWindow::updateSyncStatus()
     }
     m_syncStatus->setVisible(!m_syncStatus->text().isEmpty());
     m_enableSync->setVisible(canEnable);
+
+    // After sudo -s or su: who runs the terminal's shell now.
+    const bool otherUser = m_terminalSession->isRunning() && m_terminalSession->isOtherUser();
+    m_shellUser->setText(otherUser ? tr("Terminal: %1").arg(m_terminalSession->user()) : QString());
+    m_shellUser->setStyleSheet(otherUser && m_terminalSession->isRoot()
+                                   ? QStringLiteral("QLabel { background: #c62828; color: white; "
+                                                    "font-weight: bold; padding: 1px 6px; }")
+                                   : QString());
+    m_shellUser->setVisible(otherUser);
 }
 
 void MainWindow::updateCoreStatus()

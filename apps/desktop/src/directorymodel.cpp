@@ -52,7 +52,10 @@ DirectoryModel::DirectoryModel(CoreClient *core, ConnectionManager *connections,
     : QAbstractTableModel(parent)
     , m_core(core)
     , m_connections(connections)
-{}
+{
+    if (connections)
+        connect(connections, &ConnectionManager::lendChanged, this, &DirectoryModel::onLendChanged);
+}
 
 DirectoryModel::DirectoryModel(CoreClient *core, QObject *parent)
     : DirectoryModel(core, nullptr, parent)
@@ -80,6 +83,12 @@ void DirectoryModel::openAt(const QString &destination, const QString &path, con
     m_selectName = selectName;
     m_errorString.clear();
 
+    // A root shell lends its rights to this location: read through it.
+    if (const quint64 lend = m_connections ? m_connections->lend(destination) : 0) {
+        m_pendingConnection = lend;
+        startListing(destination, lend, path, child);
+        return;
+    }
     if (destination.isEmpty()) {
         startListing({}, 0, path, child);
         return;
@@ -157,6 +166,19 @@ void DirectoryModel::openParent()
 void DirectoryModel::reload()
 {
     open(m_path);
+}
+
+bool DirectoryModel::isLend() const
+{
+    return m_connections && m_connections->isLend(m_connection);
+}
+
+void DirectoryModel::onLendChanged(const QString &destination)
+{
+    if (destination != m_destination || m_state == State::Empty)
+        return;
+    open(m_path);
+    m_homeOnFailure = true;
 }
 
 void DirectoryModel::cancelCall()
@@ -262,10 +284,16 @@ void DirectoryModel::onFinished(const ipc::Response &response)
             }
         }
         releasePending();
+        if (std::exchange(m_homeOnFailure, false)) {
+            // Root mode ended and the user cannot read this folder.
+            openAt(m_destination, {});
+            return;
+        }
         m_errorString = errorText(response.error());
         setState(State::Failed);
         return;
     }
+    m_homeOnFailure = false;
     setState(State::Loaded);
     if (m_selectName.isEmpty())
         return;

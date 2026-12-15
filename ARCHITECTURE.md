@@ -199,8 +199,9 @@ runs the copy on the source server:
     trash (on macOS, Finder's Put Back works); the core has no portable
     way to do it. It runs on a worker thread so a slow disk cannot freeze
     the window.
-  - Shift+F8, and anything on a server (servers have no trash), deletes
-    for good with a `delete_files` request. It works like a copy: counting
+  - Shift+F8, anything on a server (servers have no trash), and anything
+    in a root panel on this computer (root's files do not belong in the
+    user's Trash) deletes for good with a `delete_files` request. It works like a copy: counting
     first, `copy_progress` events, the progress window, Retry/Skip/Skip
     all for entries that fail, pausing, and cancelling. Links are removed,
     not followed; a folder stays if something in it could not be deleted.
@@ -304,10 +305,86 @@ the terminal follows the active panel, also when you switch panels.
     ` cd -- '<folder>'` (the leading space keeps it out of the history) and,
     when the next prompt starts, erases the old prompt and the command from
     the screen.
-- A shell started inside the terminal (for example `sudo -s`) has no hooks.
-  The status bar then says sync is waiting for the prompt and offers to load
-  the hooks into that shell with one command.
+- `sudo -s`, `sudo -i`, `sudo su`, and `su` keep the hooks: see
+  [Root mode](#root-mode-sudo--s-in-the-terminal). Any other shell started
+  inside the terminal (for example `bash` or `sudo bash`) has no hooks. The
+  status bar then says sync is waiting for the prompt and offers to load the
+  hooks into that shell with one command.
 - Other shells (fish, PowerShell, cmd) work without sync for now.
+
+### Root mode (`sudo -s` in the terminal)
+
+Decided in ADR-0014. After `sudo -s` the terminal and the panels of that
+location (this computer or one server) work as root, and go back on `exit`.
+The user types the password only in the terminal; DirHatch never sees it.
+
+- The hooks wrap `sudo` and `su` (only if they are not functions already,
+  and not with `DIRHATCH_SUDO_HOOKS=0`). `switch.sh` decides: for
+  `sudo -s`, `sudo -i` (with `-u`, `-g`, `-H`, `-E`, `-k`, `-n`, also joined
+  like `-iu root`), `sudo su [-] [user]`, and `su [-] [user]` with nothing
+  after them, it prints the real command with `/bin/sh -c CODE` added;
+  anything else runs unchanged, and so does `command sudo`.
+- With `-s` and `-i`, sudo backslash-escapes the command for the shell's
+  `-c` but leaves `$` alone, and a newline becomes a line continuation. So
+  CODE is one line without `$`: `` exec /bin/sh -c "`printf '<DATA>'`" ``.
+  DATA is the boot script (`boot.sh` with the hook files after it) with
+  `%` doubled, newlines as `\n`, and every quote, `$`, backslash, and
+  backquote as an octal escape. For `su`, which gives the command to the
+  target's shell as is, `switch.sh` escapes it the way sudo does.
+- `su` adapters: util-linux gets `--session-command` (plain `-c` starts a
+  new session without a terminal: no job control, no Ctrl+C), BusyBox
+  `-c`, macOS and BSD the user name (`root` if none was typed) and then
+  `-c` for the target's shell. Unknown `su` programs run unchanged.
+- The boot script runs as the new user. It writes the hook files into a new
+  private folder (`mktemp -d`) and starts the shell with them: the invoking
+  user's `$SHELL` for `sudo -s` (taken before sudo runs, because
+  `env_reset` changes it), the target's shell otherwise. It is never a login
+  shell: after `sudo -i` and `su -` the shell that ran the boot script
+  already read the profile files. The folder is removed when the shell exits
+  (`zshexit`, or a bash `EXIT` trap if the user has none).
+- Before each prompt the hooks also send OSC 6973 `user;<uid>;<name>;<pid>`.
+  `TerminalSession` keeps a stack of shells by pid: a new pid is a shell
+  inside the previous one; a prompt from an outer pid means the inner ones
+  have exited. The status bar shows the terminal's user when it is not the
+  one DirHatch started (red for root).
+- A root shell that the boot script started from a non-root shell runs
+  `lend.sh` once, at its first prompt:
+  - It picks an SFTP server that root owns, with every folder above it, and
+    that only root can change: the system `sftp-server`
+    (`/usr/libexec/sftp-server` on macOS, the OpenSSH paths on Linux), or on
+    this computer the DirHatch core (`dirhatch-core sftp-server`, the
+    `github.com/pkg/sftp` server) if a package installed it there.
+    Otherwise it sends OSC 6973 `lend-failed;no-sftp-server` and the panels
+    stay as the user.
+  - It makes `/tmp/dirhatch-lend.XXXXXXXX` (root's, mode 0711) with two named
+    pipes `in` and `out` that belong to the base user (mode 0600): nobody
+    else can open them, and nobody but root can swap them.
+  - A root supervisor, in the background without a terminal, starts the
+    server on the pipes. The server removes the folder once both pipes are
+    open and checks a random token in the first line before it runs
+    `sftp-server`. The supervisor stops the server about a second after the
+    root shell exits, or after 10 seconds if the pipes were never opened
+    (it stops the waiting server first, then removes the folder).
+  - It sends OSC 6973 `lend;<folder>;<token>`.
+- Anything printed in a terminal can send OSC codes. `TerminalSession`
+  accepts a lend only from a root shell inside a non-root one, and the core
+  checks before it opens anything (`lend_open`): the folder is a real
+  folder, root's, mode 0711; the pipes are named pipes of the base user,
+  mode 0600 (on this computer, the core's own uid). Only root can make such
+  a folder, so printed text cannot fake a root panel (`lend_refused`).
+- The core opens both pipes at once: on this computer itself, on a server
+  with `cat` over the panel's SSH connection. It writes the token, then
+  speaks SFTP. The lend is a connection with the request's ID that has SFTP
+  only: no terminal and no direct copies. It ends when the server stops,
+  when the SSH connection ends, or with `disconnect`.
+- `ConnectionManager::setLend()` makes the lend the connection of its
+  location: panels there read through it (a red `root` badge in the path
+  bar), and copies and deletes that start there use it. When the lend ends,
+  the panels read their folder again as the user, or go to the home folder
+  if the user cannot read it.
+- A shell as another user (`sudo -u postgres -s`, `su postgres`) keeps the
+  hooks and sync, but the panels stay as the base user: a non-root user
+  cannot give its pipes to the base user.
 
 ### Terminal on a server
 
@@ -361,8 +438,8 @@ keeps running in the background while the other location is shown.
 | `apps/desktop/` | Qt Widgets desktop app (C++) and its tests |
 | `core/` | Go core; the program is `core/cmd/dirhatch-core` |
 | `core/internal/localfs/` | Reading folders on the local disk |
-| `core/internal/terminal/` | Running a shell in a pseudo-terminal |
-| `core/internal/remote/` | SSH connections and SFTP folders |
+| `core/internal/terminal/` | Running a shell in a pseudo-terminal, and the shell hooks (`shellintegration/`, also for sudo and su) |
+| `core/internal/remote/` | SSH connections, SFTP folders, and root shells' lends |
 | `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
 | `core/internal/transfer/` | Copying and moving between any two locations |
 | `core/internal/testsshd/` | Test SSH server (not shipped) |

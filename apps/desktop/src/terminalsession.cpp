@@ -11,6 +11,8 @@
 #include <QSysInfo>
 #include <QUrl>
 
+#include <algorithm>
+
 namespace dirhatch {
 
 namespace {
@@ -67,6 +69,21 @@ TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget,
             &TerminalSession::onDirectoryReported);
     connect(widget->screen(), &TerminalScreen::promptStarted, this,
             &TerminalSession::onPromptStarted);
+    connect(widget->screen(), &TerminalScreen::userReported, this,
+            &TerminalSession::onUserReported);
+    connect(widget->screen(), &TerminalScreen::lendOffered, this, &TerminalSession::onLendOffered);
+    connect(widget->screen(), &TerminalScreen::lendFailed, this, &TerminalSession::onLendFailed);
+    if (connections) {
+        // The lend can also end in the ConnectionManager (lost, core restart).
+        connect(connections, &ConnectionManager::lendChanged, this,
+                [this](const QString &destination) {
+                    if (destination == m_destination && m_lend &&
+                        m_connections->lend(m_destination) != m_lend) {
+                        m_lend = 0;
+                        m_lendPid = 0;
+                    }
+                });
+    }
 }
 
 TerminalSession::~TerminalSession()
@@ -74,6 +91,9 @@ TerminalSession::~TerminalSession()
     // Closes the shell.
     if (m_call)
         m_call->cancel();
+    if (m_lendCall)
+        m_lendCall->cancel();
+    endLend();
     releaseConnection();
 }
 
@@ -97,6 +117,7 @@ void TerminalSession::start(const QString &folder)
     m_followPending = false;
     m_promptSeen = false;
     m_queuedCommand.clear();
+    resetShells();
 
     if (m_destination.isEmpty()) {
         openShell(folder, 0);
@@ -229,6 +250,7 @@ void TerminalSession::onFinished(const ipc::Response &response)
                                  .arg(response.error().message()));
         m_restartOnEnter = true;
     }
+    resetShells();
     releaseConnection();
     finishCommand();
     emit runningChanged(false);
@@ -359,6 +381,125 @@ bool TerminalSession::followPanel(const QString &path)
     setAtPrompt(false);
     m_followPending = true;
     return true;
+}
+
+QString TerminalSession::user() const
+{
+    return m_shells.isEmpty() ? QString() : m_shells.last().name;
+}
+
+bool TerminalSession::isRoot() const
+{
+    return !m_shells.isEmpty() && m_shells.last().uid == 0;
+}
+
+bool TerminalSession::isOtherUser() const
+{
+    return m_shells.size() > 1 && m_shells.last().uid != m_shells.first().uid;
+}
+
+bool TerminalSession::hasShell(qint64 pid) const
+{
+    return std::any_of(m_shells.cbegin(), m_shells.cend(),
+                       [pid](const Shell &shell) { return shell.pid == pid; });
+}
+
+void TerminalSession::onUserReported(uint uid, const QString &name, qint64 pid)
+{
+    const QString userBefore = user();
+    const bool rootBefore = isRoot();
+    const auto it = std::find_if(m_shells.begin(), m_shells.end(),
+                                 [pid](const Shell &shell) { return shell.pid == pid; });
+    if (it != m_shells.end()) {
+        // An outer shell shows its prompt again: the inner ones have exited.
+        m_shells.erase(it + 1, m_shells.end());
+        m_shells.last().uid = uid;
+        m_shells.last().name = name;
+    } else {
+        m_shells.append(Shell{pid, uid, name});
+    }
+    if (m_lendPid && !hasShell(m_lendPid))
+        endLend();
+    if (m_lendCall && !hasShell(m_lendCallPid))
+        m_lendCall->cancel();
+    if (user() != userBefore || isRoot() != rootBefore)
+        emit userChanged();
+}
+
+void TerminalSession::onLendOffered(const QString &dir, const QString &token)
+{
+    // Only from a root shell inside the one DirHatch started as a normal
+    // user. The core checks the pipes themselves.
+    if (!m_connections || !m_call || m_lend || m_lendCall || m_shells.size() < 2 || !isRoot() ||
+        m_shells.first().uid == 0)
+        return;
+    ipc::LendOpenRequest open;
+    open.setConnectionId(m_connection);
+    open.setDir(dir);
+    open.setToken(token);
+    open.setBaseUid(m_shells.first().uid);
+    ipc::Request request;
+    request.setLendOpen(open);
+    const qint64 pid = m_shells.last().pid;
+    m_lendCall = m_core->call(request);
+    m_lendCallPid = pid;
+    connect(m_lendCall, &CoreCall::finished, this, [this, pid](const ipc::Response &response) {
+        m_lendCall = nullptr;
+        if (response.hasError()) {
+            if (response.error().code() != QLatin1String("cancelled"))
+                emit lendMessage(
+                    tr("The panels stay as %1: %2")
+                        .arg(m_shells.isEmpty() ? QString() : m_shells.first().name,
+                             ConnectionManager::errorText(response.error().code(),
+                                                          response.error().message())));
+            return;
+        }
+        if (!response.hasConnect())
+            return;
+        const quint64 id = response.connect().connectionId();
+        if (!m_call || !hasShell(pid)) {
+            // The root shell exited while the lend was opening.
+            ipc::DisconnectRequest disconnect;
+            disconnect.setConnectionId(id);
+            ipc::Request close;
+            close.setDisconnect(disconnect);
+            m_core->call(close);
+            return;
+        }
+        m_lend = id;
+        m_lendPid = pid;
+        m_connections->setLend(m_destination, id, response.connect().label());
+    });
+}
+
+void TerminalSession::onLendFailed(const QString &reason)
+{
+    if (reason == QLatin1String("no-sftp-server"))
+        emit lendMessage(
+            tr("The panels stay as your user: there is no sftp-server that only root can change."));
+    else
+        emit lendMessage(tr("The panels stay as your user: the root shell could not lend its "
+                            "rights (%1).")
+                             .arg(reason));
+}
+
+void TerminalSession::endLend()
+{
+    const quint64 lend = std::exchange(m_lend, 0);
+    m_lendPid = 0;
+    if (lend && m_connections && m_connections->lend(m_destination) == lend)
+        m_connections->clearLend(m_destination);
+}
+
+void TerminalSession::resetShells()
+{
+    const bool hadShells = !m_shells.isEmpty();
+    m_shells.clear();
+    if (m_lendCall)
+        m_lendCall->cancel();
+    endLend();
+    if (hadShells)
+        emit userChanged();
 }
 
 void TerminalSession::enableSyncInShell()
