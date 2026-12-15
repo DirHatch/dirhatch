@@ -417,3 +417,37 @@ func TestFailedEntries(t *testing.T) {
 		t.Fatalf("result %+v", result)
 	}
 }
+
+func TestRenameOnlyChangesCase(t *testing.T) {
+	dir, _ := dirs(t)
+	write(t, filepath.Join(dir, "a.txt"), "a", time.Time{})
+	write(t, filepath.Join(dir, "sub", "x.txt"), "x", time.Time{})
+	_, err := os.Stat(filepath.Join(dir, "A.TXT"))
+	ignoresCase := err == nil
+
+	// Copying as A.txt: on a disk that ignores case that is the file itself.
+	opts := local(dir, filepath.Join(dir, "A.txt"), "a.txt")
+	_, err = Run(context.Background(), opts)
+	if ignoresCase {
+		var te *Error
+		if !errors.As(err, &te) || te.Code != CodeSameFile {
+			t.Fatalf("copy onto itself: %v", err)
+		}
+	} else if err != nil || read(t, filepath.Join(dir, "A.txt")) != "a" {
+		t.Fatalf("copy: %v", err)
+	}
+	os.Remove(filepath.Join(dir, "A.txt"))
+	if ignoresCase {
+		// The line above removed a.txt itself.
+		write(t, filepath.Join(dir, "a.txt"), "a", time.Time{})
+	}
+
+	for _, tc := range [][2]string{{"a.txt", "A.txt"}, {"sub", "SUB"}} {
+		opts := local(dir, filepath.Join(dir, tc[1]), tc[0])
+		opts.Move = true
+		run(t, opts)
+	}
+	if got := strings.Join(tree(t, dir), "|"); got != "A.txt|SUB/|SUB/x.txt" {
+		t.Fatalf("after renames: %s", got)
+	}
+}

@@ -163,7 +163,12 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	return j.result, err
 }
 
-type item struct{ src, dst string }
+type item struct {
+	src, dst string
+	// caseRename: dst is src with other upper and lower case, on a disk
+	// that ignores case, so dst already "exists" as src itself.
+	caseRename bool
+}
 
 func (j *job) run() error {
 	items, err := j.plan()
@@ -211,6 +216,11 @@ func (j *job) plan() ([]item, error) {
 	}
 	dest := j.Dest
 	var rename string
+	if same, err := j.caseOnlyRename(); err != nil {
+		return nil, err
+	} else if same != nil {
+		return []item{*same}, nil
+	}
 	info, err := j.Dst.Stat(dest)
 	switch {
 	case err == nil && info.IsDir():
@@ -251,6 +261,57 @@ func (j *job) plan() ([]item, error) {
 	return items, nil
 }
 
+// caseOnlyRename handles one entry whose new name in the same folder
+// differs only in upper and lower case (a.txt -> A.txt, dir -> DIR). On a
+// disk that ignores case, the new name is the entry itself: a copy would
+// overwrite it, and a move would put a folder into itself. It returns the
+// item to move, or nil if this is not such a rename or the folder really has
+// another entry with the new name (then the job goes on as usual).
+func (j *job) caseOnlyRename() (*item, error) {
+	if !j.SameFS || len(j.Names) != 1 || j.Dst.Dir(j.Dest) != j.SrcDir {
+		return nil, nil
+	}
+	name, newName := j.Names[0], j.Dst.Base(j.Dest)
+	if name == newName || !strings.EqualFold(name, newName) {
+		return nil, nil
+	}
+	it := item{src: j.Src.Join(j.SrcDir, name), dst: j.Dest}
+	if _, err := j.Dst.Lstat(it.dst); err != nil {
+		return nil, nil // the disk keeps case: a normal rename
+	}
+	entries, err := j.Src.ReadDir(j.SrcDir)
+	if err != nil {
+		return nil, &Error{Code: CodeFailed, Err: err}
+	}
+	for _, e := range entries {
+		if e.Name() == newName {
+			return nil, nil // a different entry
+		}
+	}
+	if !j.Move {
+		return nil, &Error{Code: CodeSameFile,
+			Err: fmt.Errorf("cannot copy %s onto itself: this disk ignores upper and lower case", it.src)}
+	}
+	it.caseRename = true
+	return &it, nil
+}
+
+// renameCase renames it.src to it.dst through a temporary name, because
+// some systems do nothing when only the case changes.
+func (j *job) renameCase(it item) error {
+	suffix := make([]byte, 4)
+	rand.Read(suffix)
+	tmp := j.Src.Join(j.Src.Dir(it.src), "."+j.Src.Base(it.src)+".dirhatch-"+hex.EncodeToString(suffix))
+	if err := j.Src.Rename(it.src, tmp); err != nil {
+		return &Error{Code: CodeFailed, Err: fmt.Errorf("renaming %s: %w", it.src, err)}
+	}
+	if err := j.Src.Rename(tmp, it.dst); err != nil {
+		_ = j.Src.Rename(tmp, it.src)
+		return &Error{Code: CodeFailed, Err: fmt.Errorf("renaming %s: %w", it.src, err)}
+	}
+	return nil
+}
+
 // inside reports whether p is below dir.
 func inside(f vfs.FS, p, dir string) bool {
 	for {
@@ -269,6 +330,16 @@ func inside(f vfs.FS, p, dir string) bool {
 func (j *job) tryRename(it item) (bool, error) {
 	if err := j.ctx.Err(); err != nil {
 		return false, err
+	}
+	if it.caseRename {
+		if err := j.renameCase(it); err != nil {
+			return false, err
+		}
+		j.result.Files++
+		j.progress.FilesTotal++
+		j.progress.FilesDone++
+		j.report(false)
+		return true, nil
 	}
 	srcInfo, err := j.Src.Lstat(it.src)
 	if err != nil {
