@@ -4,7 +4,7 @@ DirHatch is a fast, native, dual-pane file manager for software developers,
 DevOps engineers, and system administrators. It aims to be a modern
 alternative to Midnight Commander:
 
-- two file panels with tabs, each showing a local or remote folder;
+- two file panels, each showing a local or remote folder;
 - SSH and SFTP with your existing `~/.ssh` setup;
 - copying between local and remote machines and between servers;
 - a built-in local and remote terminal that stays in sync with the panels;

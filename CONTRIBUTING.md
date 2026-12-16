@@ -3,6 +3,10 @@
 Thank you for helping! This page explains how to build DirHatch, how we work
 with Git, and what we need from you before a pull request can be merged.
 
+Everyone who takes part follows our [Code of Conduct](CODE_OF_CONDUCT.md).
+Found a security problem? Please report it privately, as described in
+[SECURITY.md](SECURITY.md), not in a public issue.
+
 ## Tools
 
 | Tool | Version | Needed for |
