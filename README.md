@@ -16,7 +16,8 @@ the user interface and Go for the core. It does not use Electron.
 
 ## Status
 
-Early development. There is no usable release yet.
+Early development. There is no usable release yet. See the
+[roadmap](docs/roadmap.md) for planned features.
 
 ## Building
 
