@@ -46,6 +46,7 @@ message Request {
     CopyPauseRequest copy_pause = 13;
     DeleteRequest delete_files = 14;
     MakeDirRequest make_dir = 15;
+    LendOpenRequest lend_open = 16;
   }
 }
 
@@ -267,6 +268,25 @@ message ConnectResponse {
 
 message DisconnectRequest {
   uint64 connection_id = 1;
+}
+
+// LendOpenRequest opens the SFTP server that a root shell in a terminal
+// lends to the file panels (its hooks print OSC 6973;lend;<dir>;<token>, see
+// lend.sh). The core first checks that dir is a real folder owned by root
+// with mode 0711, and that its pipes "in" and "out" are owned by base_uid
+// with mode 0600, so text printed in a terminal cannot fake a root panel.
+// The response is a ConnectResponse: use its connection_id like any other
+// (list, copy, delete, new folder; not for terminals or direct copies) and
+// close it with DisconnectRequest. Errors: "lend_refused" (a check failed),
+// "lend_failed" (the server did not answer).
+message LendOpenRequest {
+  // Connection of the terminal's location, or 0 for this computer.
+  uint64 connection_id = 1;
+  string dir = 2;
+  string token = 3;
+  // The uid that the hooks of the shell DirHatch started report. On this
+  // computer it must be the core's own uid.
+  uint32 base_uid = 4;
 }
 
 // ListSshHostsRequest lists the host names in ~/.ssh/config.

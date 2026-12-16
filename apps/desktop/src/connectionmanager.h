@@ -80,6 +80,23 @@ public:
     // Host names from ~/.ssh/config.
     void listHosts(QObject *context, std::function<void(const QStringList &)> done);
 
+    // Root mode (ADR-0014): a root shell in the terminal of a location
+    // (destination, empty for this computer) lends its rights to the file
+    // panels there. While a lend is set, the panels and copies of that
+    // location use its connection instead of the normal one. setLend()
+    // takes over a connection the core opened for a LendOpenRequest;
+    // clearLend() closes it.
+    void setLend(const QString &destination, quint64 id, const QString &label);
+    void clearLend(const QString &destination);
+    // The lend's connection ID for destination, or 0.
+    quint64 lend(const QString &destination) const;
+    bool isLend(quint64 id) const;
+
+signals:
+    // A lend for destination started or ended.
+    void lendChanged(const QString &destination);
+
+public:
     // Error message for an error code from the core.
     static QString errorText(const QString &code, const QString &message);
 
@@ -116,6 +133,12 @@ private:
     QHash<quint64, Connection> m_connections;
     QHash<QString, std::vector<Waiter>> m_waiting; // destination -> callers
     QHash<QString, QPointer<CoreCall>> m_connecting;
+    struct Lend
+    {
+        quint64 id = 0;
+        QString label;
+    };
+    QHash<QString, Lend> m_lends; // destination -> lend
 };
 
 } // namespace dirhatch

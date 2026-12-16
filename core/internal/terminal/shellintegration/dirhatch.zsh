@@ -9,6 +9,17 @@
 [[ -n $__dirhatch_hooked ]] && return
 typeset -g __dirhatch_hooked=1
 
+# The folder with the hook files, and who started this shell: DirHatch
+# itself, or the boot script after sudo or su (see switch.sh).
+typeset -g __dirhatch_dir=${${(%):-%x}:A:h}
+typeset -g __dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
+typeset -g __dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
+typeset -g __dirhatch_core=${DIRHATCH_CORE-}
+typeset -g __dirhatch_lent=
+unset DIRHATCH_SWITCH_DIR
+# For bin/sudo and bin/su (see wrap.sh).
+export DIRHATCH_BASE_UID=$__dirhatch_base_uid
+
 __dirhatch_urlencode() {
   emulate -L zsh
   local LC_ALL=C str=$1 out= c i
@@ -22,17 +33,39 @@ __dirhatch_urlencode() {
   REPLY=$out
 }
 
+__dirhatch_urlencode "$(id -un 2>/dev/null)"
+typeset -g __dirhatch_user=$REPLY
+
 __dirhatch_precmd() {
   local REPLY
   __dirhatch_urlencode "$PWD"
+  # The folder (OSC 7) and who runs the shell (uid, name, pid).
+  printf '\e]7;file://%s%s\a\e]6973;user;%s;%s;%s\a' "$HOST" "$REPLY" \
+    "$UID" "$__dirhatch_user" "$$"
+  # A root shell after sudo or su lends its rights to the file panels, once.
+  if [[ -n $__dirhatch_switched && -z $__dirhatch_lent ]]; then
+    __dirhatch_lent=1
+    if (( UID == 0 && __dirhatch_base_uid != 0 )); then
+      sh "$__dirhatch_dir/lend.sh" "$$" "$__dirhatch_base_uid" "$__dirhatch_core"
+    fi
+  fi
+  # `sudo -s` and `su` keep the hooks (see wrap.sh). Before every prompt,
+  # in case the user's setup changed PATH after the hooks were loaded.
+  [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
   # "dirhatch=zle" tells DirHatch it can use the key below to change folder.
-  printf '\e]7;file://%s%s\a\e]133;A;dirhatch=zle\a' "$HOST" "$REPLY"
+  printf '\e]133;A;dirhatch=zle\a'
   # Themes may rebuild the prompt before every command: mark its end again.
   [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'%{\e]133;B\a%}'
 }
 
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd __dirhatch_precmd
+
+# The boot script's private folder goes away with the shell.
+if [[ -n $__dirhatch_switched ]]; then
+  __dirhatch_cleanup() { rm -rf -- "$__dirhatch_switched"; }
+  add-zsh-hook zshexit __dirhatch_cleanup
+fi
 
 # DirHatch sends ESC [5001~, then the folder percent-encoded, then BEL. The
 # shell changes folder and redraws its prompt; whatever the user has typed

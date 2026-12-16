@@ -254,9 +254,23 @@ struct TerminalScreen::Private
             if (url.isValid() && url.scheme() == QLatin1String("file") && !url.path().isEmpty())
                 emit d->q->directoryReported(url.host(), url.path(QUrl::FullyDecoded));
         } else if (command == 6973) {
-            if (d->oscBuffer.startsWith("ssh;") && d->oscBuffer.size() > 4)
+            const QList<QByteArray> parts = d->oscBuffer.split(';');
+            if (d->oscBuffer.startsWith("ssh;") && d->oscBuffer.size() > 4) {
                 emit d->q->serverRequested(
                     QUrl::fromPercentEncoding(d->oscBuffer.mid(4)).trimmed());
+            } else if (parts.size() == 4 && parts[0] == "user") {
+                bool uidOk = false;
+                bool pidOk = false;
+                const uint uid = parts[1].toUInt(&uidOk);
+                const qint64 pid = parts[3].toLongLong(&pidOk);
+                if (uidOk && pidOk)
+                    emit d->q->userReported(uid, QUrl::fromPercentEncoding(parts[2]), pid);
+            } else if (parts.size() == 3 && parts[0] == "lend") {
+                emit d->q->lendOffered(QString::fromLatin1(parts[1]),
+                                       QString::fromLatin1(parts[2]));
+            } else if (parts.size() == 2 && parts[0] == "lend-failed") {
+                emit d->q->lendFailed(QString::fromLatin1(parts[1]));
+            }
         } else if (d->oscBuffer.startsWith('A')) {
             emit d->q->promptStarted(QString::fromUtf8(d->oscBuffer.mid(2)));
         } else if (d->oscBuffer.startsWith('B')) {

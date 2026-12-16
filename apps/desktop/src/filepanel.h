@@ -95,6 +95,8 @@ private:
 
     DirectoryModel *m_model;
     QLineEdit *m_pathEdit;
+    // "root" while a root shell lends its rights to this panel's location.
+    QLabel *m_userBadge;
     QTableView *m_view;
     QLineEdit *m_searchEdit;
     QLabel *m_statusLabel;

@@ -73,7 +73,7 @@ func DefaultShell() (string, []string) {
 
 // Environment returns the variables that every terminal gets.
 func Environment(version string) []string {
-	return []string{
+	env := []string{
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"TERM_PROGRAM=DirHatch",
@@ -81,6 +81,12 @@ func Environment(version string) []string {
 		// The hooks hand a plain `ssh host` to DirHatch (local terminal only).
 		"DIRHATCH_SSH=1",
 	}
+	// A root shell can serve SFTP with the core if no system sftp-server
+	// exists (see lend.sh).
+	if core, err := os.Executable(); err == nil {
+		env = append(env, "DIRHATCH_CORE="+core)
+	}
+	return env
 }
 
 // Start starts the shell.

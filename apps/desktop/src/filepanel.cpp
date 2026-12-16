@@ -6,6 +6,7 @@
 #include "keys.h"
 
 #include <QDir>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
@@ -26,6 +27,7 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     : QWidget(parent)
     , m_model(new DirectoryModel(core, connections, this))
     , m_pathEdit(new QLineEdit(this))
+    , m_userBadge(new QLabel(tr("root"), this))
     , m_view(new QTableView(this))
     , m_searchEdit(new QLineEdit(this))
     , m_statusLabel(new QLabel(this))
@@ -39,6 +41,13 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
             m_view->setFocus();
     });
     m_statusLabel->setContentsMargins(6, 2, 6, 2);
+    m_userBadge->setObjectName(QStringLiteral("userBadge"));
+    m_userBadge->setStyleSheet(QStringLiteral(
+        "QLabel { background: #c62828; color: white; font-weight: bold; padding: 1px 6px; }"));
+    m_userBadge->setToolTip(
+        tr("This panel works as root: a root shell in the terminal lends its rights. "
+           "It goes back to your user when that shell exits."));
+    m_userBadge->hide();
 
     m_searchEdit->setPlaceholderText(tr("Search: type the start of a name; Down/Up for more"));
     m_searchEdit->setTextMargins(4, 2, 4, 2);
@@ -79,7 +88,12 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(m_pathEdit);
+    auto *pathRow = new QHBoxLayout;
+    pathRow->setContentsMargins(0, 0, 0, 0);
+    pathRow->setSpacing(0);
+    pathRow->addWidget(m_pathEdit, 1);
+    pathRow->addWidget(m_userBadge);
+    layout->addLayout(pathRow);
     layout->addWidget(m_view, 1);
     layout->addWidget(m_searchEdit);
     layout->addWidget(m_statusLabel);
@@ -404,6 +418,7 @@ void FilePanel::goToLocalDisk()
 
 void FilePanel::updatePath()
 {
+    m_userBadge->setVisible(m_model->isLend());
     if (m_pathEdit->hasFocus())
         return;
     const QString path = m_model->path();

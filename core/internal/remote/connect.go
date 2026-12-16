@@ -21,9 +21,11 @@ type Connection struct {
 	// Home is the folder SFTP starts in, usually the user's home.
 	Home string
 
-	client *ssh.Client
+	client *ssh.Client // nil for a lend from a root shell (see lend.go)
 	sftp   *sftp.Client
 	hops   []*ssh.Client // jump hosts, closed with the connection
+	// closePipes closes a lend's pipes.
+	closePipes func()
 
 	closeOnce sync.Once
 	lost      chan struct{} // closed when the connection ends
@@ -55,7 +57,12 @@ func (c *Connection) Close() {
 		if c.sftp != nil {
 			c.sftp.Close()
 		}
-		c.client.Close()
+		if c.closePipes != nil {
+			c.closePipes()
+		}
+		if c.client != nil {
+			c.client.Close()
+		}
 		for i := len(c.hops) - 1; i >= 0; i-- {
 			c.hops[i].Close()
 		}

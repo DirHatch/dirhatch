@@ -29,6 +29,12 @@ class TerminalWidget;
 // their prompt. directoryChanged() follows `cd` in the shell, and
 // followPanel() types `cd` into the shell, but only while it waits at an
 // empty prompt.
+//
+// Root mode (ADR-0014): the hooks also report who runs the shell, and keep
+// working in shells started by sudo -s, sudo -i, or su. A root shell lends
+// its rights to the panels of this terminal's location: the session opens
+// the lend in the core and sets it in the ConnectionManager, and ends it
+// when that shell exits.
 class TerminalSession : public QObject
 {
     Q_OBJECT
@@ -79,6 +85,18 @@ public:
     RunResult runCommand(const QString &command);
     bool isCommandRunning() const { return m_runningCommand; }
 
+    // Who runs the innermost shell: its user name and whether it is root.
+    // Empty until the first prompt.
+    QString user() const;
+    bool isRoot() const;
+    // The innermost shell runs as another user than the shell DirHatch
+    // started (after sudo -s or su).
+    bool isOtherUser() const;
+    // The user of the shell DirHatch started.
+    QString baseUser() const;
+    // A root shell in this terminal lends its rights to the panels.
+    bool hasLend() const { return m_lend != 0; }
+
 signals:
     void runningChanged(bool running);
     void commandFinished();
@@ -89,6 +107,9 @@ signals:
     void serverRequested(const QString &destination);
     void directoryChanged(const QString &path);
     void syncStateChanged();
+    void userChanged();
+    // Something to tell the user about root mode (for the status bar).
+    void lendMessage(const QString &message);
 
 private:
     void onInput(const QByteArray &data);
@@ -104,6 +125,12 @@ private:
     void releaseConnection();
     bool isOwnHost(const QString &host);
     void setAtPrompt(bool atPrompt);
+    void onUserReported(uint uid, const QString &name, qint64 pid);
+    void onLendOffered(const QString &dir, const QString &token);
+    void onLendFailed(const QString &reason);
+    void endLend();
+    void resetShells();
+    bool hasShell(qint64 pid) const;
 
     CoreClient *m_core;
     TerminalWidget *m_widget;
@@ -136,6 +163,18 @@ private:
     QByteArray m_queuedCommand;
     QString m_directory;
     QString m_integrationScript;
+
+    struct Shell
+    {
+        qint64 pid = 0;
+        uint uid = 0;
+        QString name;
+    };
+    QList<Shell> m_shells; // the shell DirHatch started first, innermost last
+    quint64 m_lend = 0;    // lent by the shell m_lendPid
+    qint64 m_lendPid = 0;
+    QPointer<CoreCall> m_lendCall;
+    qint64 m_lendCallPid = 0;
 };
 
 } // namespace dirhatch

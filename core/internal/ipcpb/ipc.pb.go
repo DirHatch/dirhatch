@@ -247,7 +247,7 @@ func (x CopyQuestion_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CopyQuestion_Kind.Descriptor instead.
 func (CopyQuestion_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{30, 0}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{31, 0}
 }
 
 type CopyAnswerRequest_Action int32
@@ -310,7 +310,7 @@ func (x CopyAnswerRequest_Action) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CopyAnswerRequest_Action.Descriptor instead.
 func (CopyAnswerRequest_Action) EnumDescriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{31, 0}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{32, 0}
 }
 
 // Envelope wraps every message sent in either direction.
@@ -458,6 +458,7 @@ type Request struct {
 	//	*Request_CopyPause
 	//	*Request_DeleteFiles
 	//	*Request_MakeDir
+	//	*Request_LendOpen
 	Body          isRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -635,6 +636,15 @@ func (x *Request) GetMakeDir() *MakeDirRequest {
 	return nil
 }
 
+func (x *Request) GetLendOpen() *LendOpenRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_LendOpen); ok {
+			return x.LendOpen
+		}
+	}
+	return nil
+}
+
 type isRequest_Body interface {
 	isRequest_Body()
 }
@@ -699,6 +709,10 @@ type Request_MakeDir struct {
 	MakeDir *MakeDirRequest `protobuf:"bytes,15,opt,name=make_dir,json=makeDir,proto3,oneof"`
 }
 
+type Request_LendOpen struct {
+	LendOpen *LendOpenRequest `protobuf:"bytes,16,opt,name=lend_open,json=lendOpen,proto3,oneof"`
+}
+
 func (*Request_Hello) isRequest_Body() {}
 
 func (*Request_Ping) isRequest_Body() {}
@@ -728,6 +742,8 @@ func (*Request_CopyPause) isRequest_Body() {}
 func (*Request_DeleteFiles) isRequest_Body() {}
 
 func (*Request_MakeDir) isRequest_Body() {}
+
+func (*Request_LendOpen) isRequest_Body() {}
 
 // Event is sent by the core while a request runs, before its response.
 type Event struct {
@@ -2318,6 +2334,86 @@ func (x *DisconnectRequest) GetConnectionId() uint64 {
 	return 0
 }
 
+// LendOpenRequest opens the SFTP server that a root shell in a terminal
+// lends to the file panels (its hooks print OSC 6973;lend;<dir>;<token>, see
+// lend.sh). The core first checks that dir is a real folder owned by root
+// with mode 0711, and that its pipes "in" and "out" are owned by base_uid
+// with mode 0600, so text printed in a terminal cannot fake a root panel.
+// The response is a ConnectResponse: use its connection_id like any other
+// (list, copy, delete, new folder; not for terminals or direct copies) and
+// close it with DisconnectRequest. Errors: "lend_refused" (a check failed),
+// "lend_failed" (the server did not answer).
+type LendOpenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Connection of the terminal's location, or 0 for this computer.
+	ConnectionId uint64 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Dir          string `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	Token        string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	// The uid that the hooks of the shell DirHatch started report. On this
+	// computer it must be the core's own uid.
+	BaseUid       uint32 `protobuf:"varint,4,opt,name=base_uid,json=baseUid,proto3" json:"base_uid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LendOpenRequest) Reset() {
+	*x = LendOpenRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LendOpenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LendOpenRequest) ProtoMessage() {}
+
+func (x *LendOpenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LendOpenRequest.ProtoReflect.Descriptor instead.
+func (*LendOpenRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *LendOpenRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *LendOpenRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *LendOpenRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *LendOpenRequest) GetBaseUid() uint32 {
+	if x != nil {
+		return x.BaseUid
+	}
+	return 0
+}
+
 // ListSshHostsRequest lists the host names in ~/.ssh/config.
 type ListSshHostsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2327,7 +2423,7 @@ type ListSshHostsRequest struct {
 
 func (x *ListSshHostsRequest) Reset() {
 	*x = ListSshHostsRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[26]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2339,7 +2435,7 @@ func (x *ListSshHostsRequest) String() string {
 func (*ListSshHostsRequest) ProtoMessage() {}
 
 func (x *ListSshHostsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[26]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2352,7 +2448,7 @@ func (x *ListSshHostsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSshHostsRequest.ProtoReflect.Descriptor instead.
 func (*ListSshHostsRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{26}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{27}
 }
 
 type ListSshHostsResponse struct {
@@ -2364,7 +2460,7 @@ type ListSshHostsResponse struct {
 
 func (x *ListSshHostsResponse) Reset() {
 	*x = ListSshHostsResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[27]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2376,7 +2472,7 @@ func (x *ListSshHostsResponse) String() string {
 func (*ListSshHostsResponse) ProtoMessage() {}
 
 func (x *ListSshHostsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[27]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2389,7 +2485,7 @@ func (x *ListSshHostsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSshHostsResponse.ProtoReflect.Descriptor instead.
 func (*ListSshHostsResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{27}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListSshHostsResponse) GetHosts() []string {
@@ -2430,7 +2526,7 @@ type CopyRequest struct {
 
 func (x *CopyRequest) Reset() {
 	*x = CopyRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[28]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2442,7 +2538,7 @@ func (x *CopyRequest) String() string {
 func (*CopyRequest) ProtoMessage() {}
 
 func (x *CopyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[28]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2455,7 +2551,7 @@ func (x *CopyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyRequest.ProtoReflect.Descriptor instead.
 func (*CopyRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{28}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CopyRequest) GetSrcConnectionId() uint64 {
@@ -2527,7 +2623,7 @@ type CopyProgress struct {
 
 func (x *CopyProgress) Reset() {
 	*x = CopyProgress{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[29]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2539,7 +2635,7 @@ func (x *CopyProgress) String() string {
 func (*CopyProgress) ProtoMessage() {}
 
 func (x *CopyProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[29]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2552,7 +2648,7 @@ func (x *CopyProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyProgress.ProtoReflect.Descriptor instead.
 func (*CopyProgress) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{29}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CopyProgress) GetScanning() bool {
@@ -2635,7 +2731,7 @@ type CopyQuestion struct {
 
 func (x *CopyQuestion) Reset() {
 	*x = CopyQuestion{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[30]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2647,7 +2743,7 @@ func (x *CopyQuestion) String() string {
 func (*CopyQuestion) ProtoMessage() {}
 
 func (x *CopyQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[30]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2660,7 +2756,7 @@ func (x *CopyQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyQuestion.ProtoReflect.Descriptor instead.
 func (*CopyQuestion) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{30}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CopyQuestion) GetQuestionId() uint32 {
@@ -2755,7 +2851,7 @@ type CopyAnswerRequest struct {
 
 func (x *CopyAnswerRequest) Reset() {
 	*x = CopyAnswerRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[31]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2767,7 +2863,7 @@ func (x *CopyAnswerRequest) String() string {
 func (*CopyAnswerRequest) ProtoMessage() {}
 
 func (x *CopyAnswerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[31]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2780,7 +2876,7 @@ func (x *CopyAnswerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyAnswerRequest.ProtoReflect.Descriptor instead.
 func (*CopyAnswerRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{31}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CopyAnswerRequest) GetCopyId() uint64 {
@@ -2829,7 +2925,7 @@ type CopyPauseRequest struct {
 
 func (x *CopyPauseRequest) Reset() {
 	*x = CopyPauseRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[32]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2841,7 +2937,7 @@ func (x *CopyPauseRequest) String() string {
 func (*CopyPauseRequest) ProtoMessage() {}
 
 func (x *CopyPauseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[32]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2854,7 +2950,7 @@ func (x *CopyPauseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyPauseRequest.ProtoReflect.Descriptor instead.
 func (*CopyPauseRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{32}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CopyPauseRequest) GetCopyId() uint64 {
@@ -2888,7 +2984,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2900,7 +2996,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[33]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2913,7 +3009,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{33}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteRequest) GetConnectionId() uint64 {
@@ -2949,7 +3045,7 @@ type MakeDirRequest struct {
 
 func (x *MakeDirRequest) Reset() {
 	*x = MakeDirRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2961,7 +3057,7 @@ func (x *MakeDirRequest) String() string {
 func (*MakeDirRequest) ProtoMessage() {}
 
 func (x *MakeDirRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[34]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2974,7 +3070,7 @@ func (x *MakeDirRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeDirRequest.ProtoReflect.Descriptor instead.
 func (*MakeDirRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{34}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *MakeDirRequest) GetConnectionId() uint64 {
@@ -3005,7 +3101,7 @@ type CopyResponse struct {
 
 func (x *CopyResponse) Reset() {
 	*x = CopyResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3017,7 +3113,7 @@ func (x *CopyResponse) String() string {
 func (*CopyResponse) ProtoMessage() {}
 
 func (x *CopyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[35]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3030,7 +3126,7 @@ func (x *CopyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyResponse.ProtoReflect.Descriptor instead.
 func (*CopyResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{35}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *CopyResponse) GetFiles() int64 {
@@ -3070,7 +3166,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3082,7 +3178,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3095,7 +3191,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{36}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{37}
 }
 
 type Error struct {
@@ -3110,7 +3206,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3122,7 +3218,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3135,7 +3231,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{37}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Error) GetCode() string {
@@ -3163,7 +3259,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bresponse\x18\x03 \x01(\v2\x16.dirhatch.ipc.ResponseH\x00R\bresponse\x12.\n" +
 	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancel\x12+\n" +
 	"\x05event\x18\x05 \x01(\v2\x13.dirhatch.ipc.EventH\x00R\x05eventB\x06\n" +
-	"\x04kind\"\xe0\a\n" +
+	"\x04kind\"\x9e\b\n" +
 	"\aRequest\x122\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1a.dirhatch.ipc.HelloRequestH\x00R\x05hello\x12/\n" +
 	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04ping\x129\n" +
@@ -3184,7 +3280,8 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\n" +
 	"copy_pause\x18\r \x01(\v2\x1e.dirhatch.ipc.CopyPauseRequestH\x00R\tcopyPause\x12@\n" +
 	"\fdelete_files\x18\x0e \x01(\v2\x1b.dirhatch.ipc.DeleteRequestH\x00R\vdeleteFiles\x129\n" +
-	"\bmake_dir\x18\x0f \x01(\v2\x1c.dirhatch.ipc.MakeDirRequestH\x00R\amakeDirB\x06\n" +
+	"\bmake_dir\x18\x0f \x01(\v2\x1c.dirhatch.ipc.MakeDirRequestH\x00R\amakeDir\x12<\n" +
+	"\tlend_open\x18\x10 \x01(\v2\x1d.dirhatch.ipc.LendOpenRequestH\x00R\blendOpenB\x06\n" +
 	"\x04body\"\xfb\x03\n" +
 	"\x05Event\x12H\n" +
 	"\x10list_dir_started\x18\x01 \x01(\v2\x1c.dirhatch.ipc.ListDirStartedH\x00R\x0elistDirStarted\x12?\n" +
@@ -3297,7 +3394,12 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
 	"\x04home\x18\x03 \x01(\tR\x04home\"8\n" +
 	"\x11DisconnectRequest\x12#\n" +
-	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\"\x15\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\"y\n" +
+	"\x0fLendOpenRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\x12\x19\n" +
+	"\bbase_uid\x18\x04 \x01(\rR\abaseUid\"\x15\n" +
 	"\x13ListSshHostsRequest\",\n" +
 	"\x14ListSshHostsResponse\x12\x14\n" +
 	"\x05hosts\x18\x01 \x03(\tR\x05hosts\"\xd4\x01\n" +
@@ -3388,7 +3490,7 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 }
 
 var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(DirEntry_Type)(0),               // 0: dirhatch.ipc.DirEntry.Type
 	(ConnectRequest_ForwardAgent)(0), // 1: dirhatch.ipc.ConnectRequest.ForwardAgent
@@ -3421,18 +3523,19 @@ var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(*ConnectAnswerRequest)(nil),     // 28: dirhatch.ipc.ConnectAnswerRequest
 	(*ConnectResponse)(nil),          // 29: dirhatch.ipc.ConnectResponse
 	(*DisconnectRequest)(nil),        // 30: dirhatch.ipc.DisconnectRequest
-	(*ListSshHostsRequest)(nil),      // 31: dirhatch.ipc.ListSshHostsRequest
-	(*ListSshHostsResponse)(nil),     // 32: dirhatch.ipc.ListSshHostsResponse
-	(*CopyRequest)(nil),              // 33: dirhatch.ipc.CopyRequest
-	(*CopyProgress)(nil),             // 34: dirhatch.ipc.CopyProgress
-	(*CopyQuestion)(nil),             // 35: dirhatch.ipc.CopyQuestion
-	(*CopyAnswerRequest)(nil),        // 36: dirhatch.ipc.CopyAnswerRequest
-	(*CopyPauseRequest)(nil),         // 37: dirhatch.ipc.CopyPauseRequest
-	(*DeleteRequest)(nil),            // 38: dirhatch.ipc.DeleteRequest
-	(*MakeDirRequest)(nil),           // 39: dirhatch.ipc.MakeDirRequest
-	(*CopyResponse)(nil),             // 40: dirhatch.ipc.CopyResponse
-	(*Ack)(nil),                      // 41: dirhatch.ipc.Ack
-	(*Error)(nil),                    // 42: dirhatch.ipc.Error
+	(*LendOpenRequest)(nil),          // 31: dirhatch.ipc.LendOpenRequest
+	(*ListSshHostsRequest)(nil),      // 32: dirhatch.ipc.ListSshHostsRequest
+	(*ListSshHostsResponse)(nil),     // 33: dirhatch.ipc.ListSshHostsResponse
+	(*CopyRequest)(nil),              // 34: dirhatch.ipc.CopyRequest
+	(*CopyProgress)(nil),             // 35: dirhatch.ipc.CopyProgress
+	(*CopyQuestion)(nil),             // 36: dirhatch.ipc.CopyQuestion
+	(*CopyAnswerRequest)(nil),        // 37: dirhatch.ipc.CopyAnswerRequest
+	(*CopyPauseRequest)(nil),         // 38: dirhatch.ipc.CopyPauseRequest
+	(*DeleteRequest)(nil),            // 39: dirhatch.ipc.DeleteRequest
+	(*MakeDirRequest)(nil),           // 40: dirhatch.ipc.MakeDirRequest
+	(*CopyResponse)(nil),             // 41: dirhatch.ipc.CopyResponse
+	(*Ack)(nil),                      // 42: dirhatch.ipc.Ack
+	(*Error)(nil),                    // 43: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	6,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
@@ -3448,41 +3551,42 @@ var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	26, // 10: dirhatch.ipc.Request.connect:type_name -> dirhatch.ipc.ConnectRequest
 	28, // 11: dirhatch.ipc.Request.connect_answer:type_name -> dirhatch.ipc.ConnectAnswerRequest
 	30, // 12: dirhatch.ipc.Request.disconnect:type_name -> dirhatch.ipc.DisconnectRequest
-	31, // 13: dirhatch.ipc.Request.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsRequest
-	33, // 14: dirhatch.ipc.Request.copy:type_name -> dirhatch.ipc.CopyRequest
-	36, // 15: dirhatch.ipc.Request.copy_answer:type_name -> dirhatch.ipc.CopyAnswerRequest
-	37, // 16: dirhatch.ipc.Request.copy_pause:type_name -> dirhatch.ipc.CopyPauseRequest
-	38, // 17: dirhatch.ipc.Request.delete_files:type_name -> dirhatch.ipc.DeleteRequest
-	39, // 18: dirhatch.ipc.Request.make_dir:type_name -> dirhatch.ipc.MakeDirRequest
-	15, // 19: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
-	16, // 20: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
-	22, // 21: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
-	23, // 22: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
-	27, // 23: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
-	34, // 24: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
-	35, // 25: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
-	11, // 26: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	13, // 27: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	17, // 28: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
-	24, // 29: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
-	25, // 30: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
-	29, // 31: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
-	32, // 32: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
-	41, // 33: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
-	40, // 34: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
-	42, // 35: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	18, // 36: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
-	0,  // 37: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
-	0,  // 38: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
-	1,  // 39: dirhatch.ipc.ConnectRequest.forward_agent:type_name -> dirhatch.ipc.ConnectRequest.ForwardAgent
-	2,  // 40: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
-	3,  // 41: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
-	4,  // 42: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
-	43, // [43:43] is the sub-list for method output_type
-	43, // [43:43] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	32, // 13: dirhatch.ipc.Request.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsRequest
+	34, // 14: dirhatch.ipc.Request.copy:type_name -> dirhatch.ipc.CopyRequest
+	37, // 15: dirhatch.ipc.Request.copy_answer:type_name -> dirhatch.ipc.CopyAnswerRequest
+	38, // 16: dirhatch.ipc.Request.copy_pause:type_name -> dirhatch.ipc.CopyPauseRequest
+	39, // 17: dirhatch.ipc.Request.delete_files:type_name -> dirhatch.ipc.DeleteRequest
+	40, // 18: dirhatch.ipc.Request.make_dir:type_name -> dirhatch.ipc.MakeDirRequest
+	31, // 19: dirhatch.ipc.Request.lend_open:type_name -> dirhatch.ipc.LendOpenRequest
+	15, // 20: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	16, // 21: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	22, // 22: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
+	23, // 23: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
+	27, // 24: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
+	35, // 25: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
+	36, // 26: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
+	11, // 27: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	13, // 28: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	17, // 29: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	24, // 30: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
+	25, // 31: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
+	29, // 32: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
+	33, // 33: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
+	42, // 34: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
+	41, // 35: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
+	43, // 36: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	18, // 37: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	0,  // 38: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 39: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	1,  // 40: dirhatch.ipc.ConnectRequest.forward_agent:type_name -> dirhatch.ipc.ConnectRequest.ForwardAgent
+	2,  // 41: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
+	3,  // 42: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
+	4,  // 43: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
+	44, // [44:44] is the sub-list for method output_type
+	44, // [44:44] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -3512,6 +3616,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Request_CopyPause)(nil),
 		(*Request_DeleteFiles)(nil),
 		(*Request_MakeDir)(nil),
+		(*Request_LendOpen)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_ListDirStarted)(nil),
@@ -3540,7 +3645,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   38,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

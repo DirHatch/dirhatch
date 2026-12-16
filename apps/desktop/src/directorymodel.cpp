@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QPalette>
+#include <QTimer>
 
 #include <algorithm>
 #include <numeric>
@@ -52,7 +53,10 @@ DirectoryModel::DirectoryModel(CoreClient *core, ConnectionManager *connections,
     : QAbstractTableModel(parent)
     , m_core(core)
     , m_connections(connections)
-{}
+{
+    if (connections)
+        connect(connections, &ConnectionManager::lendChanged, this, &DirectoryModel::onLendChanged);
+}
 
 DirectoryModel::DirectoryModel(CoreClient *core, QObject *parent)
     : DirectoryModel(core, nullptr, parent)
@@ -62,7 +66,7 @@ DirectoryModel::~DirectoryModel()
 {
     cancelCall();
     releasePending();
-    if (m_connection && m_connections)
+    if (m_connection && m_connections && !m_connectionIsLend)
         m_connections->release(m_connection);
 }
 
@@ -80,6 +84,13 @@ void DirectoryModel::openAt(const QString &destination, const QString &path, con
     m_selectName = selectName;
     m_errorString.clear();
 
+    // A root shell lends its rights to this location: read through it.
+    if (const quint64 lend = m_connections ? m_connections->lend(destination) : 0) {
+        m_pendingConnection = lend;
+        m_pendingIsLend = true;
+        startListing(destination, lend, path, child);
+        return;
+    }
     if (destination.isEmpty()) {
         startListing({}, 0, path, child);
         return;
@@ -125,9 +136,10 @@ void DirectoryModel::startListing(const QString &destination, quint64 connection
 
 void DirectoryModel::releasePending()
 {
-    if (m_pendingConnection && m_connections)
+    if (m_pendingConnection && m_connections && !m_pendingIsLend)
         m_connections->release(m_pendingConnection);
     m_pendingConnection = 0;
+    m_pendingIsLend = false;
 }
 
 QString DirectoryModel::displayPath() const
@@ -159,6 +171,20 @@ void DirectoryModel::reload()
     open(m_path);
 }
 
+void DirectoryModel::onLendChanged(const QString &destination)
+{
+    if (destination != m_destination || m_state == State::Empty)
+        return;
+    // Later: a lend may end while this model handles an answer (a lost
+    // connection), and opening now would replace the call being handled.
+    QTimer::singleShot(0, this, [this, destination] {
+        if (destination != m_destination)
+            return;
+        open(m_path);
+        m_homeOnFailure = true;
+    });
+}
+
 void DirectoryModel::cancelCall()
 {
     if (m_call)
@@ -170,9 +196,10 @@ void DirectoryModel::onEvent(const ipc::Event &event)
 {
     if (event.hasListDirStarted()) {
         // The new folder is open: from now on the model is where it is.
-        if (m_connection && m_connections)
+        if (m_connection && m_connections && !m_connectionIsLend)
             m_connections->release(m_connection);
         m_connection = std::exchange(m_pendingConnection, 0);
+        m_connectionIsLend = std::exchange(m_pendingIsLend, false);
         m_destination = m_pendingDestination;
         m_label = m_connections && m_connection ? m_connections->label(m_connection) : QString();
         beginResetModel();
@@ -262,10 +289,16 @@ void DirectoryModel::onFinished(const ipc::Response &response)
             }
         }
         releasePending();
+        if (std::exchange(m_homeOnFailure, false)) {
+            // Root mode ended and the user cannot read this folder.
+            openAt(m_destination, {});
+            return;
+        }
         m_errorString = errorText(response.error());
         setState(State::Failed);
         return;
     }
+    m_homeOnFailure = false;
     setState(State::Loaded);
     if (m_selectName.isEmpty())
         return;

@@ -8,6 +8,16 @@
 [[ -n $__dirhatch_hooked ]] && return
 __dirhatch_hooked=1
 
+# The folder with the hook files, and who started this shell: DirHatch
+# itself, or the boot script after sudo or su (see switch.sh).
+__dirhatch_dir=${BASH_SOURCE[0]%/*}
+__dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
+__dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
+__dirhatch_core=${DIRHATCH_CORE-}
+unset DIRHATCH_SWITCH_DIR
+# For bin/sudo and bin/su (see wrap.sh).
+export DIRHATCH_BASE_UID=$__dirhatch_base_uid
+
 # DirHatch types " cd ..." (with a leading space) when the panel changes
 # folder; keep those commands out of the history.
 case ":$HISTCONTROL:" in
@@ -32,10 +42,27 @@ __dirhatch_urlencode() {
   __dirhatch_reply=$out
 }
 
+__dirhatch_urlencode "$(id -un 2>/dev/null)"
+__dirhatch_user=$__dirhatch_reply
+
 __dirhatch_prompt() {
   local status=$?
   __dirhatch_urlencode "$PWD"
-  printf '\e]7;file://%s%s\a\e]133;A\a' "$HOSTNAME" "$__dirhatch_reply"
+  # The folder (OSC 7), who runs the shell (uid, name, pid), and the start
+  # of the prompt (OSC 133 A).
+  printf '\e]7;file://%s%s\a\e]6973;user;%s;%s;%s\a' "$HOSTNAME" "$__dirhatch_reply" \
+    "$UID" "$__dirhatch_user" "$$"
+  # A root shell after sudo or su lends its rights to the file panels, once.
+  if [[ -n $__dirhatch_switched && -z $__dirhatch_lent ]]; then
+    __dirhatch_lent=1
+    if (( UID == 0 && __dirhatch_base_uid != 0 )); then
+      sh "$__dirhatch_dir/lend.sh" "$$" "$__dirhatch_base_uid" "$__dirhatch_core"
+    fi
+  fi
+  # `sudo -s` and `su` keep the hooks (see wrap.sh). Before every prompt,
+  # in case the user's setup changed PATH after the hooks were loaded.
+  [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
+  printf '\e]133;A\a'
   # Other prompt commands may rebuild the prompt: mark its end again.
   [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'\[\e]133;B\a\]'
   return $status
@@ -43,6 +70,12 @@ __dirhatch_prompt() {
 
 # Run last, after anything that rebuilds PS1.
 PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }__dirhatch_prompt"
+
+# The boot script's private folder goes away with the shell, unless the
+# user's own setup already uses the EXIT trap.
+if [[ -n $__dirhatch_switched && -z $(trap -p EXIT) ]]; then
+  trap 'rm -rf -- "$__dirhatch_switched"' EXIT
+fi
 
 # A plain `ssh host` (also with -p port or -l user) opens the server in
 # DirHatch: the panel connects, and the terminal shows a shell there with

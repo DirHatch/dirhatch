@@ -187,6 +187,8 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 		return s.deleteFiles(ctx, id, body.DeleteFiles, emit)
 	case *ipcpb.Request_MakeDir:
 		return s.makeDir(body.MakeDir)
+	case *ipcpb.Request_LendOpen:
+		return s.lendOpen(ctx, id, body.LendOpen)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}

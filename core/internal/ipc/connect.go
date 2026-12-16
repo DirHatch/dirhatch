@@ -92,6 +92,35 @@ func (s *Server) connect(ctx context.Context, id uint64, req *ipcpb.ConnectReque
 	}}}
 }
 
+// lendOpen opens the SFTP server that a root shell in a terminal lends to
+// the panels. It becomes a connection with the request's ID.
+func (s *Server) lendOpen(ctx context.Context, id uint64, req *ipcpb.LendOpenRequest) *ipcpb.Response {
+	l := remote.Lend{Dir: req.GetDir(), Token: req.GetToken(), BaseUID: req.GetBaseUid()}
+	var lend *remote.Connection
+	if cid := req.GetConnectionId(); cid != 0 {
+		conn, err := s.connection(cid)
+		if err != nil {
+			return remoteError(err)
+		}
+		if lend, err = conn.OpenLend(ctx, l); err != nil {
+			return remoteError(err)
+		}
+	} else {
+		var err error
+		if lend, err = remote.OpenLocalLend(ctx, l); err != nil {
+			return remoteError(err)
+		}
+	}
+	s.mu.Lock()
+	s.connections[id] = lend
+	s.mu.Unlock()
+	return &ipcpb.Response{Body: &ipcpb.Response_Connect{Connect: &ipcpb.ConnectResponse{
+		ConnectionId: id,
+		Label:        lend.Target.Label(),
+		Home:         lend.Home,
+	}}}
+}
+
 // connectAnswer runs in the read loop: the connect request is waiting.
 func (s *Server) connectAnswer(req *ipcpb.ConnectAnswerRequest) *ipcpb.Response {
 	s.mu.Lock()

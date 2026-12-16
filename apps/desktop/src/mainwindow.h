@@ -158,6 +158,8 @@ private:
     QLabel *m_coreStatus;
     QPushButton *m_restartCore;
     QLabel *m_syncStatus;
+    // The user of the shown terminal's shell, after sudo -s or su.
+    QLabel *m_shellUser = nullptr;
     QPushButton *m_enableSync;
     QTimer *m_syncWaitTimer;
     // Folder a panel is opening because the terminal changed to it.
