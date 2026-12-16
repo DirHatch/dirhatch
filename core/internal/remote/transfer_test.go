@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DirHatch/dirhatch/core/internal/testsshd"
+	"github.com/DirHatch/dirhatch/core/internal/textfile"
 	"github.com/DirHatch/dirhatch/core/internal/transfer"
 	"github.com/DirHatch/dirhatch/core/internal/vfs"
 )
@@ -146,5 +147,49 @@ func TestTransferWithServer(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Fatalf("left behind: %s", strings.Join(names, ", "))
+	}
+}
+
+func TestTextFileWithServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("server paths are this computer's paths in the test")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := startServer(t, testsshd.Options{Password: "secret", Root: root})
+	e := newEnv(t, map[string]*testsshd.Server{"test": server}, "")
+	e.trust(t, server, server.HostKey.PublicKey())
+	c, err := connect(t, e, "test", &scripted{answers: map[PromptKind][]string{PromptPassword: {"secret"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "f.txt")
+	os.WriteFile(path, []byte("caf\xE9"), 0o600)
+
+	var info textfile.Info
+	var text []byte
+	err = textfile.Read(context.Background(), c.FS(), path, textfile.ReadOptions{},
+		func(i textfile.Info) error { info = i; return nil },
+		func(data []byte) error { text = append(text, data...); return nil })
+	if err != nil || string(text) != "café" || info.Encoding != "windows-1252" {
+		t.Fatalf("read %q %+v: %v", text, info, err)
+	}
+
+	next := "naïve"
+	saved, err := textfile.Save(context.Background(), c.FS(), path, textfile.SaveOptions{
+		Encoding: info.Encoding, Size: int64(len(next)),
+		ExpectSize: info.Size, ExpectModTime: info.ModTime,
+		Next: func(context.Context) ([]byte, error) { return []byte(next), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRead(t, path); got != "na\xEFve" || saved.Mode().Perm() != 0o600 {
+		t.Fatalf("file %q, mode %v", got, saved.Mode())
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 1 {
+		t.Fatalf("left files behind: %v", entries)
 	}
 }

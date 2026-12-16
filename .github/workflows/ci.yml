@@ -90,7 +90,7 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
-          modules: qtgrpc
+          modules: qtgrpc qt5compat
           cache: true
           aqtsource: ${{ matrix.aqtsource }}
       - name: Install build tools (Linux)

@@ -49,6 +49,14 @@ func (f sftpFS) Create(p string, perm fs.FileMode) (io.WriteCloser, error) {
 	return remoteWriter{file}, nil
 }
 
+func (f sftpFS) OpenWrite(p string) (io.WriteCloser, error) {
+	file, err := f.c.sftp.OpenFile(p, os.O_WRONLY|os.O_TRUNC)
+	if err != nil {
+		return nil, err
+	}
+	return remoteWriter{file}, nil
+}
+
 func (f sftpFS) Mkdir(p string, perm fs.FileMode) error {
 	if err := f.c.sftp.Mkdir(p); err != nil {
 		return err

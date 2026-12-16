@@ -7,7 +7,7 @@ with Git, and what we need from you before a pull request can be merged.
 
 | Tool | Version | Needed for |
 |---|---|---|
-| Qt | 6.12 (with the Qt Protobuf module) | the desktop app |
+| Qt | 6.12 (with the Qt Protobuf and Qt 5 Compatibility modules) | the desktop app |
 | Go | see `go.mod` | the core |
 | CMake | 3.28 or newer | building everything |
 | Ninja | any recent | building everything |
@@ -18,14 +18,14 @@ with Git, and what we need from you before a pull request can be merged.
 ### macOS
 
 ```sh
-brew install qtbase qtgrpc go cmake ninja protobuf buf clang-format
+brew install qtbase qtgrpc qt5compat go cmake ninja protobuf buf clang-format
 ```
 
 ### Linux
 
 Distribution Qt packages are often older than 6.12. Install Qt 6.12 with the
 [Qt online installer](https://www.qt.io/download-qt-installer-oss) (select
-the *Qt Protobuf and Qt gRPC* add-on) or with
+the *Qt Protobuf and Qt gRPC* add-on and *Qt 5 Compatibility Module*) or with
 [aqtinstall](https://github.com/miurahr/aqtinstall), then:
 
 ```sh
@@ -38,7 +38,7 @@ Install Go from https://go.dev/dl/.
 
 - Visual Studio 2022 or newer with the "Desktop development with C++" workload.
 - Qt 6.12 for MSVC 2022 64-bit from the Qt online installer, with the
-  *Qt Protobuf and Qt gRPC* add-on.
+  *Qt Protobuf and Qt gRPC* add-on and *Qt 5 Compatibility Module*.
 - Go from https://go.dev/dl/, then `choco install ninja protoc` (or install
   them by hand).
 - Run the build commands from a "x64 Native Tools Command Prompt".

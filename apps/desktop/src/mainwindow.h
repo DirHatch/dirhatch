@@ -10,6 +10,7 @@
 
 #include <memory>
 
+class QCloseEvent;
 class QKeyEvent;
 class QSplitter;
 class QThread;
@@ -18,6 +19,7 @@ class QTimer;
 class QToolButton;
 
 class QLabel;
+class QMenu;
 class QPushButton;
 
 namespace dirhatch {
@@ -26,6 +28,7 @@ class CommandLine;
 class CoreClient;
 class ConnectionManager;
 class DialogPromptHandler;
+class EditorView;
 class FilePanel;
 class TerminalSession;
 class TerminalWidget;
@@ -52,6 +55,8 @@ class TerminalWidget;
 // Alt+O (Option+O on macOS) opens the folder under the cursor in the other
 // panel; Alt+I opens the active panel's folder there. The keyboard stays
 // in the active panel.
+// F3 views and F4 edits the file under the cursor in the built-in viewer
+// and editor, which cover the panels until closed (ADR-0015).
 // F7 creates a folder. F8 deletes after asking: local entries go to the
 // Trash, Shift+F8 deletes them for good; servers have no trash.
 // Each copy has a progress window; its Background button hides it, and a
@@ -99,6 +104,11 @@ public:
     // Opens panel's folder in the other panel, or with underCursor the
     // folder under panel's cursor (a file: panel's folder).
     void openInOtherPanel(FilePanel *panel, bool underCursor);
+    // Opens the file under the active panel's cursor in the viewer (or the
+    // editor). Does nothing for a folder or "..".
+    void openEditor(bool edit);
+    // The open viewer or editor, or nullptr.
+    EditorView *editorView() const { return m_editorView; }
     // Answers copy questions instead of the dialogs (for tests).
     void setCopyQuestionHandler(CopyJob::QuestionHandler handler)
     {
@@ -111,6 +121,8 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    // Asks the editor to save unsaved changes first.
+    void closeEvent(QCloseEvent *event) override;
 
 private:
     void applyLayout();
@@ -140,9 +152,16 @@ private:
     void updateSyncStatus();
     void createMenus();
     void showConnectDialog();
+    void closeEditor();
 
     CoreClient *m_core;
     ConnectionManager *m_connections;
+    // Page 0: panels, terminal, and command line. Page 1: the editor.
+    QStackedWidget *m_pages;
+    EditorView *m_editorView = nullptr;
+    // The window closes once the editor has closed.
+    bool m_closeAfterEditor = false;
+    QMenu *m_panelMenu = nullptr;
     std::unique_ptr<DialogPromptHandler> m_promptHandler;
     FilePanel *m_left;
     FilePanel *m_right;

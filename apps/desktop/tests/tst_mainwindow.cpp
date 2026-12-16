@@ -5,11 +5,16 @@
 #include "copyjob.h"
 #include "coreclient.h"
 #include "directorymodel.h"
+#include "editorview.h"
 #include "filepanel.h"
 #include "keys.h"
 #include "mainwindow.h"
+#include "syntax.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
+
+#include <Scintilla.h>
+#include <ScintillaEditBase.h>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -31,6 +36,7 @@ using dirhatch::CommandLine;
 using dirhatch::CopyJob;
 using dirhatch::CoreClient;
 using dirhatch::DirectoryModel;
+using dirhatch::EditorView;
 using dirhatch::FilePanel;
 using dirhatch::MainWindow;
 using dirhatch::TerminalSession;
@@ -52,6 +58,33 @@ void touch(const QString &path)
 {
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));
+}
+
+void writeFile(const QString &path, const QByteArray &data)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(data);
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Clicks the button with this text in the message box the editor shows.
+void answer(EditorView *editor, const QString &button)
+{
+    QMessageBox *box = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((box = editor->findChild<QMessageBox *>()) != nullptr, 15s);
+    for (QAbstractButton *b : box->buttons()) {
+        if (b->text() == button) {
+            b->click();
+            return;
+        }
+    }
+    QFAIL(qPrintable(QStringLiteral("no button ") + button));
 }
 
 } // namespace
@@ -662,6 +695,101 @@ private slots:
         QTest::keyClick(search, Qt::Key_Escape);
         QVERIFY(!search->isVisible());
         QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
+    }
+
+    void detectsLanguages()
+    {
+        QCOMPARE(dirhatch::languageForFile(QStringLiteral("main.CPP")), QStringLiteral("C/C++"));
+        QCOMPARE(dirhatch::languageForFile(QStringLiteral("CMakeLists.txt")),
+                 QStringLiteral("CMake"));
+        QCOMPARE(dirhatch::languageForFile(QStringLiteral(".zshrc")), QStringLiteral("Shell"));
+        QCOMPARE(
+            dirhatch::languageForFile(QStringLiteral("run"), "#!/usr/bin/env -S python3.12 -u"),
+            QStringLiteral("Python"));
+        QCOMPARE(dirhatch::languageForFile(QStringLiteral("run"), "#!/bin/sh"),
+                 QStringLiteral("Shell"));
+        QVERIFY(dirhatch::languageForFile(QStringLiteral("notes.txt"), "plain").isEmpty());
+    }
+
+    void viewsAndEditsFiles()
+    {
+        const QString path = m_dir + QStringLiteral("/notes.txt");
+        const QByteArray original = "Привіт\r\nworld\r\n";
+        writeFile(path, original);
+        writeFile(m_dir + QStringLiteral("/data.bin"), QByteArray("\x7f"
+                                                                  "ELF\0\1",
+                                                                  6));
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        openWindow(window, core);
+        FilePanel *panel = window.leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 8, 15s);
+        const auto select = [&](const QString &name) {
+            QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
+            QTest::keyClicks(panel->searchField(), name);
+            QTest::keyClick(panel->searchField(), Qt::Key_Return);
+            QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), name, 15s);
+        };
+
+        // F3 views: read-only, over the panels; F3 closes.
+        select(QStringLiteral("notes.txt"));
+        QTest::keyClick(view, Qt::Key_F3);
+        EditorView *editor = window.editorView();
+        QVERIFY(editor);
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        QCOMPARE(editor->text(), original);
+        QCOMPARE(canonical(editor->path()), path);
+        QVERIFY(!editor->isEditing());
+        QVERIFY(!view->isVisible());
+        QTest::keyClicks(editor->editor(), QStringLiteral("x"));
+        QCOMPARE(editor->text(), original);
+        QTest::keyClick(editor->editor(), Qt::Key_F3);
+        QVERIFY(!window.editorView());
+        QTRY_VERIFY(view->hasFocus());
+
+        // F4 edits; F2 saves and keeps the CRLF line endings.
+        QTest::keyClick(view, Qt::Key_F4);
+        editor = window.editorView();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        QVERIFY(editor->isEditing());
+        editor->editor()->send(SCI_DOCUMENTEND);
+        QTest::keyClicks(editor->editor(), QStringLiteral("more"));
+        QTest::keyClick(editor->editor(), Qt::Key_Return);
+        QVERIFY(editor->isModified());
+        QSignalSpy saved(editor, &EditorView::saved);
+        QTest::keyClick(editor->editor(), Qt::Key_F2);
+        QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 15s);
+        QCOMPARE(readFile(path), original + "more\r\n");
+        QVERIFY(!editor->isModified());
+
+        // Changed by someone else: saving asks first.
+        writeFile(path, "changed elsewhere");
+        QTest::keyClicks(editor->editor(), QStringLiteral("!"));
+        QTest::keyClick(editor->editor(), Qt::Key_F2);
+        answer(editor, QStringLiteral("Overwrite"));
+        QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 2, 15s);
+        QCOMPARE(readFile(path), editor->text());
+
+        // Closing the window or Esc with unsaved changes asks; the file
+        // stays as saved.
+        const QByteArray last = readFile(path);
+        QTest::keyClicks(editor->editor(), QStringLiteral("?"));
+        QVERIFY(!window.close());
+        answer(editor, QStringLiteral("Cancel"));
+        QVERIFY(window.isVisible());
+        QCOMPARE(window.editorView(), editor);
+        QTest::keyClick(editor->editor(), Qt::Key_Escape);
+        answer(editor, QStringLiteral("Don't Save"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window.editorView(), 15s);
+        QCOMPARE(readFile(path), last);
+
+        // F4 on a binary file asks first.
+        select(QStringLiteral("data.bin"));
+        QTest::keyClick(view, Qt::Key_F4);
+        editor = window.editorView();
+        answer(editor, QStringLiteral("Cancel"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window.editorView(), 15s);
     }
 
     void terminalFollowsTheActivePanel()

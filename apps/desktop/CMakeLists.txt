@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Widgets Protobuf)
+# Core5Compat: for Scintilla (third_party), so Qt can follow its links.
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Widgets Protobuf Core5Compat)
 qt_standard_project_setup()
 
 # C++ code for the UI <-> core messages, generated from the shared schema.
@@ -31,6 +32,8 @@ qt_add_library(dirhatch_desktop STATIC
     src/coreclient.h
     src/directorymodel.cpp
     src/directorymodel.h
+    src/editorview.cpp
+    src/editorview.h
     src/filepanel.cpp
     src/filepanel.h
     src/framing.cpp
@@ -38,6 +41,8 @@ qt_add_library(dirhatch_desktop STATIC
     src/keys.h
     src/mainwindow.cpp
     src/mainwindow.h
+    src/syntax.cpp
+    src/syntax.h
     src/terminalscreen.cpp
     src/terminalscreen.h
     src/terminalsession.cpp
@@ -49,7 +54,7 @@ target_include_directories(dirhatch_desktop PUBLIC
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_options(dirhatch_desktop PRIVATE ${DIRHATCH_WARNINGS})
 target_link_libraries(dirhatch_desktop PUBLIC Qt6::Widgets Qt6::Protobuf dirhatch_ipc)
-target_link_libraries(dirhatch_desktop PRIVATE vterm)
+target_link_libraries(dirhatch_desktop PRIVATE vterm scintilla lexilla)
 
 qt_add_executable(dirhatch src/main.cpp)
 target_compile_options(dirhatch PRIVATE ${DIRHATCH_WARNINGS})

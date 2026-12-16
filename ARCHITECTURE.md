@@ -21,7 +21,8 @@ DirHatch runs as two processes:
   state and sends user actions. It holds no business logic.
 - **Core** (`core/`): a Go program started by the desktop app as a child
   process. It does all real work: file systems, SSH, copying, and so on.
-  File contents never pass through the desktop app.
+  File contents never pass through the desktop app, except for the
+  built-in viewer and editor (see [Viewer and editor](#viewer-and-editor-f3-f4)).
 
 ### Messages
 
@@ -225,6 +226,43 @@ runs the copy on the source server:
     first, `copy_progress` events, the progress window, Retry/Skip/Skip
     all for entries that fail, pausing, and cancelling. Links are removed,
     not followed; a folder stays if something in it could not be deleted.
+
+## Viewer and editor (F3, F4)
+
+Decided in ADR-0015. F3 views and F4 edits the file under the cursor, with
+Scintilla (the editing component) and Lexilla (its syntax-color lexers),
+both in `third_party/`. The view (`EditorView`) covers the panels; Esc or
+F10 closes it. It works the same for local files, files on a server, and
+root panels.
+
+- This is the only place where file contents pass through the app. The
+  core reads and writes the file; the app never opens it itself.
+- `file_read` (connection, folder, name; the core joins them): the core
+  sends `file_read_started` (absolute path, size, time, encoding, BOM,
+  binary), then the text as UTF-8 in `file_read_page` events of 1 MiB.
+  Files over 64 MiB fail with `too_big`; the text must fit in memory.
+- Encoding: a BOM (UTF-8, UTF-16 LE/BE) wins, then valid UTF-8, then
+  windows-1252. The user can read the file again with another encoding
+  (a WHATWG label, converted with `golang.org/x/text`). UTF-8 bytes pass
+  through unchanged, so invalid bytes survive a save.
+- A file with NUL bytes in its first 64 KiB is binary: the viewer shows it
+  as it is, the editor asks first (`binary` error without `allow_binary`).
+- `file_write` saves: the core asks for the text with `file_write_need`
+  events, and the app answers each with one `file_write_data` request of
+  up to 4 MiB, so a big save does not block other messages. The core
+  converts the text to the file's encoding (`unsupported_character` if it
+  cannot; the app then offers UTF-8) and adds the BOM again.
+- Save is safe, like Vim's `backupcopy=auto`: the core writes a temporary
+  file in the same folder and renames it over the file. It writes in place
+  instead when it cannot create files in the folder, or when a new file
+  would get another owner or group or break hard links. Links are followed:
+  the target is saved. The file mode is kept.
+- Changed on disk: `file_write` carries the size and time the file had
+  when read (or last saved). If they differ, or the file is gone, the save
+  fails with `changed`, and the app asks before saving with `overwrite`.
+- Line endings and tabs or spaces are taken from the start of the file and
+  kept for new lines. Syntax colors are chosen from the file name, or from
+  a `#!` line, and are off above 16 MiB.
 
 ## Servers (SSH and SFTP)
 
@@ -476,8 +514,9 @@ keeps running in the background while the other location is shown.
 | `core/internal/remote/` | SSH connections, SFTP folders, and root shells' lends |
 | `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
 | `core/internal/transfer/` | Copying and moving between any two locations |
+| `core/internal/textfile/` | Reading and saving files for the viewer and editor, with encodings |
 | `core/internal/testsshd/` | Test SSH server (not shipped) |
-| `third_party/` | Copies of small libraries with their licenses (libvterm) |
+| `third_party/` | Copies of small libraries with their licenses (libvterm, Scintilla, Lexilla) |
 | `proto/` | Protobuf schemas shared by C++ and Go |
 | `scripts/` | Helper scripts used by CI |
 | `version.txt` | Product version, the only place it is stored |

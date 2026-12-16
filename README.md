@@ -8,6 +8,7 @@ alternative to Midnight Commander:
 - SSH and SFTP with your existing `~/.ssh` setup;
 - copying between local and remote machines and between servers;
 - a built-in local and remote terminal that stays in sync with the panels;
+- a built-in viewer and editor with syntax colors, for local and remote files;
 - keyboard-first, with Midnight Commander-style shortcuts.
 
 DirHatch runs on macOS, Windows, and Linux. It is built with Qt 6 (C++) for
