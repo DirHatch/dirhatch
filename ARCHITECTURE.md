@@ -74,6 +74,13 @@ DirHatch runs as two processes:
   panel. The cursor jumps to the first loaded entry whose name starts with
   the text, ignoring case; Down and Up go to the next and previous match.
   Enter or Esc closes the field and leaves the cursor there.
+- Alt+O (Option+O on macOS) opens the folder under the cursor in the other
+  panel (`..`: the parent; a file: this folder), and Alt+I opens this
+  panel's folder there, on the same server too. The keyboard stays in the
+  active panel. `MainWindow` takes these keys before the command line,
+  because Option+O types "ø" on macOS. `isAltLetter()` in `keys.h` also
+  matches the physical key on macOS and Windows, so they work with other
+  keyboard layouts.
 
 `apps/desktop/tests/bench_listing` measures a panel with a 100,000-entry
 folder: time to first rows, the longest UI freeze, and how fast it switches
@@ -114,6 +121,13 @@ under the cursor. A dialog shows the destination (the other panel's
 folder), which can be edited: another folder, `user@host:/path`, or a new
 name for one entry. A relative path is relative to the source folder.
 
+Shift+F5 copies and Shift+F6 renames the entry under the cursor (not the
+marked ones) in the same folder. A dialog asks for the new name: for a copy
+`name (2).ext`, for a rename the old name, with the part before a file's
+extension selected. It is a normal `copy` job whose destination is the new
+name in the same folder; when it is done, the cursor goes to the new name.
+A path, `.`, `..`, or the same name is refused.
+
 - Marking: Insert or Space marks the entry under the cursor and moves down;
   Shift+Down and Shift+Up toggle and move. Ctrl+click (Cmd+click on macOS)
   marks one entry, Shift+click a range. Marked names are bold and in the
@@ -152,6 +166,12 @@ name for one entry. A relative path is relative to the source folder.
   keeping their cursor, and the keyboard goes back to the panel.
 - Copying a folder into itself, or a file onto itself, is refused before
   anything is copied.
+- A new name in the same folder that differs only in upper and lower case
+  (`a.txt` → `A.txt`): on a disk that ignores case (macOS, Windows) the new
+  name is the entry itself. The core checks the folder's listing for that
+  exact name: if it is missing, a move renames through a temporary name
+  (some systems ignore a rename that only changes case) and a copy is
+  refused (`same_file`), instead of moving a folder into itself.
 
 ### Direct copies between servers
 

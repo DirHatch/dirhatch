@@ -213,6 +213,11 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 emit copyRequested(key->key() == Qt::Key_F6);
                 return true;
             }
+            if ((key->key() == Qt::Key_F5 || key->key() == Qt::Key_F6) &&
+                plainMods == Qt::ShiftModifier) {
+                emit copyInPlaceRequested(key->key() == Qt::Key_F6);
+                return true;
+            }
             if (key->key() == Qt::Key_F7 && plainMods == Qt::NoModifier) {
                 emit makeDirRequested();
                 return true;

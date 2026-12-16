@@ -26,6 +26,11 @@ bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QS
                         bool *direct = nullptr,
                         const std::function<bool(const QString &)> &canDirect = {});
 
+// Asks for a new name of name in the same folder: for a copy (move false)
+// or a rename. The part before a file's extension is selected. Returns
+// false if the user cancelled.
+bool askNewName(QWidget *parent, bool move, bool folder, const QString &name, QString *newName);
+
 // Asks what to do about an existing destination or a failed entry, and
 // answers the job. Shown later from the event loop, never inside the
 // caller.

@@ -47,6 +47,11 @@ class TerminalWidget;
 //
 // F5 copies and F6 moves the marked entries (or the one under the cursor)
 // from the active panel to the other one, after asking for the destination.
+// Shift+F5 copies and Shift+F6 renames the entry under the cursor in the
+// same folder, after asking for the new name.
+// Alt+O (Option+O on macOS) opens the folder under the cursor in the other
+// panel; Alt+I opens the active panel's folder there. The keyboard stays
+// in the active panel.
 // F7 creates a folder. F8 deletes after asking: local entries go to the
 // Trash, Shift+F8 deletes them for good; servers have no trash.
 // Each copy has a progress window; its Background button hides it, and a
@@ -87,6 +92,13 @@ public:
     const QList<CopyJob *> &copyJobs() const { return m_jobs; }
     // Creates a folder in the active panel: a name, a/b/c, or a full path.
     void makeDir(const QString &name);
+    // Copies (or renames) the entry under the cursor of the active panel to
+    // newName in the same folder. Returns nullptr if newName is not a plain
+    // new name (empty, a path, "." or "..", or the same name).
+    CopyJob *copyInPlace(bool move, const QString &newName);
+    // Opens panel's folder in the other panel, or with underCursor the
+    // folder under panel's cursor (a file: panel's folder).
+    void openInOtherPanel(FilePanel *panel, bool underCursor);
     // Answers copy questions instead of the dialogs (for tests).
     void setCopyQuestionHandler(CopyJob::QuestionHandler handler)
     {
@@ -108,6 +120,7 @@ private:
     void updatePrompt();
     void openServer(const QString &destination);
     void startCopy(bool move);
+    void startCopyInPlace(bool move);
     // Splits a location typed in a dialog like FilePanel::parseLocation, but
     // a panel's location as shown (user@host:port) gives that panel's
     // destination, so its connection is shared.

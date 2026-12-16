@@ -110,6 +110,33 @@ bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QS
     return true;
 }
 
+bool askNewName(QWidget *parent, bool move, bool folder, const QString &name, QString *newName)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(move ? QDialog::tr("Rename") : QDialog::tr("Copy"));
+    auto *label = new QLabel(move ? QDialog::tr("Rename “%1” to:").arg(name)
+                                  : QDialog::tr("Copy “%1” in this folder as:").arg(name),
+                             &dialog);
+    auto *edit = new QLineEdit(*newName, &dialog);
+    edit->setMinimumWidth(480);
+    // Select the name without its extension, so typing keeps ".txt".
+    const qsizetype dot = folder ? -1 : newName->lastIndexOf(u'.');
+    edit->setSelection(0, int(dot > 0 ? dot : newName->size()));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)
+        ->setText(move ? QDialog::tr("Rename") : QDialog::tr("Copy"));
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(label);
+    layout->addWidget(edit);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted || edit->text().trimmed().isEmpty())
+        return false;
+    *newName = edit->text().trimmed();
+    return true;
+}
+
 QString suggestedCopyName(const QString &name)
 {
     const qsizetype dot = name.lastIndexOf(u'.');
