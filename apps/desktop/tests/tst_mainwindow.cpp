@@ -739,7 +739,7 @@ private slots:
         QVERIFY(editor);
         QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
         QCOMPARE(editor->text(), original);
-        QCOMPARE(editor->path(), path);
+        QCOMPARE(canonical(editor->path()), path);
         QVERIFY(!editor->isEditing());
         QVERIFY(!view->isVisible());
         QTest::keyClicks(editor->editor(), QStringLiteral("x"));

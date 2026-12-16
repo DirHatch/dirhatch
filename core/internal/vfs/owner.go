@@ -17,8 +17,8 @@ func Owner(info fs.FileInfo) (uid, gid uint32, ok bool) {
 	return osOwner(info)
 }
 
-// Links returns the number of hard links to a file, if known. SFTP does
-// not report it.
-func Links(info fs.FileInfo) (uint64, bool) {
-	return osLinks(info)
+// Links returns the number of hard links to the file at path, with info
+// from Stat, if known. SFTP does not report it.
+func Links(fsys FS, path string, info fs.FileInfo) (uint64, bool) {
+	return osLinks(fsys, path, info)
 }

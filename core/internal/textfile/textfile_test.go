@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -137,7 +138,8 @@ func TestSaveConvertsAndKeepsMode(t *testing.T) {
 	if want := "\xFF\xFE\x1f\x04@\x048\x042\x04V\x04B\x04"; string(got) != want {
 		t.Fatalf("file %q, want %q", got, want)
 	}
-	if info.Mode().Perm() != 0o640 || info.Size() != int64(len(got)) {
+	// Windows has no Unix modes.
+	if (runtime.GOOS != "windows" && info.Mode().Perm() != 0o640) || info.Size() != int64(len(got)) {
 		t.Fatalf("info %v %d", info.Mode(), info.Size())
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {

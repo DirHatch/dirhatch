@@ -16,7 +16,7 @@ func osOwner(info fs.FileInfo) (uid, gid uint32, ok bool) {
 	return 0, 0, false
 }
 
-func osLinks(info fs.FileInfo) (uint64, bool) {
+func osLinks(_ FS, _ string, info fs.FileInfo) (uint64, bool) {
 	if st, isStat := info.Sys().(*syscall.Stat_t); isStat {
 		return uint64(st.Nlink), true
 	}

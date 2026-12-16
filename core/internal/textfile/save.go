@@ -175,7 +175,7 @@ func saveInPlace(ctx context.Context, fsys vfs.FS, target string, enc encoding.E
 func openForSave(fsys vfs.FS, target string, stat fs.FileInfo, perm fs.FileMode) (io.WriteCloser, string, error) {
 	inPlace := func() (io.WriteCloser, string, error) { return nil, "", nil }
 	if stat != nil {
-		if links, ok := vfs.Links(stat); ok && links > 1 {
+		if links, ok := vfs.Links(fsys, target, stat); ok && links > 1 {
 			return inPlace()
 		}
 	}

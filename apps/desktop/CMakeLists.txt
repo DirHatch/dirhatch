@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Widgets Protobuf)
+# Core5Compat: for Scintilla (third_party), so Qt can follow its links.
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Widgets Protobuf Core5Compat)
 qt_standard_project_setup()
 
 # C++ code for the UI <-> core messages, generated from the shared schema.

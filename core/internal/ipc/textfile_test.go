@@ -30,9 +30,9 @@ func TestFileReadAndWrite(t *testing.T) {
 		t.Fatalf("read events %v", events)
 	}
 
-	text := []string{"new ", "text"}
+	text := []string{"newer ", "text"}
 	c.request(3, &ipcpb.Request{Body: &ipcpb.Request_FileWrite{FileWrite: &ipcpb.FileWriteRequest{
-		Path: started.GetPath(), Encoding: started.GetEncoding(), Bom: true, Size: 8,
+		Path: started.GetPath(), Encoding: started.GetEncoding(), Bom: true, Size: 10,
 		ExpectSize: started.GetSize(), ExpectModifiedUnixMs: started.GetModifiedUnixMs(),
 	}}})
 	var saved *ipcpb.FileWriteResponse
@@ -55,11 +55,12 @@ func TestFileReadAndWrite(t *testing.T) {
 		}
 	}
 	got, _ := os.ReadFile(path)
-	if string(got) != "\xEF\xBB\xBFnew text" || saved.GetSize() != uint64(len(got)) {
+	if string(got) != "\xEF\xBB\xBFnewer text" || saved.GetSize() != uint64(len(got)) {
 		t.Fatalf("file %q, response %v", got, saved)
 	}
 
-	// The response is the new state: saving with the old one fails.
+	// The response is the new state: saving with the old one fails (the
+	// size differs; the time may not, within the same millisecond).
 	c.request(4, &ipcpb.Request{Body: &ipcpb.Request_FileWrite{FileWrite: &ipcpb.FileWriteRequest{
 		Path: path, ExpectSize: started.GetSize(), ExpectModifiedUnixMs: started.GetModifiedUnixMs(),
 	}}})
