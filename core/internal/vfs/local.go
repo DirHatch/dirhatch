@@ -45,6 +45,10 @@ func (Local) Create(path string, perm fs.FileMode) (io.WriteCloser, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 }
 
+func (Local) OpenWrite(path string) (io.WriteCloser, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+}
+
 func (Local) Mkdir(path string, perm fs.FileMode) error  { return os.Mkdir(path, perm) }
 func (Local) Readlink(path string) (string, error)       { return os.Readlink(path) }
 func (Local) Symlink(target, path string) error          { return os.Symlink(target, path) }

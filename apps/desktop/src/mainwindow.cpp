@@ -7,6 +7,7 @@
 #include "copydialogs.h"
 #include "coreclient.h"
 #include "directorymodel.h"
+#include "editorview.h"
 #include "filepanel.h"
 #include "keys.h"
 #include "terminalsession.h"
@@ -14,6 +15,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -48,6 +50,7 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     : QMainWindow(parent)
     , m_core(core)
     , m_connections(new ConnectionManager(core, this))
+    , m_pages(new QStackedWidget(this))
     , m_promptHandler(std::make_unique<DialogPromptHandler>(this))
     , m_left(new FilePanel(core, m_connections, this))
     , m_right(new FilePanel(core, m_connections, this))
@@ -99,7 +102,8 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     centralLayout->setSpacing(0);
     centralLayout->addWidget(main, 1);
     centralLayout->addWidget(m_commandLine);
-    setCentralWidget(central);
+    m_pages->addWidget(central);
+    setCentralWidget(m_pages);
 
     // Panels mode: keys typed in a panel may belong to the command line.
     m_left->view()->installEventFilter(this);
@@ -141,6 +145,7 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
         connect(panel, &FilePanel::copyInPlaceRequested, this, &MainWindow::startCopyInPlace);
         connect(panel, &FilePanel::makeDirRequested, this, &MainWindow::startMakeDir);
         connect(panel, &FilePanel::deleteRequested, this, &MainWindow::startDelete);
+        connect(panel, &FilePanel::viewRequested, this, &MainWindow::openEditor);
     }
     connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
             qOverload<>(&QWidget::setFocus));
@@ -285,6 +290,8 @@ void MainWindow::showTerminalFor(FilePanel *panel)
 
 void MainWindow::toggleTerminalFocus()
 {
+    if (m_editorView)
+        return;
     if (m_mode == Mode::Panels) {
         setMode(Mode::Terminal);
         return;
@@ -303,6 +310,8 @@ void MainWindow::toggleTerminalFocus()
 
 void MainWindow::toggleMode()
 {
+    if (m_editorView)
+        return;
     setMode(m_mode == Mode::Panels ? Mode::Terminal : Mode::Panels);
 }
 
@@ -869,6 +878,7 @@ MainWindow::~MainWindow()
 void MainWindow::createMenus()
 {
     QMenu *panel = menuBar()->addMenu(tr("&Panel"));
+    m_panelMenu = panel;
     QAction *connect = panel->addAction(tr("&Connect to Server…"));
     connect->setShortcut(Qt::CTRL | Qt::Key_K);
     QObject::connect(connect, &QAction::triggered, this, &MainWindow::showConnectDialog);
@@ -892,6 +902,79 @@ void MainWindow::createMenus()
                "connection)."),
             8000);
     });
+}
+
+void MainWindow::openEditor(bool edit)
+{
+    if (m_editorView)
+        return;
+    FilePanel *panel = m_lastPanel;
+    const QString name = panel->currentName();
+    if (name.isEmpty() ||
+        panel->view()->currentIndex().data(DirectoryModel::IsDirectoryRole).toBool())
+        return;
+    DirectoryModel *model = panel->model();
+    EditorView::File file;
+    file.connectionId = model->connectionId();
+    file.dir = model->path();
+    file.name = name;
+    // "user@host:" or "ssh://user@host:port", as the path bar shows it.
+    file.location = model->displayPath().chopped(model->path().size());
+
+    m_editorView = new EditorView(m_core, m_pages);
+    EditorView *view = m_editorView;
+    const QString destination = model->destination();
+    connect(view, &EditorView::closed, this, &MainWindow::closeEditor);
+    connect(view, &EditorView::closeCancelled, this, [this] { m_closeAfterEditor = false; });
+    connect(view, &EditorView::failed, this, [this](const QString &message) {
+        closeEditor();
+        statusBar()->showMessage(message, 10000);
+        auto *box =
+            new QMessageBox(QMessageBox::Warning, tr("Open File"), message, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    });
+    connect(view, &EditorView::saved, this, [this, destination, folder = file.dir] {
+        for (FilePanel *p : {m_left, m_right}) {
+            if (p->model()->destination() == destination && p->model()->path() == folder)
+                p->refresh();
+        }
+    });
+    for (QAction *action : m_panelMenu->actions())
+        action->setEnabled(false);
+    m_pages->addWidget(view);
+    m_pages->setCurrentWidget(view);
+    view->open(file, edit);
+    view->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::closeEditor()
+{
+    EditorView *view = m_editorView;
+    if (!view)
+        return;
+    m_editorView = nullptr;
+    m_pages->setCurrentIndex(0);
+    m_pages->removeWidget(view);
+    view->deleteLater();
+    for (QAction *action : m_panelMenu->actions())
+        action->setEnabled(true);
+    m_lastPanel->view()->setFocus(Qt::OtherFocusReason);
+    if (m_closeAfterEditor) {
+        m_closeAfterEditor = false;
+        QTimer::singleShot(0, this, &QWidget::close);
+    }
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (m_editorView && m_editorView->hasUnsavedChanges()) {
+        event->ignore();
+        m_closeAfterEditor = true;
+        m_editorView->requestClose();
+        return;
+    }
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::showConnectDialog()

@@ -20,6 +20,8 @@ foreach(_test IN ITEMS tst_coreclient tst_directorymodel tst_terminalsession tst
     add_dependencies(${_test} dirhatch-core)
     add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
+# The viewer and editor test drives Scintilla directly.
+target_link_libraries(tst_mainwindow PRIVATE scintilla)
 # Remote panels against the test SSH server.
 qt_add_executable(tst_remote tst_remote.cpp)
 target_compile_options(tst_remote PRIVATE ${DIRHATCH_WARNINGS})

@@ -20,7 +20,8 @@ class DirectoryModel;
 // Keys: Enter opens the current folder, Backspace goes to the parent folder
 // (in terminal mode; see MainWindow), Home and End go to the first and last
 // entry, Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads,
-// Ctrl+S (Control+S on macOS) starts a quick search, F5 copies and F6
+// Ctrl+S (Control+S on macOS) starts a quick search, F3 views and F4
+// edits the file under the cursor, F5 copies and F6
 // moves to the other panel, Shift+F5 copies and Shift+F6 renames the entry
 // under the cursor in the same folder, F7 creates a folder, F8 deletes
 // (local files go to the Trash; Shift+F8 deletes them for good).
@@ -71,6 +72,8 @@ public:
 
 signals:
     void switchPanelRequested();
+    // F3 (edit false) or F4 (edit true).
+    void viewRequested(bool edit);
     // F5 (move false) or F6 (move true).
     void copyRequested(bool move);
     // Shift+F5 (move false) or Shift+F6 (move true): in the same folder.

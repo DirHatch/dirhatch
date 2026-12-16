@@ -47,6 +47,9 @@ message Request {
     DeleteRequest delete_files = 14;
     MakeDirRequest make_dir = 15;
     LendOpenRequest lend_open = 16;
+    FileReadRequest file_read = 17;
+    FileWriteRequest file_write = 18;
+    FileWriteDataRequest file_write_data = 19;
   }
 }
 
@@ -60,6 +63,9 @@ message Event {
     ConnectPrompt connect_prompt = 5;
     CopyProgress copy_progress = 6;
     CopyQuestion copy_question = 7;
+    FileReadStarted file_read_started = 8;
+    FileReadPage file_read_page = 9;
+    FileWriteNeed file_write_need = 10;
   }
 }
 
@@ -76,6 +82,7 @@ message Response {
     ListSshHostsResponse list_ssh_hosts = 7;
     Ack ack = 8;
     CopyResponse copy = 9;
+    FileWriteResponse file_write = 10;
     Error error = 15;
   }
 }
@@ -416,6 +423,88 @@ message CopyResponse {
   int64 skipped = 3;
   // Entries not copied because of errors.
   int64 errors = 4;
+}
+
+// FileReadRequest reads a file for the built-in viewer or editor
+// (ADR-0015). The core sends FileReadStarted, then the text as UTF-8 in
+// FileReadPage events, then Ack. Errors: "not_found", "permission_denied",
+// "is_a_directory", "too_big" (bigger than max_size), "binary" (the file
+// looks binary and allow_binary is false), "unknown_encoding".
+message FileReadRequest {
+  uint64 connection_id = 1;
+  // The file is dir joined with name.
+  string dir = 2;
+  string name = 3;
+  // WHATWG encoding label, for example "utf-8", "windows-1251", or
+  // "utf-16le". Empty: detect it (BOM, then UTF-8, then windows-1252).
+  string encoding = 4;
+  // 0: no limit.
+  uint64 max_size = 5;
+  // Read a file with NUL bytes at the start anyway. Without an encoding it
+  // is sent as it is, so saving it keeps every byte.
+  bool allow_binary = 6;
+}
+
+message FileReadStarted {
+  // Absolute, cleaned path of the file: use it in FileWriteRequest.
+  string path = 1;
+  uint64 size = 2;
+  int64 modified_unix_ms = 3;
+  // Canonical name of the encoding used, for example "utf-8".
+  string encoding = 4;
+  // The file starts with a byte order mark. It is not part of the text.
+  bool bom = 5;
+  // The file has NUL bytes at the start.
+  bool binary = 6;
+}
+
+message FileReadPage {
+  bytes data = 1;
+}
+
+// FileWriteRequest saves text to a file, converted to its encoding. The
+// core writes a temporary file next to it and renames it over the file, so
+// a failed save leaves the old file. It writes the file in place instead
+// when it cannot create files in the folder, or when the file has another
+// owner or other hard links. A symbolic link is followed: its target is
+// saved.
+//
+// The core asks for the text with FileWriteNeed events; answer each with one
+// FileWriteDataRequest, until `size` bytes are sent. Errors: "changed" (the
+// file is not as expected and overwrite is false), "unsupported_character"
+// (the text has a character that the encoding cannot store),
+// "permission_denied", "not_found" (the folder is gone),
+// "unknown_encoding".
+message FileWriteRequest {
+  uint64 connection_id = 1;
+  string path = 2;
+  // As in FileReadStarted.
+  string encoding = 3;
+  bool bom = 4;
+  // Size of the UTF-8 text that will be sent.
+  uint64 size = 5;
+  // The file as read or last saved. If it has another size or time, or is
+  // gone, the save fails with "changed".
+  uint64 expect_size = 6;
+  int64 expect_modified_unix_ms = 7;
+  // Save even if the file changed (or was deleted).
+  bool overwrite = 8;
+}
+
+// FileWriteNeed asks for the next part of the text.
+message FileWriteNeed {}
+
+// FileWriteDataRequest answers FileWriteNeed. Up to 4 MiB each.
+message FileWriteDataRequest {
+  // ID of the FileWriteRequest.
+  uint64 write_id = 1;
+  bytes data = 2;
+}
+
+message FileWriteResponse {
+  // The saved file.
+  uint64 size = 1;
+  int64 modified_unix_ms = 2;
 }
 
 // Ack answers requests that return nothing.

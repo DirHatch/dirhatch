@@ -45,6 +45,7 @@ type Server struct {
 	prompts     map[promptKey]chan promptAnswer
 	copyAnswers map[promptKey]chan *ipcpb.CopyAnswerRequest
 	copyGates   map[uint64]*transfer.Gate
+	writeData   map[uint64]chan []byte
 	wg          sync.WaitGroup
 
 	// Only used by the read loop goroutine.
@@ -65,6 +66,7 @@ func NewServer(in io.Reader, out io.Writer, log *slog.Logger, buildID, version s
 		prompts:     make(map[promptKey]chan promptAnswer),
 		copyAnswers: make(map[promptKey]chan *ipcpb.CopyAnswerRequest),
 		copyGates:   make(map[uint64]*transfer.Gate),
+		writeData:   make(map[uint64]chan []byte),
 	}
 }
 
@@ -124,6 +126,9 @@ func (s *Server) handleRequest(ctx context.Context, id uint64, req *ipcpb.Reques
 		return
 	case *ipcpb.Request_CopyPause:
 		s.reply(id, s.copyPause(body.CopyPause))
+		return
+	case *ipcpb.Request_FileWriteData:
+		s.reply(id, s.fileWriteData(body.FileWriteData))
 		return
 	}
 
@@ -189,6 +194,10 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 		return s.makeDir(body.MakeDir)
 	case *ipcpb.Request_LendOpen:
 		return s.lendOpen(ctx, id, body.LendOpen)
+	case *ipcpb.Request_FileRead:
+		return s.fileRead(ctx, body.FileRead, emit)
+	case *ipcpb.Request_FileWrite:
+		return s.fileWrite(ctx, id, body.FileWrite, emit)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}

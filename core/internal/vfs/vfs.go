@@ -26,6 +26,8 @@ type FS interface {
 	Open(path string) (io.ReadCloser, error)
 	// Create makes a new file; it fails if path exists.
 	Create(path string, perm fs.FileMode) (io.WriteCloser, error)
+	// OpenWrite opens an existing file for writing and empties it.
+	OpenWrite(path string) (io.WriteCloser, error)
 	Mkdir(path string, perm fs.FileMode) error
 	Readlink(path string) (string, error)
 	Symlink(target, path string) error
