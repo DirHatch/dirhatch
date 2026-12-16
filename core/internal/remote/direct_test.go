@@ -28,6 +28,42 @@ func hasRecentRsync() bool {
 	return err == nil && recentRsync(string(out))
 }
 
+// useOldScp makes the test servers look like they have OpenSSH 8.0: ssh -V
+// says so, and scp uses the old protocol.
+func useOldScp(t *testing.T) {
+	t.Helper()
+	ssh, _ := exec.LookPath("ssh")
+	scp, err := exec.LookPath("scp")
+	if err != nil {
+		t.Skip("needs scp")
+	}
+	if out, _ := exec.Command(ssh, "-V").CombinedOutput(); !scpHasSFTP(string(out)) {
+		t.Skip("scp here has no -O")
+	}
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"ssh": "#!/bin/sh\n[ \"$1\" != -V ] || { echo OpenSSH_8.0p1 >&2; exit 0; }\nexec " + ssh + " \"$@\"\n",
+		"scp": "#!/bin/sh\nexec " + scp + " -O \"$@\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestScpHasSFTP(t *testing.T) {
+	for version, want := range map[string]bool{
+		"OpenSSH_10.5p1, LibreSSL 3.3.6": true, "OpenSSH_9.6p1 Ubuntu-3ubuntu13": true,
+		"OpenSSH_8.7p1, OpenSSL 3.0.7": true, "OpenSSH_8.6p1": false, "OpenSSH_7.4p1": false,
+		"Dropbear v2022.83": false, "": false,
+	} {
+		if got := scpHasSFTP(version); got != want {
+			t.Errorf("%q: %v", version, got)
+		}
+	}
+}
+
 func TestDirectCopy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("runs rsync or scp through the test servers' POSIX shells")
@@ -73,12 +109,18 @@ func TestDirectCopy(t *testing.T) {
 	os.WriteFile(filepath.Join(src, "one.txt"), []byte("one"), 0o600)
 	os.Chtimes(filepath.Join(src, "dir with space", "big.bin"), old, old)
 
-	for _, tool := range []string{"rsync", "scp"} {
-		t.Run(tool, func(t *testing.T) {
+	for _, mode := range []string{"rsync", "scp", "old scp"} {
+		t.Run(mode, func(t *testing.T) {
+			tool := mode
+			if mode == "old scp" {
+				tool = "scp"
+				useOldScp(t)
+			}
 			if tool == "rsync" && !hasRecentRsync() {
 				t.Skip("needs rsync 3.1 or newer")
 			}
-			dest := filepath.Join(rootB, tool+" dest")
+			// No shell may run the command in the folder name.
+			dest := filepath.Join(rootB, mode+" $(touch injected) `touch injected` it's dest")
 			var asked []transfer.Question
 			var last transfer.Progress
 			answer := transfer.Overwrite
@@ -93,6 +135,11 @@ func TestDirectCopy(t *testing.T) {
 			result, err := ca.DirectCopy(context.Background(), cb, opts)
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, dir := range []string{rootA, rootB, src, "."} {
+				if _, err := os.Stat(filepath.Join(dir, "injected")); err == nil {
+					t.Fatalf("the folder name ran a command in %s", dir)
+				}
 			}
 			got, _ := os.ReadFile(filepath.Join(dest, "dir with space", "big.bin"))
 			if !bytes.Equal(got, big) {
@@ -138,17 +185,17 @@ func TestDirectCopy(t *testing.T) {
 			}
 
 			// A move, under a new name.
-			moveSrc := filepath.Join(rootA, tool+" move")
+			moveSrc := filepath.Join(rootA, mode+" move")
 			os.MkdirAll(filepath.Join(moveSrc, "m", "deep"), 0o755)
 			os.WriteFile(filepath.Join(moveSrc, "m", "deep", "x"), []byte("x"), 0o644)
 			_, err = ca.DirectCopy(context.Background(), cb, DirectOptions{
-				SrcDir: moveSrc, Names: []string{"m"}, Dest: filepath.Join(rootB, tool+" moved"),
+				SrcDir: moveSrc, Names: []string{"m"}, Dest: filepath.Join(rootB, mode+" moved"),
 				Move: true, Tool: tool, Ask: opts.Ask,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if data, _ := os.ReadFile(filepath.Join(rootB, tool+" moved", "deep", "x")); string(data) != "x" {
+			if data, _ := os.ReadFile(filepath.Join(rootB, mode+" moved", "deep", "x")); string(data) != "x" {
 				t.Fatalf("moved x %q", data)
 			}
 			if entries, _ := os.ReadDir(moveSrc); len(entries) != 0 {

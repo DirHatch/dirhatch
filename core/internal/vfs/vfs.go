@@ -5,6 +5,7 @@
 package vfs
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"time"
@@ -16,6 +17,11 @@ type FS interface {
 	Join(elem ...string) string
 	Dir(path string) string
 	Base(path string) string
+	// CheckName returns an error unless name is one plain entry of a folder
+	// here, so that joining it to a folder stays inside that folder. Check
+	// names that come from another place (a server may send any name)
+	// before using them.
+	CheckName(name string) error
 
 	Stat(path string) (fs.FileInfo, error)
 	// Lstat does not follow a symbolic link at the end of path.
@@ -37,6 +43,13 @@ type FS interface {
 	Rename(oldpath, newpath string) error
 	// Remove removes a file, a link, or an empty folder.
 	Remove(path string) error
+}
+
+// NameError is returned by CheckName.
+type NameError struct{ Name string }
+
+func (e *NameError) Error() string {
+	return fmt.Sprintf("%q cannot be used as a file name here", e.Name)
 }
 
 // Remote is implemented by files on a server. Copying uses their

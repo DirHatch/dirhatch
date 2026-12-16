@@ -135,6 +135,20 @@ private slots:
         QCOMPARE(all, "\x1b[200~a\rbrm\x1b[201~");
     }
 
+    void pasteCannotEndTheBracketsOrPressKeys()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("\x1b[?2004h");
+        QSignalSpy output(&screen, &TerminalScreen::output);
+        // Removing the inner sequence leaves another one.
+        screen.paste("a\x1b[2\x1b[201~01~b\x1b[20\x1b[200~1~\x03\x15\x7f\tc" +
+                     QString(QChar(0x9b)) + "201~\n");
+        QByteArray all;
+        for (const auto &args : output)
+            all += args.first().toByteArray();
+        QCOMPARE(all, "\x1b[200~a[201~b\tc201~\r\x1b[201~");
+    }
+
     void reportsFolderAndPromptMarks()
     {
         TerminalScreen screen(5, 20);
@@ -162,9 +176,11 @@ private slots:
         QCOMPARE(started.last().first().toString(), "dirhatch=zle");
 
         QSignalSpy server(&screen, &TerminalScreen::serverRequested);
-        screen.write("\x1b]6973;ssh;bob%40example.org%3A2222\x07\x1b]6973;other\x07");
+        screen.write("\x1b]6973;ssh;t0ken;bob%40example.org%3A2222\x07\x1b]6973;other\x07");
+        screen.write("\x1b]6973;ssh;bob%40example.org\x07\x1b]6973;ssh;t0ken;\x07");
         QCOMPARE(server.count(), 1);
-        QCOMPARE(server.first().first().toString(), "bob@example.org:2222");
+        QCOMPARE(server.first().at(0).toString(), "bob@example.org:2222");
+        QCOMPARE(server.first().at(1).toString(), "t0ken");
     }
 
     void reportsUserAndLend()

@@ -1938,8 +1938,11 @@ type TerminalStarted struct {
 	// terminal (for example with sudo -s). Empty if the shell has no hooks.
 	// The hooks report the folder with OSC 7 and mark the prompt with OSC 133.
 	IntegrationScript string `protobuf:"bytes,2,opt,name=integration_script,json=integrationScript,proto3" json:"integration_script,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Only in the local shell: its hooks ask to open a server (a plain
+	// `ssh host`) with this token. Requests without it are not from the shell.
+	SshToken      string `protobuf:"bytes,3,opt,name=ssh_token,json=sshToken,proto3" json:"ssh_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TerminalStarted) Reset() {
@@ -1982,6 +1985,13 @@ func (x *TerminalStarted) GetShell() string {
 func (x *TerminalStarted) GetIntegrationScript() string {
 	if x != nil {
 		return x.IntegrationScript
+	}
+	return ""
+}
+
+func (x *TerminalStarted) GetSshToken() string {
+	if x != nil {
+		return x.SshToken
 	}
 	return ""
 }
@@ -3964,10 +3974,11 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\vterminal_id\x18\x01 \x01(\x04R\n" +
 	"terminalId\x12\x12\n" +
 	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
-	"\x04rows\x18\x03 \x01(\rR\x04rows\"V\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rows\"s\n" +
 	"\x0fTerminalStarted\x12\x14\n" +
 	"\x05shell\x18\x01 \x01(\tR\x05shell\x12-\n" +
-	"\x12integration_script\x18\x02 \x01(\tR\x11integrationScript\"$\n" +
+	"\x12integration_script\x18\x02 \x01(\tR\x11integrationScript\x12\x1b\n" +
+	"\tssh_token\x18\x03 \x01(\tR\bsshToken\"$\n" +
 	"\x0eTerminalOutput\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"-\n" +
 	"\x0eTerminalExited\x12\x1b\n" +

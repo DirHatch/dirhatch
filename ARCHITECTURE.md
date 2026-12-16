@@ -165,6 +165,11 @@ A path, `.`, `..`, or the same name is refused.
   bar shows each running copy and brings its window back. Several copies
   can run at once. When a copy ends, panels showing either side reload,
   keeping their cursor, and the keyboard goes back to the panel.
+- Names come from the source, which may be a hostile server. Before a name
+  becomes part of a path, both file systems check that it is one plain entry
+  of a folder (`vfs.FS.CheckName`): not `..`, not a path, and on Windows not a
+  device or a name Windows would change. Other names are never copied or
+  deleted; the user can skip them. Panels leave them out.
 - Copying a folder into itself, or a file onto itself, is refused before
   anything is copied.
 - A new name in the same folder that differs only in upper and lower case
@@ -184,7 +189,9 @@ Then `copy` has `direct` set and the core (`core/internal/remote/direct.go`)
 runs the copy on the source server:
 
 - rsync if the source server has rsync 3.1 or newer (for
-  `--info=progress2`) and the destination has rsync; otherwise scp.
+  `--info=progress2`) and the destination has rsync; otherwise scp (over
+  SFTP with OpenSSH 8.7 or newer; with the older protocol the path is quoted
+  for the destination's shell).
   `copy_progress` says which (`method`), and the progress window's title
   and status bar button show it; copies through this computer show
   "SFTP" (and "through this computer" between two servers).
@@ -229,11 +236,10 @@ runs the copy on the source server:
 
 ## Viewer and editor (F3, F4)
 
-Decided in ADR-0015. F3 views and F4 edits the file under the cursor, with
-Scintilla (the editing component) and Lexilla (its syntax-color lexers),
-both in `third_party/`. The view (`EditorView`) covers the panels; Esc or
-F10 closes it. It works the same for local files, files on a server, and
-root panels.
+F3 views and F4 edits the file under the cursor, with Scintilla (the editing
+component) and Lexilla (its syntax-color lexers), both in `third_party/`. The
+view (`EditorView`) covers the panels; Esc or F10 closes it. It works the
+same for local files, files on a server, and root panels.
 
 - This is the only place where file contents pass through the app. The
   core reads and writes the file; the app never opens it itself.
@@ -362,7 +368,12 @@ the terminal follows the active panel, also when you switch panels.
   - bash cannot redraw its prompt from a key binding, so DirHatch types
     ` cd -- '<folder>'` (the leading space keeps it out of the history) and,
     when the next prompt starts, erases the old prompt and the command from
-    the screen.
+    the screen. A folder name is typed only as printable ASCII, with
+    everything else as escapes in `$'...'` (`shellquote.h`), because a control
+    character in a name would work as a key. The hooks also turn off
+    readline's `convert-meta`: with it, some versions of bash (3.2 on macOS)
+    take non-ASCII letters for Alt+key in locales without UTF-8.
+- Pasted text loses its control characters, except tabs and line ends.
 - `sudo -s`, `sudo -i`, `sudo su`, and `su` keep the hooks: see
   [Root mode](#root-mode-sudo--s-in-the-terminal). Any other shell started
   inside the terminal (for example `bash` or `sudo bash`) has no hooks. The
@@ -372,9 +383,9 @@ the terminal follows the active panel, also when you switch panels.
 
 ### Root mode (`sudo -s` in the terminal)
 
-Decided in ADR-0014. After `sudo -s` the terminal and the panels of that
-location (this computer or one server) work as root, and go back on `exit`.
-The user types the password only in the terminal; DirHatch never sees it.
+After `sudo -s` the terminal and the panels of that location (this computer
+or one server) work as root, and go back on `exit`. The user types the
+password only in the terminal; DirHatch never sees it.
 
 - Before each prompt the hooks put their `bin/` folder first in `PATH`. It
   has small `sudo` and `su` programs (`wrap.sh`). A program, not a shell
@@ -489,15 +500,18 @@ keeps running in the background while the other location is shown.
 - If `~/.ssh/config` says nothing about `ForwardAgent` for a server (no
   matching `Host` block sets it, `Host *` included) and a local agent is
   running, the core asks after logging in (`KIND_FORWARD_AGENT`). The
-  dialog's "Remember for this server" (on by default) keeps the answer in
-  DirHatch's settings, never in `~/.ssh/config`; it is sent with later
-  `connect` requests. Panel > Forget SSH Agent Forwarding Answers clears
-  them. The config always wins over a remembered answer.
+  dialog's default is not to forward. "Remember for this server" (on by
+  default) keeps the answer in DirHatch's settings, never in `~/.ssh/config`;
+  it is sent with later `connect` requests. Panel > Forget SSH Agent
+  Forwarding Answers clears them. The config always wins over a remembered
+  answer.
 - `ssh` in the local terminal: a plain `ssh host` (also with `-p port`,
   `-l user`, or `ssh://user@host:port`) does not run ssh. The hooks define an
   `ssh` function (only in DirHatch's local shells, marked by `DIRHATCH_SSH`,
   and only if `ssh` is not a function already) that sends OSC 6973
-  `ssh;<destination>` instead. The active panel opens the server, and the
+  `ssh;<token>;<destination>` instead. The token is random for each shell
+  (the value of `DIRHATCH_SSH`), so text printed in the terminal cannot make
+  DirHatch connect to a server. The active panel opens the server, and the
   terminal shows DirHatch's shell there, so the panel, the terminal, and
   panel sync share one connection. Anything else (port forwarding, a jump
   host on the command line, a remote command, input that is not a terminal)

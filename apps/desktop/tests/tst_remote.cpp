@@ -628,6 +628,23 @@ private slots:
         agent.waitForFinished();
     }
 
+    void forwardingTheAgentIsNotTheDefault()
+    {
+        QWidget parent;
+        dirhatch::DialogPromptHandler handler(&parent);
+        dirhatch::ipc::ConnectPrompt prompt;
+        prompt.setKind(dirhatch::ipc::ConnectPrompt::Kind::KIND_FORWARD_AGENT);
+        prompt.setMessage(QStringLiteral("Forward?"));
+        std::optional<QString> answer;
+        handler.ask(prompt, [&](std::optional<QString> reply) { answer = reply; });
+        QTimer::singleShot(200, this, [] {
+            if (QWidget *dialog = QApplication::activeModalWidget())
+                QTest::keyClick(dialog, Qt::Key_Return);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(answer.has_value(), 5s);
+        QCOMPARE(*answer, QStringLiteral("no;remember"));
+    }
+
     void rootLendSwitchesThePanels()
     {
 #ifdef Q_OS_WIN

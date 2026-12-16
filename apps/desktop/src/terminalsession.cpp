@@ -4,6 +4,7 @@
 
 #include "connectionmanager.h"
 #include "coreclient.h"
+#include "shellquote.h"
 #include "terminalwidget.h"
 
 #include <QDir>
@@ -36,13 +37,6 @@ bool samePath(const QString &a, const QString &b)
     return !ca.isEmpty() && ca == QFileInfo(b).canonicalFilePath();
 }
 
-QByteArray shellQuote(const QString &text)
-{
-    QString quoted = text;
-    quoted.replace(u'\'', QLatin1String("'\\''"));
-    return "'" + quoted.toUtf8() + "'";
-}
-
 } // namespace
 
 TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget,
@@ -59,10 +53,11 @@ TerminalSession::TerminalSession(CoreClient *core, TerminalWidget *widget,
     connect(widget->screen(), &TerminalScreen::userInput, this, [this] { setAtPrompt(false); });
     connect(widget->screen(), &TerminalScreen::promptReady, this, &TerminalSession::onPromptReady);
     connect(widget->screen(), &TerminalScreen::serverRequested, this,
-            [this](const QString &destination) {
+            [this](const QString &destination, const QString &token) {
                 // Only DirHatch's local shell hands ssh over (on a server,
-                // ssh goes on from the server).
-                if (m_destination.isEmpty())
+                // ssh goes on from the server), and only it has the token:
+                // printed text must not make DirHatch connect anywhere.
+                if (m_destination.isEmpty() && !m_sshToken.isEmpty() && token == m_sshToken)
                     emit serverRequested(destination);
             });
     connect(widget->screen(), &TerminalScreen::directoryReported, this,
@@ -113,6 +108,7 @@ void TerminalSession::start(const QString &folder)
     m_reportsSeen = false;
     m_directory.clear();
     m_integrationScript.clear();
+    m_sshToken.clear();
     m_shellHost.clear();
     m_runningCommand = false;
     m_followPending = false;
@@ -207,6 +203,7 @@ void TerminalSession::onEvent(const ipc::Event &event)
     if (event.hasTerminalStarted()) {
         m_started = true;
         m_integrationScript = event.terminalStarted().integrationScript();
+        m_sshToken = event.terminalStarted().sshToken();
         emit syncStateChanged();
         // The widget may have been resized while the shell was starting.
         onSizeChanged(m_widget->screen()->rows(), m_widget->screen()->cols());
@@ -377,7 +374,7 @@ bool TerminalSession::followPanel(const QString &path)
         // bash: type the command (the leading space keeps it out of the
         // history), then erase it from the screen at the next prompt.
         m_eraseFrom = m_promptLine;
-        sendInput(" cd -- " + shellQuote(path) + "\r");
+        sendInput(" cd -- " + bashTypedWord(path) + "\r");
     }
     setAtPrompt(false);
     m_followPending = true;
@@ -515,7 +512,7 @@ void TerminalSession::enableSyncInShell()
 {
     if (!m_call || !m_started || m_integrationScript.isEmpty())
         return;
-    sendInput(" . " + shellQuote(m_integrationScript) + "\r");
+    sendInput(" . " + bashTypedWord(m_integrationScript) + "\r");
     setAtPrompt(false);
 }
 

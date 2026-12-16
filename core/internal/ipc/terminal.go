@@ -20,6 +20,7 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 	emit func(*ipcpb.Event)) *ipcpb.Response {
 	var session terminal.Shell
 	var conn *remote.Connection
+	var sshToken string // local shells only
 	if id := req.GetConnectionId(); id != 0 {
 		var err error
 		if conn, err = s.connection(id); err != nil {
@@ -37,9 +38,10 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 		}
 		session = shell
 	} else {
+		sshToken = terminal.NewSSHToken()
 		local, err := terminal.Start(terminal.Options{
 			Dir:  req.GetCwd(),
-			Env:  terminal.Environment(s.version),
+			Env:  terminal.Environment(s.version, sshToken),
 			Cols: int(req.GetCols()),
 			Rows: int(req.GetRows()),
 
@@ -63,6 +65,7 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 	emit(&ipcpb.Event{Body: &ipcpb.Event_TerminalStarted{TerminalStarted: &ipcpb.TerminalStarted{
 		Shell:             session.Program(),
 		IntegrationScript: session.IntegrationScript(),
+		SshToken:          sshToken,
 	}}})
 
 	// Output read after Run returns must not follow the response.

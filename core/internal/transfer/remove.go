@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"strings"
 
 	"context"
 
@@ -43,8 +42,8 @@ func Remove(ctx context.Context, opts Options) (Result, error) {
 
 func (j *job) remove() error {
 	for _, name := range j.Names {
-		if err := checkName(name); err != nil {
-			return err
+		if err := j.Src.CheckName(name); err != nil {
+			return &Error{Code: CodeInvalidName, Err: err}
 		}
 	}
 	j.progress.Scanning = true
@@ -60,13 +59,6 @@ func (j *job) remove() error {
 		if _, err := j.removeEntry(j.Src.Join(j.SrcDir, name)); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func checkName(name string) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return &Error{Code: CodeInvalidName, Err: fmt.Errorf("%q is not a name in the folder", name)}
 	}
 	return nil
 }
@@ -90,6 +82,9 @@ func (j *job) countAll(p string) error {
 		return nil
 	}
 	for _, e := range entries {
+		if j.Src.CheckName(e.Name()) != nil {
+			continue // reported when removing
+		}
 		if err := j.countAll(j.Src.Join(p, e.Name())); err != nil {
 			return err
 		}
@@ -115,6 +110,13 @@ func (j *job) removeEntry(p string) (done bool, err error) {
 		}
 		all := true
 		for _, e := range entries {
+			if err := j.Src.CheckName(e.Name()); err != nil {
+				if err := j.refuse(p, "", err, 0, 0); err != nil {
+					return false, err
+				}
+				all = false
+				continue
+			}
 			done, err := j.removeEntry(j.Src.Join(p, e.Name()))
 			if err != nil {
 				return false, err

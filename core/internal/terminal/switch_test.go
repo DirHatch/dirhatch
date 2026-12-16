@@ -144,7 +144,7 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 				}
 			}
 
-			env := append(Environment("test"), "HOME="+home, "TMPDIR="+tmp, "SHELL="+inner,
+			env := append(Environment("test", "t0ken"), "HOME="+home, "TMPDIR="+tmp, "SHELL="+inner,
 				"TARGET_SHELL="+inner, "PATH="+bin+":"+os.Getenv("PATH"),
 				"HISTFILE="+filepath.Join(home, "history"))
 			s, out, done := run(t, context.Background(), Options{

@@ -10,6 +10,7 @@
 #include "editorview.h"
 #include "filepanel.h"
 #include "keys.h"
+#include "shellquote.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
 
@@ -31,7 +32,6 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -375,23 +375,6 @@ void MainWindow::openInOtherPanel(FilePanel *panel, bool underCursor)
     }
     other->model()->openAt(model->destination(), model->path(), child);
 }
-
-namespace {
-
-// Quotes a file name for the shell, if it needs it.
-QString shellWord(const QString &name, bool posix)
-{
-    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._+,:@%/=-]+$"));
-    if (plain.match(name).hasMatch())
-        return name;
-    if (!posix)
-        return u'"' + name + u'"';
-    QString quoted = name;
-    quoted.replace(u'\'', QLatin1String("'\\''"));
-    return u'\'' + quoted + u'\'';
-}
-
-} // namespace
 
 bool MainWindow::handleCommandLineKey(QKeyEvent *event)
 {

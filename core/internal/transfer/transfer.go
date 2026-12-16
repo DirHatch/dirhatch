@@ -168,6 +168,9 @@ type item struct {
 	// caseRename: dst is src with other upper and lower case, on a disk
 	// that ignores case, so dst already "exists" as src itself.
 	caseRename bool
+	// badName: the entry cannot have its name at the destination; dst is
+	// the folder.
+	badName error
 }
 
 func (j *job) run() error {
@@ -202,6 +205,12 @@ func (j *job) run() error {
 	j.report(true)
 
 	for _, it := range items {
+		if it.badName != nil {
+			if err := j.refuseTree(it.src, it.dst, it.badName); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := j.copyEntry(it.src, it.dst); err != nil {
 			return err
 		}
@@ -213,6 +222,11 @@ func (j *job) run() error {
 func (j *job) plan() ([]item, error) {
 	if len(j.Names) == 0 {
 		return nil, nil
+	}
+	for _, name := range j.Names {
+		if err := j.Src.CheckName(name); err != nil {
+			return nil, &Error{Code: CodeInvalidName, Err: err}
+		}
 	}
 	dest := j.Dest
 	var rename string
@@ -238,11 +252,20 @@ func (j *job) plan() ([]item, error) {
 		return nil, &Error{Code: CodeFailed, Err: err}
 	}
 
+	if rename != "" {
+		if err := j.Dst.CheckName(rename); err != nil {
+			return nil, &Error{Code: CodeInvalidName, Err: err}
+		}
+	}
+
 	items := make([]item, len(j.Names))
 	for i, name := range j.Names {
 		target := name
 		if rename != "" {
 			target = rename
+		} else if err := j.Dst.CheckName(name); err != nil {
+			items[i] = item{src: j.Src.Join(j.SrcDir, name), dst: dest, badName: err}
+			continue
 		}
 		it := item{src: j.Src.Join(j.SrcDir, name), dst: j.Dst.Join(dest, target)}
 		if j.SameFS {
@@ -391,6 +414,9 @@ func (j *job) scan(path string, p *Progress) error {
 		return nil
 	}
 	for _, e := range entries {
+		if j.Src.CheckName(e.Name()) != nil {
+			continue // reported when copying
+		}
 		if err := j.scan(j.Src.Join(path, e.Name()), p); err != nil {
 			return err
 		}
@@ -470,7 +496,7 @@ func (j *job) copyDir(src, dst string, info fs.FileInfo) (bool, error) {
 	}
 	all := true
 	for _, e := range entries {
-		done, err := j.copyEntry(j.Src.Join(src, e.Name()), j.Dst.Join(dst, e.Name()))
+		done, err := j.copyChild(src, dst, e.Name())
 		if err != nil {
 			return false, err
 		}
@@ -485,6 +511,35 @@ func (j *job) copyDir(src, dst string, info fs.FileInfo) (bool, error) {
 		}
 	}
 	return all, nil
+}
+
+// copyChild copies the entry name of the folder src into the folder dst.
+// The name comes from the source, which may be a hostile server: a name like
+// ".." (or "..\\x" on Windows) would lead out of dst, so it is checked before
+// it becomes part of a path.
+func (j *job) copyChild(src, dst, name string) (done bool, err error) {
+	if err := j.Src.CheckName(name); err != nil {
+		return false, j.refuse(src, dst, err, 0, 0)
+	}
+	if err := j.Dst.CheckName(name); err != nil {
+		return false, j.refuseTree(j.Src.Join(src, name), dst, err)
+	}
+	return j.copyEntry(j.Src.Join(src, name), j.Dst.Join(dst, name))
+}
+
+// refuse reports an entry that cannot be copied or removed because of its
+// name. Trying again does not help, but the user can skip it or stop.
+func (j *job) refuse(src, dst string, reason error, files, bytes int64) error {
+	return j.skipped(j.retry(src, dst, func() error { return reason }), files, bytes)
+}
+
+// refuseTree is refuse for an entry that scan has counted.
+func (j *job) refuseTree(src, dst string, reason error) error {
+	var tree Progress
+	if err := j.scan(src, &tree); err != nil {
+		return err
+	}
+	return j.refuse(src, dst, reason, tree.FilesTotal, tree.BytesTotal)
 }
 
 var errSkipped = errors.New("skipped")
@@ -579,9 +634,8 @@ func (j *job) resolveExists(src, dst string, info, existing fs.FileInfo) (string
 		if answer.All || answer.NewName == "" {
 			return j.freeName(dst), true, nil
 		}
-		if strings.ContainsAny(answer.NewName, `/\`) || answer.NewName == "." || answer.NewName == ".." {
-			return "", false, &Error{Code: CodeFailed,
-				Err: fmt.Errorf("%q is not a valid name", answer.NewName)}
+		if err := j.Dst.CheckName(answer.NewName); err != nil {
+			return "", false, &Error{Code: CodeFailed, Err: err}
 		}
 		target := j.Dst.Join(j.Dst.Dir(dst), answer.NewName)
 		if other, err := j.Dst.Lstat(target); err == nil {

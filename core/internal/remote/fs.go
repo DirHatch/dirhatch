@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"sync"
 
 	"github.com/pkg/sftp"
@@ -54,6 +55,8 @@ func (c *Connection) List(ctx context.Context, dir string, opts localfs.ListOpti
 	if err != nil {
 		return 0, c.classify(err)
 	}
+	// Like OpenSSH's sftp, leave out names that no folder can have.
+	infos = slices.DeleteFunc(infos, func(info os.FileInfo) bool { return checkName(info.Name()) != nil })
 	entries := make([]localfs.Entry, len(infos))
 	var links []int
 	for i, info := range infos {

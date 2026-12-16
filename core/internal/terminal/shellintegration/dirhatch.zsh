@@ -93,7 +93,8 @@ unset __dirhatch_keymap
 # DirHatch: the panel connects, and the terminal shows a shell there with
 # panel sync. Other ssh commands run as usual, and `command ssh` always runs
 # the real ssh. Only in DirHatch's local terminal, and only if ssh is not
-# already a function.
+# already a function. DIRHATCH_SSH is a random token: it shows DirHatch that
+# the request comes from this shell, not from text printed in the terminal.
 if [[ -n $DIRHATCH_SSH ]] && (( ! $+functions[ssh] )); then
   ssh() {
     emulate -L zsh
@@ -121,7 +122,7 @@ if [[ -n $DIRHATCH_SSH ]] && (( ! $+functions[ssh] )); then
        [[ $port != *[^0-9]* ]]; then
       dest+=${port:+:$port}
       __dirhatch_urlencode "$dest"
-      printf '\e]6973;ssh;%s\a' "$REPLY"
+      printf '\e]6973;ssh;%s;%s\a' "$DIRHATCH_SSH" "$REPLY"
       print -r -- "DirHatch: opening $dest"
       return 0
     fi

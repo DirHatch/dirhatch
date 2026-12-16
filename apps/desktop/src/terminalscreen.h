@@ -106,8 +106,10 @@ signals:
     // The shell finished drawing its prompt and waits for input (OSC 133 B).
     void promptReady();
     // The DirHatch hooks ask to open a server instead of running a plain
-    // `ssh destination` (OSC 6973 "ssh;" + percent-encoded destination).
-    void serverRequested(const QString &destination);
+    // `ssh destination` (OSC 6973 "ssh;" token, percent-encoded destination).
+    // Anything printed in the terminal can send this: only the shell knows
+    // the right token.
+    void serverRequested(const QString &destination, const QString &token);
     // Who runs the shell, before each prompt (OSC 6973 "user;" uid, name
     // percent-encoded, and pid). A new pid is a shell started inside the
     // terminal, for example by sudo -s.

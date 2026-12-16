@@ -163,6 +163,7 @@ private:
     QByteArray m_queuedCommand;
     QString m_directory;
     QString m_integrationScript;
+    QString m_sshToken; // what the local shell's hooks send to open a server
 
     struct Shell
     {

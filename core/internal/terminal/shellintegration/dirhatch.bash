@@ -25,6 +25,13 @@ case ":$HISTCONTROL:" in
   *) HISTCONTROL=${HISTCONTROL:+$HISTCONTROL:}ignorespace ;;
 esac
 
+# DirHatch's terminal is UTF-8 and sends Alt as ESC. In a locale without
+# UTF-8, some versions of bash (3.2 on macOS) would take the bytes of
+# non-ASCII letters for Alt+key commands, and a file name could run a command.
+bind 'set convert-meta off' 2>/dev/null
+bind 'set input-meta on' 2>/dev/null
+bind 'set output-meta on' 2>/dev/null
+
 __dirhatch_urlencode() {
   local LC_ALL=C str=$1 out= c i
   for (( i = 0; i < ${#str}; i++ )); do
@@ -81,7 +88,8 @@ fi
 # DirHatch: the panel connects, and the terminal shows a shell there with
 # panel sync. Other ssh commands run as usual, and `command ssh` always runs
 # the real ssh. Only in DirHatch's local terminal, and only if ssh is not
-# already a function.
+# already a function. DIRHATCH_SSH is a random token: it shows DirHatch that
+# the request comes from this shell, not from text printed in the terminal.
 if [[ -n $DIRHATCH_SSH ]] && ! declare -F ssh >/dev/null; then
   ssh() {
     local args=("$@") dest= user= port=
@@ -108,7 +116,7 @@ if [[ -n $DIRHATCH_SSH ]] && ! declare -F ssh >/dev/null; then
        [[ $port != *[!0-9]* ]]; then
       dest+=${port:+:$port}
       __dirhatch_urlencode "$dest"
-      printf '\e]6973;ssh;%s\a' "$__dirhatch_reply"
+      printf '\e]6973;ssh;%s;%s\a' "$DIRHATCH_SSH" "$__dirhatch_reply"
       printf 'DirHatch: opening %s\n' "$dest"
       return 0
     fi

@@ -75,7 +75,7 @@ func TestShellIntegration(t *testing.T) {
 			}
 			s, out, done := run(t, context.Background(), Options{
 				Program: program, Args: args, Dir: dir, Cols: 120, Rows: 30,
-				Env:              append(Environment("test"), "HOME="+home, "HISTFILE="+filepath.Join(home, "history")),
+				Env:              append(Environment("test", "t0ken"), "HOME="+home, "HISTFILE="+filepath.Join(home, "history")),
 				ShellIntegration: true,
 			})
 			if s.IntegrationScript() == "" {
@@ -170,17 +170,17 @@ func TestSSHIsHandedToDirHatch(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(fake), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			env := append(Environment("test"), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+			env := append(Environment("test", "t0ken"), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
 			s, out, done := run(t, context.Background(), Options{
 				Program: program, Dir: home, Cols: 200, Rows: 30, Env: env, ShellIntegration: true,
 			})
 			out.waitFor(t, "\x1b]133;B\a")
 
 			s.Write([]byte("ssh -p 2222 -l bob example.org\r"))
-			out.waitFor(t, "\x1b]6973;ssh;bob%40example.org%3A2222\a")
+			out.waitFor(t, "\x1b]6973;ssh;t0ken;bob%40example.org%3A2222\a")
 			out.waitFor(t, "DirHatch: opening bob@example.org:2222")
 			s.Write([]byte("ssh ssh://amy@h2:2200/\r"))
-			out.waitFor(t, "\x1b]6973;ssh;amy%40h2%3A2200\a")
+			out.waitFor(t, "\x1b]6973;ssh;t0ken;amy%40h2%3A2200\a")
 			// Everything else runs the real ssh.
 			s.Write([]byte("ssh -L 1:a:2 tunnel.example\r"))
 			out.waitFor(t, "real-ssh:-L 1:a:2 tunnel.example")
@@ -195,6 +195,43 @@ func TestSSHIsHandedToDirHatch(t *testing.T) {
 			s.Write([]byte(". " + filepath.Join(filepath.Dir(s.IntegrationScript()), "dirhatch."+shell) + "; ssh h6\r"))
 			out.waitFor(t, "real-ssh:h6")
 			s.Write([]byte("exit\r"))
+			s.Write([]byte("exit\r"))
+			waitExit(t, done)
+		})
+	}
+}
+
+// In a locale without UTF-8, some versions of bash (3.2 on macOS) take bytes
+// above 127 for Alt+key, and a pound sign (Alt+# in its second byte) would submit
+// the line.
+func TestBashKeepsNonASCIIText(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("zsh and bash only")
+	}
+	programs := []string{"/bin/bash"}
+	if program, err := exec.LookPath("bash"); err == nil && program != programs[0] {
+		programs = append(programs, program)
+	}
+	for _, program := range programs {
+		t.Run(program, func(t *testing.T) {
+			if _, err := os.Stat(program); err != nil {
+				t.Skip("not installed")
+			}
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := append(Environment("test", "t0ken"), "HOME="+home, "LC_ALL=C")
+			s, out, done := run(t, context.Background(), Options{
+				Program: program, Dir: home, Cols: 200, Rows: 30, Env: env, ShellIntegration: true,
+			})
+			out.waitFor(t, "\x1b]133;B\a")
+			s.Write([]byte("cd 'x\u00a3touch injected;#'\r"))
+			s.Write([]byte("echo do''ne\r"))
+			out.waitFor(t, "done")
+			if _, err := os.Stat(filepath.Join(home, "injected")); err == nil {
+				t.Fatal("a quoted name ran a command")
+			}
 			s.Write([]byte("exit\r"))
 			waitExit(t, done)
 		})

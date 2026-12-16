@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -16,6 +18,22 @@ type Local struct{}
 func (Local) Join(elem ...string) string { return filepath.Join(elem...) }
 func (Local) Dir(path string) string     { return filepath.Dir(path) }
 func (Local) Base(path string) string    { return filepath.Base(path) }
+
+// CheckName also refuses the names that Windows reads as something else: a
+// path ("..\\x", "C:x"), a device ("NUL"), or the name without the dots and
+// spaces at its end.
+func (Local) CheckName(name string) error {
+	for i := range len(name) {
+		if os.IsPathSeparator(name[i]) || name[i] == 0 {
+			return &NameError{name}
+		}
+	}
+	if name == "." || !filepath.IsLocal(name) ||
+		runtime.GOOS == "windows" && strings.TrimRight(name, ". ") != name {
+		return &NameError{name}
+	}
+	return nil
+}
 
 func (Local) Stat(path string) (fs.FileInfo, error)  { return os.Stat(path) }
 func (Local) Lstat(path string) (fs.FileInfo, error) { return os.Lstat(path) }

@@ -193,6 +193,9 @@ message TerminalStarted {
   // terminal (for example with sudo -s). Empty if the shell has no hooks.
   // The hooks report the folder with OSC 7 and mark the prompt with OSC 133.
   string integration_script = 2;
+  // Only in the local shell: its hooks ask to open a server (a plain
+  // `ssh host`) with this token. Requests without it are not from the shell.
+  string ssh_token = 3;
 }
 
 // TerminalOutput holds bytes written by the shell, in order.

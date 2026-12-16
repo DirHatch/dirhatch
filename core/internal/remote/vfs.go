@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -25,6 +26,18 @@ var _ vfs.FS = sftpFS{}
 func (sftpFS) Join(elem ...string) string { return path.Join(elem...) }
 func (sftpFS) Dir(p string) string        { return path.Dir(p) }
 func (sftpFS) Base(p string) string       { return path.Base(p) }
+
+func (sftpFS) CheckName(name string) error { return checkName(name) }
+
+// checkName refuses names that are not one plain entry of a folder on a
+// server. A server can send ".." or "/": the SFTP package leaves out a plain
+// "..", but turns "x/.." into "..".
+func checkName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return &vfs.NameError{Name: name}
+	}
+	return nil
+}
 
 func (f sftpFS) Stat(p string) (fs.FileInfo, error)  { return f.c.sftp.Stat(p) }
 func (f sftpFS) Lstat(p string) (fs.FileInfo, error) { return f.c.sftp.Lstat(p) }

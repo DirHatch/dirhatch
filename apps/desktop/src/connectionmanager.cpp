@@ -31,7 +31,9 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
             box.setOptions(QMessageBox::Option::DontUseNativeDialog);
             QPushButton *yes = box.addButton(QObject::tr("Forward"), QMessageBox::AcceptRole);
             QPushButton *no = box.addButton(QObject::tr("Don't Forward"), QMessageBox::RejectRole);
-            box.setDefaultButton(yes);
+            // The server's root user can use a forwarded agent: never by
+            // accident.
+            box.setDefaultButton(no);
             box.setEscapeButton(no);
             auto *remember = new QCheckBox(QObject::tr("Remember for this server"), &box);
             remember->setChecked(true);
