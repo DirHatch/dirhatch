@@ -41,6 +41,8 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
             m_view->setFocus();
     });
     m_statusLabel->setContentsMargins(6, 2, 6, 2);
+    // It shows errors from servers.
+    m_statusLabel->setTextFormat(Qt::PlainText);
     m_userBadge->setObjectName(QStringLiteral("userBadge"));
     m_userBadge->setStyleSheet(QStringLiteral(
         "QLabel { background: #c62828; color: white; font-weight: bold; padding: 1px 6px; }"));
@@ -434,7 +436,9 @@ void FilePanel::updatePath()
     const QString path = m_model->path();
     m_pathEdit->setText(m_model->isLocal() ? QDir::toNativeSeparators(path)
                                            : m_model->displayPath());
-    m_pathEdit->setToolTip(m_pathEdit->text());
+    // A tooltip that looks like HTML is shown as rich text: escape the names.
+    m_pathEdit->setToolTip(QStringLiteral("<p style='white-space:pre'>%1</p>")
+                               .arg(m_pathEdit->text().toHtmlEscaped()));
     m_pathEdit->setCursorPosition(0);
 }
 

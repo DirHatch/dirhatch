@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// Qt uses IDI_ICON1 as the default icon for every window.
+IDI_ICON1 ICON "dirhatch.ico"

@@ -255,9 +255,9 @@ struct TerminalScreen::Private
                 emit d->q->directoryReported(url.host(), url.path(QUrl::FullyDecoded));
         } else if (command == 6973) {
             const QList<QByteArray> parts = d->oscBuffer.split(';');
-            if (d->oscBuffer.startsWith("ssh;") && d->oscBuffer.size() > 4) {
-                emit d->q->serverRequested(
-                    QUrl::fromPercentEncoding(d->oscBuffer.mid(4)).trimmed());
+            if (parts.size() == 3 && parts[0] == "ssh" && !parts[2].isEmpty()) {
+                emit d->q->serverRequested(QUrl::fromPercentEncoding(parts[2]).trimmed(),
+                                           QString::fromLatin1(parts[1]));
             } else if (parts.size() == 4 && parts[0] == "user") {
                 bool uidOk = false;
                 bool pidOk = false;
@@ -274,7 +274,7 @@ struct TerminalScreen::Private
         } else if (d->oscBuffer.startsWith('A')) {
             emit d->q->promptStarted(QString::fromUtf8(d->oscBuffer.mid(2)));
         } else if (d->oscBuffer.startsWith('B')) {
-            emit d->q->promptReady();
+            emit d->q->promptReady(QString::fromUtf8(d->oscBuffer.mid(2)));
         }
         return 1;
     }
@@ -514,11 +514,14 @@ bool TerminalScreen::sendKey(int key, Modifiers modifiers, const QString &text)
 void TerminalScreen::paste(const QString &text)
 {
     QString clean = text;
-    // Pasted text must not be able to end the bracketed paste early.
     clean.remove(QStringLiteral("\x1b[200~"));
     clean.remove(QStringLiteral("\x1b[201~"));
     clean.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
     clean.replace(u'\n', u'\r');
+    // Pasted text must not be able to end the bracketed paste early (also not
+    // with a sequence that the lines above put together), or to press keys.
+    clean.removeIf(
+        [](QChar c) { return c.category() == QChar::Other_Control && c != u'\r' && c != u'\t'; });
 
     emit userInput();
     vterm_keyboard_start_paste(d->vt);

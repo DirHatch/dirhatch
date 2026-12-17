@@ -189,7 +189,9 @@ func TestSaveKeepsOldFileOnUnsupportedCharacter(t *testing.T) {
 	}
 }
 
-func TestSaveFollowsLinksAndKeepsHardLinks(t *testing.T) {
+// Read reports the file a link leads to; saving writes that file, never
+// through the link, and in place when it has other hard links.
+func TestSaveWritesTheFileReadAndKeepsHardLinks(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
 	os.WriteFile(target, []byte("old"), 0o644)
@@ -202,7 +204,16 @@ func TestSaveFollowsLinksAndKeepsHardLinks(t *testing.T) {
 		t.Skip("no hard links:", err)
 	}
 
-	if _, err := save(link, "new", expect(t, target)); err != nil {
+	info, _, err := readAll(t, link, ReadOptions{})
+	if err != nil || info.Path != target {
+		t.Fatalf("read %q, %v", info.Path, err)
+	}
+	if _, err := save(link, "new", expect(t, target)); code(err) != CodeChanged {
+		t.Fatalf("saved through the link: %v", err)
+	}
+	opts := expect(t, target)
+	opts.ExpectFileID = info.FileID
+	if _, err := save(info.Path, "new", opts); err != nil {
 		t.Fatal(err)
 	}
 	if info, _ := os.Lstat(link); info.Mode()&os.ModeSymlink == 0 {
@@ -211,6 +222,55 @@ func TestSaveFollowsLinksAndKeepsHardLinks(t *testing.T) {
 	// Written in place: the other hard link sees the new text.
 	if got, _ := os.ReadFile(hard); string(got) != "new" {
 		t.Fatalf("hard link %q", got)
+	}
+}
+
+// Another user who can change the folder swaps the file for a link, or for
+// another file, with the same size and time: saving must not write there.
+func TestSaveRefusesASwappedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.txt")
+	secret := filepath.Join(dir, "secret")
+	os.WriteFile(path, []byte("old"), 0o644)
+	os.WriteFile(secret, []byte("abc"), 0o600)
+	info, _, err := readAll(t, path, ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := expect(t, path)
+	opts.ExpectFileID = info.FileID
+	os.Chtimes(secret, opts.ExpectModTime, opts.ExpectModTime)
+	os.Remove(path)
+	if err := os.Symlink(secret, path); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	if _, err := save(path, "new", opts); code(err) != CodeChanged {
+		t.Fatalf("link: %v", err)
+	}
+	// Overwriting replaces the link.
+	opts.Overwrite = true
+	if _, err := save(path, "new", opts); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(secret); string(got) != "abc" {
+		t.Fatalf("written through the link: %q", got)
+	}
+	if info, _ := os.Lstat(path); info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("the link is still there")
+	}
+
+	if runtime.GOOS == "windows" {
+		return // no file IDs
+	}
+	info, _, _ = readAll(t, path, ReadOptions{})
+	opts = expect(t, path)
+	opts.ExpectFileID = info.FileID
+	// Kept, so that the new file cannot get its inode.
+	os.Rename(path, path+".old")
+	os.WriteFile(path, []byte("new"), 0o644)
+	os.Chtimes(path, opts.ExpectModTime, opts.ExpectModTime)
+	if _, err := save(path, "x", opts); code(err) != CodeChanged {
+		t.Fatalf("another file: %v", err)
 	}
 }
 

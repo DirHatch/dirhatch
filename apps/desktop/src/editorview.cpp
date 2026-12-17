@@ -248,6 +248,7 @@ void EditorView::read(bool allowBinary)
             m_path = started.path();
             m_size = qint64(started.size());
             m_modifiedMs = started.modifiedUnixMs();
+            m_fileId = started.fileId();
             m_encoding = started.encoding();
             m_bom = started.bom();
             m_binary = started.binary();
@@ -433,7 +434,9 @@ void EditorView::startSave(bool overwrite)
     write.setSize(quint64(m_saveText.size()));
     write.setExpectSize(quint64(m_size));
     write.setExpectModifiedUnixMs(m_modifiedMs);
+    write.setExpectFileId(m_fileId);
     write.setOverwrite(overwrite);
+    write.setAllowUnsafeFolder(m_unsafeFolderOk);
     ipc::Request request;
     request.setFileWrite(write);
     CoreCall *call = m_core->call(request);
@@ -443,14 +446,15 @@ void EditorView::startSave(bool overwrite)
         if (event.hasFileWriteNeed())
             sendNextPart(writeId);
     });
-    connect(call, &CoreCall::finished, this, [this](const ipc::Response &response) {
+    connect(call, &CoreCall::finished, this, [this, overwrite](const ipc::Response &response) {
         m_call = nullptr;
         if (response.hasFileWrite()) {
             m_size = qint64(response.fileWrite().size());
             m_modifiedMs = response.fileWrite().modifiedUnixMs();
-            onSaveFinished(true, {}, {});
+            m_fileId = response.fileWrite().fileId();
+            onSaveFinished(true, {}, {}, overwrite);
         } else {
-            onSaveFinished(false, response.error().code(), response.error().message());
+            onSaveFinished(false, response.error().code(), response.error().message(), overwrite);
         }
     });
 }
@@ -470,12 +474,13 @@ void EditorView::sendNextPart(quint64 writeId)
         if (response.hasError() && m_saving && m_call) {
             m_call->cancel();
             m_call = nullptr;
-            onSaveFinished(false, response.error().code(), response.error().message());
+            onSaveFinished(false, response.error().code(), response.error().message(), false);
         }
     });
 }
 
-void EditorView::onSaveFinished(bool ok, const QString &code, const QString &message)
+void EditorView::onSaveFinished(bool ok, const QString &code, const QString &message,
+                                bool overwrite)
 {
     m_saving = false;
     m_saveText.clear();
@@ -504,6 +509,20 @@ void EditorView::onSaveFinished(bool ok, const QString &code, const QString &mes
             });
         return;
     }
+    if (code == QLatin1String("unsafe_folder")) {
+        ask(tr("This panel works as root, and %1. They could swap a folder there for a link, and "
+               "DirHatch would save as root over another file.\n\nSave “%2” anyway? Do it only if "
+               "you trust them.")
+                .arg(message, m_file.name),
+            tr("Save Anyway"), {}, [this, closeAfterSave, overwrite](Answer answer) {
+                if (answer == Answer::Yes) {
+                    m_unsafeFolderOk = true;
+                    m_closeAfterSave = closeAfterSave;
+                    startSave(overwrite);
+                }
+            });
+        return;
+    }
     if (code == QLatin1String("unsupported_character")) {
         ask(tr("The text has characters that %1 cannot store. Save it as UTF-8 instead?")
                 .arg(encodingName(m_encoding)),
@@ -527,6 +546,7 @@ void EditorView::onSaveFinished(bool ok, const QString &code, const QString &mes
     else
         text = tr("Could not save “%1”: %2").arg(m_file.name, message);
     auto *box = new QMessageBox(QMessageBox::Warning, tr("Save"), text, QMessageBox::Ok, this);
+    box->setTextFormat(Qt::PlainText);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();
 }
@@ -561,6 +581,7 @@ void EditorView::ask(const QString &text, const QString &yes, const QString &no,
 {
     auto *box =
         new QMessageBox(QMessageBox::Question, windowTitle(), text, QMessageBox::NoButton, this);
+    box->setTextFormat(Qt::PlainText);
     box->setAttribute(Qt::WA_DeleteOnClose);
     QPushButton *yesButton = box->addButton(yes, QMessageBox::AcceptRole);
     QPushButton *noButton =

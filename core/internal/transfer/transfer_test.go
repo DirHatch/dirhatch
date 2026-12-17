@@ -451,3 +451,91 @@ func TestRenameOnlyChangesCase(t *testing.T) {
 		t.Fatalf("after renames: %s", got)
 	}
 }
+
+// hostile is a source that lists one more entry in the folder at, as a server
+// that wants to write outside the destination would.
+type hostile struct {
+	vfs.Local
+	at, name string
+}
+
+type namedInfo struct {
+	os.FileInfo
+	name string
+}
+
+func (i namedInfo) Name() string { return i.name }
+
+func (h hostile) ReadDir(path string) ([]os.FileInfo, error) {
+	infos, err := h.Local.ReadDir(path)
+	if path == h.at {
+		info, _ := os.Stat(path)
+		infos = append(infos, namedInfo{info, h.name})
+	}
+	return infos, err
+}
+
+func TestRefusesNamesThatLeaveTheFolder(t *testing.T) {
+	for _, name := range []string{"..", ".", "", "../x", "/"} {
+		src, dst := dirs(t)
+		write(t, filepath.Join(src, "secret.txt"), "outside the copied folder", time.Time{})
+		write(t, filepath.Join(src, "loot", "ok.txt"), "ok", time.Time{})
+		a := &asker{answers: []Answer{{Action: Skip}}}
+		opts := local(src, dst, "loot")
+		opts.Src, opts.SameFS, opts.Ask = hostile{at: filepath.Join(src, "loot"), name: name}, false, a.ask
+		result, last, _ := run(t, opts)
+		if got := strings.Join(tree(t, dst), "|"); got != "loot/|loot/ok.txt" {
+			t.Fatalf("name %q: copied %s", name, got)
+		}
+		if result.Files != 1 || result.Errors != 1 || last.FilesDone != last.FilesTotal ||
+			len(a.asked) != 1 || a.asked[0].Kind != Failed {
+			t.Fatalf("name %q: result %+v, progress %+v, asked %+v", name, result, last, a.asked)
+		}
+
+		// Deleting does not leave the folder either.
+		a = &asker{answers: []Answer{{Action: Skip}}}
+		if _, err := Remove(context.Background(), Options{Src: opts.Src, SrcDir: src,
+			Names: []string{"loot"}, Ask: a.ask}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(tree(t, src), "|"); got != "loot/|secret.txt" || len(a.asked) != 1 {
+			t.Fatalf("name %q: left %s, asked %d", name, got, len(a.asked))
+		}
+
+		// Nor does a name from the request.
+		if _, err := Run(context.Background(), local(src, dst, name)); !isCode(err, CodeInvalidName) {
+			t.Fatalf("name %q: %v", name, err)
+		}
+	}
+}
+
+// noColons is a destination that cannot have some names, like Windows.
+type noColons struct{ vfs.Local }
+
+func (noColons) CheckName(name string) error {
+	if strings.Contains(name, ":") {
+		return &vfs.NameError{Name: name}
+	}
+	return nil
+}
+
+func TestSkipsNamesTheDestinationCannotHave(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the source cannot have the names either")
+	}
+	src, dst := dirs(t)
+	write(t, filepath.Join(src, "a:b", "1.txt"), "one", time.Time{})
+	write(t, filepath.Join(src, "d", "c:d", "2.txt"), "two", time.Time{})
+	write(t, filepath.Join(src, "d", "ok.txt"), "ok", time.Time{})
+	a := &asker{answers: []Answer{{Action: Retry}, {Action: Skip, All: true}}}
+	opts := local(src, dst, "a:b", "d")
+	opts.Dst, opts.SameFS, opts.Ask = noColons{}, false, a.ask
+	result, last, _ := run(t, opts)
+	if got := strings.Join(tree(t, dst), "|"); got != "d/|d/ok.txt" {
+		t.Fatalf("copied %s", got)
+	}
+	if result.Files != 1 || result.Errors != 2 || len(a.asked) != 2 ||
+		last.FilesDone != 3 || last.FilesTotal != 3 || last.BytesDone != last.BytesTotal {
+		t.Fatalf("result %+v, progress %+v, asked %d", result, last, len(a.asked))
+	}
+}

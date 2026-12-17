@@ -6,6 +6,7 @@ package terminal
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -71,15 +72,23 @@ func DefaultShell() (string, []string) {
 	return shell, nil
 }
 
-// Environment returns the variables that every terminal gets.
-func Environment(version string) []string {
+// NewToken returns a random token for Environment.
+func NewToken() string { return rand.Text() }
+
+// Environment returns the variables that every local terminal gets. The
+// hooks hand a plain `ssh host` to DirHatch with sshToken, and add token to
+// their prompt marks: both show that the text comes from this shell, and not
+// from a program or a server that printed it. An empty token is left out.
+func Environment(version, sshToken, token string) []string {
 	env := []string{
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"TERM_PROGRAM=DirHatch",
 		"TERM_PROGRAM_VERSION=" + version,
-		// The hooks hand a plain `ssh host` to DirHatch (local terminal only).
-		"DIRHATCH_SSH=1",
+		"DIRHATCH_SSH=" + sshToken,
+	}
+	if token != "" {
+		env = append(env, "DIRHATCH_TOKEN="+token)
 	}
 	// A root shell can serve SFTP with the core if no system sftp-server
 	// exists (see lend.sh).

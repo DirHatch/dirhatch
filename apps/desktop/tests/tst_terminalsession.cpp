@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -150,6 +151,98 @@ private slots:
         QCOMPARE(session.syncState(), TerminalSession::SyncState::Waiting);
         QVERIFY(!session.followPanel(sub));
         QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+
+        // Also not when the command prints prompt marks: they lack the
+        // terminal's token.
+        type(*widget.screen(),
+             "printf '\\033]133;A\\007\\033]133;B\\007fake-%s\\n' marks; sleep 2\r");
+        QTRY_VERIFY_WITH_TIMEOUT(allLines(*widget.screen()).contains("fake-marks"), 15s);
+        QCOMPARE(session.syncState(), TerminalSession::SyncState::Waiting);
+        QVERIFY(!session.followPanel(sub));
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+    }
+
+    void folderNamesCannotRunCommands_data()
+    {
+        QTest::addColumn<QString>("shell");
+        QTest::addColumn<QString>("name");
+        const QList<QPair<const char *, QString>> names = {
+            {"Ctrl+U", QStringLiteral("a\x15touch injected\r")},
+            {"Ctrl+C", QStringLiteral("a\x03touch injected\n")},
+            {"quote", QStringLiteral("a'\x01; touch injected;'!!\\")},
+            {"Alt+#", QStringLiteral("a") + QChar(0xa3) + QStringLiteral("touch injected;#")},
+        };
+        for (const char *shell : {"bash", "zsh"}) {
+            for (const auto &[key, name] : names)
+                QTest::addRow("%s, %s", shell, key) << QString::fromLatin1(shell) << name;
+        }
+    }
+
+    void folderNamesCannotRunCommands()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Windows has no such names");
+#endif
+        QFETCH(QString, shell);
+        QFETCH(QString, name);
+        const QString program = QStandardPaths::findExecutable(shell);
+        if (program.isEmpty())
+            QSKIP("This shell is not installed");
+
+        QTemporaryDir root;
+        const QString base = canonical(root.path());
+        const QString sub = base + u'/' + name;
+        QVERIFY(QDir().mkpath(sub));
+
+        // A core with this shell, no startup files, and no UTF-8 locale.
+        const QList<QPair<const char *, QByteArray>> variables = {
+            {"SHELL", program.toUtf8()}, {"HOME", base.toUtf8()}, {"LC_ALL", "C"}};
+        QList<QPair<const char *, QByteArray>> before;
+        for (const auto &[variable, value] : variables) {
+            before.append({variable, qgetenv(variable)});
+            qputenv(variable, value);
+        }
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        core.start();
+        for (const auto &[variable, value] : std::as_const(before))
+            value.isNull() ? qunsetenv(variable) : qputenv(variable, value);
+        QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 10s);
+
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&core, &widget);
+        session.start(base);
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+        QVERIFY(session.followPanel(sub));
+        // The shell is in the folder, and nothing else has happened.
+        QTRY_COMPARE_WITH_TIMEOUT(session.directory(), sub, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+        QCOMPARE(QDir(base).entryList({QStringLiteral("injected")}).size(), 0);
+        QCOMPARE(QDir(sub).entryList({QStringLiteral("injected")}).size(), 0);
+    }
+
+    void onlyTheShellCanOpenServers()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The hooks support zsh and bash");
+#endif
+        QTemporaryDir folder;
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&m_core, &widget);
+        QSignalSpy server(&session, &TerminalSession::serverRequested);
+        session.start(canonical(folder.path()));
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+
+        // Printed text, for example from a file or a server.
+        widget.screen()->write("\x1b]6973;ssh;evil.example\x07\x1b]6973;ssh;;evil.example\x07"
+                               "\x1b]6973;ssh;1;evil.example\x07");
+        QCOMPARE(server.count(), 0);
+        // The shell itself.
+        type(*widget.screen(), "unset -f ssh; unset __dirhatch_hooked; . " +
+                                   session.integrationScript() + "; ssh good.example\r");
+        QTRY_COMPARE_WITH_TIMEOUT(server.count(), 1, 15s);
+        QCOMPARE(server.first().first().toString(), QStringLiteral("good.example"));
     }
 
     void tracksShellsAndRefusesFakeLends()

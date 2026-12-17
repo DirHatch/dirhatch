@@ -28,6 +28,7 @@ const (
 	CodeUnknownEncoding = "unknown_encoding"
 	CodeChanged         = "changed"
 	CodeUnsupportedChar = "unsupported_character"
+	CodeUnsafeFolder    = "unsafe_folder"
 )
 
 // Error is a failure with a stable code for the UI.

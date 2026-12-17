@@ -9,6 +9,7 @@
 #include "filepanel.h"
 #include "keys.h"
 #include "mainwindow.h"
+#include "shellquote.h"
 #include "syntax.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
@@ -160,6 +161,42 @@ private slots:
         QVERIFY(!key(Qt::Key_S, dirhatch::PhysicalControl, QStringLiteral("\x13")));
         QVERIFY(!key(Qt::Key_C, Qt::ControlModifier, QStringLiteral("c")));
         QCOMPARE(line.text(), QStringLiteral("é"));
+    }
+
+    void commandLineDropsControlCharacters()
+    {
+        CommandLine line;
+        line.insert(QStringLiteral("a\x15"
+                                   "b\x1b[201~\r\tc\nd\x7f") +
+                    QChar(0x9b));
+        QCOMPARE(line.text(), QStringLiteral("ab[201~ c d"));
+    }
+
+    void quotesNamesForShells()
+    {
+        using dirhatch::bashTypedWord;
+        using dirhatch::shellWord;
+        const QString cafe = QString::fromUtf8("caf\xc3\xa9");
+
+        QCOMPARE(bashTypedWord(QStringLiteral("/a b")), "'/a b'");
+        QCOMPARE(bashTypedWord(QStringLiteral("it's $(x) !1")), "'it'\\''s $(x) !1'");
+        QCOMPARE(bashTypedWord(QStringLiteral("a\x15it's\r\\!")),
+                 "$'a\\025it\\047s\\015\\134\\041'");
+        QCOMPARE(bashTypedWord(cafe), "$'caf\\303\\251'");
+
+        QCOMPARE(shellWord(QStringLiteral("a.txt"), true), QStringLiteral("a.txt"));
+        QCOMPARE(shellWord(cafe, true), QString(u'\'' + cafe + u'\''));
+        // fish reads \' inside single quotes: this would end them there.
+        QCOMPARE(shellWord(QStringLiteral("x\\';rm -rf ~;#"), true),
+                 QStringLiteral("'x'\\\\''\\'';rm -rf ~;#'"));
+        QCOMPARE(shellWord(cafe + QStringLiteral("\n"), true),
+                 QString(QStringLiteral("$'") + cafe + QStringLiteral("\\012'")));
+        QCOMPARE(shellWord(QStringLiteral("a\n"), true), QStringLiteral("$'a\\012'"));
+
+        QCOMPARE(shellWord(QStringLiteral("a b"), false), QStringLiteral("\"a b\""));
+        QCOMPARE(shellWord(QStringLiteral("$(x)`"), false), QStringLiteral("\"`$(x)``\""));
+        QCOMPARE(shellWord(QString(QChar(0x201d)), false),
+                 QString(QStringLiteral("\"`") + QChar(0x201d) + u'"'));
     }
 
     void commandLineRunsInTheHiddenShell()
@@ -491,13 +528,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT((box = window.findChild<QMessageBox *>()) && box->isVisible(),
                                  15s);
         QVERIFY2(box->text().contains(QStringLiteral("already exists")), qPrintable(box->text()));
+        // Names and server errors are never read as rich text.
+        QCOMPARE(box->textFormat(), Qt::PlainText);
         box->close();
 
         // F8 asks first; Esc cancels and keeps everything, Enter deletes.
-        const auto answer = [this](bool accept, QString *text) {
-            QTimer::singleShot(200, this, [accept, text] {
+        Qt::TextFormat format = Qt::AutoText;
+        const auto answer = [this, &format](bool accept, QString *text) {
+            QTimer::singleShot(200, this, [accept, text, &format] {
                 if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
                     *text = box->text() + u' ' + box->informativeText();
+                    format = box->textFormat();
                     if (accept)
                         QTest::keyClick(box, Qt::Key_Return);
                     else
@@ -511,6 +552,7 @@ private slots:
         QVERIFY2(asked.contains(QStringLiteral("Trash")) ||
                      asked.contains(QStringLiteral("Recycle")),
                  qPrintable(asked));
+        QCOMPARE(format, Qt::PlainText);
         QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/made")));
 
         // Shift+F8 deletes marked entries for good, folders included.

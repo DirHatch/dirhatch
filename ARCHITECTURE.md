@@ -148,8 +148,28 @@ A path, `.`, `..`, or the same name is refused.
   renamed into place at the end, so a cancelled or failed copy never leaves
   a half-written file, and an overwritten file stays intact until the new
   one is complete. Permissions and modification times are kept (folders
-  get theirs after their entries are copied); symbolic links are copied as
-  links.
+  get theirs after their entries are copied; a file's mode is set through
+  the open file); symbolic links are copied as links.
+- SFTP cannot give a new file its mode: the server creates it with its
+  umask (often 0644) and the mode follows a moment later, when another
+  user may already have opened it. If the server's mode allows more than
+  the file's own, the core removes the file and writes it in a new folder
+  next to it that only the user can enter (0700), then moves it into place.
+- On the local disk (macOS and Linux), a copy or delete never follows a
+  path again below the folders it starts in (`vfs.Tree`, with Go's
+  `os.Root`): it opens each folder from the one above it, checks that it is
+  the folder it saw and not a link, and works through the open folder. So
+  another user who can change a folder on the way cannot swap it for a link
+  and make the job delete or overwrite other files. On Windows, paths are
+  used as they are.
+- Root panels (see [Root mode](#root-mode-sudo--s-in-the-terminal)) work
+  over SFTP, which names every file by its full path. Before a job removes,
+  creates, or renames entries in a folder there, the core checks that only
+  root and the user can change that folder and every folder (and link)
+  above it (`vfs.Guard`). Otherwise `copy_question` asks (`KIND_UNSAFE`,
+  with who else can change it): Continue, Skip (the default), optionally
+  for all such folders, or Cancel. Deleting or editing one file in another
+  user's folder needs no question; going into a folder of theirs does.
 - Files on servers are read with SFTP `WriteTo` and written with
   `ReadFromWithConcurrency`, so many requests are in flight at once.
 - A move on one location renames each entry; that fails across disks, and
@@ -165,6 +185,14 @@ A path, `.`, `..`, or the same name is refused.
   bar shows each running copy and brings its window back. Several copies
   can run at once. When a copy ends, panels showing either side reload,
   keeping their cursor, and the keyboard goes back to the panel.
+- Names come from the source, which may be a hostile server. Before a name
+  becomes part of a path, both file systems check that it is one plain entry
+  of a folder (`vfs.FS.CheckName`): not `..`, not a path, and on Windows not a
+  device, a name Windows would change, or an 8.3 short name like `GIT~1`
+  (Windows finds `.git` by it). Other names are never copied or deleted;
+  the user can skip them. Panels leave them out. Dialogs show names and
+  server messages as plain text, never as rich text (which could show
+  links that open).
 - Copying a folder into itself, or a file onto itself, is refused before
   anything is copied.
 - A new name in the same folder that differs only in upper and lower case
@@ -184,13 +212,24 @@ Then `copy` has `direct` set and the core (`core/internal/remote/direct.go`)
 runs the copy on the source server:
 
 - rsync if the source server has rsync 3.1 or newer (for
-  `--info=progress2`) and the destination has rsync; otherwise scp.
+  `--info=progress2`) and the destination has rsync; otherwise scp (over
+  SFTP with OpenSSH 8.7 or newer; with the older protocol the path is quoted
+  for the destination's shell).
+- The command runs in the user's login shell on the source server. Its
+  words are quoted so that POSIX shells and fish read them the same way
+  (`terminal.ShellQuote`: a quote or a backslash goes outside the single
+  quotes, because fish also reads `\\` and `\'` inside them). With another
+  login shell (tcsh, nushell, ...), or with the old scp protocol and such a
+  shell on the destination, the copy stops with `direct_failed`.
   `copy_progress` says which (`method`), and the progress window's title
   and status bar button show it; copies through this computer show
   "SFTP" (and "through this computer" between two servers).
 - The source server logs in to the destination with the local SSH agent,
   forwarded for this command only (the copy fails with an explanation if
-  there is no agent). It checks the destination's host key against the key
+  there is no agent). sshd keeps the agent socket until the connection
+  ends, so without `ForwardAgent` the core refuses the server's agent
+  connections at other times, and closes those opened during the copy when
+  it ends. It checks the destination's host key against the key
   DirHatch verified: a temporary `known_hosts` file under
   `~/.cache/dirhatch/direct-*` on the source server, removed afterwards;
   the server's own `~/.ssh` is not touched. `BatchMode=yes`: it never asks
@@ -229,17 +268,17 @@ runs the copy on the source server:
 
 ## Viewer and editor (F3, F4)
 
-Decided in ADR-0015. F3 views and F4 edits the file under the cursor, with
-Scintilla (the editing component) and Lexilla (its syntax-color lexers),
-both in `third_party/`. The view (`EditorView`) covers the panels; Esc or
-F10 closes it. It works the same for local files, files on a server, and
-root panels.
+F3 views and F4 edits the file under the cursor, with Scintilla (the editing
+component) and Lexilla (its syntax-color lexers), both in `third_party/`. The
+view (`EditorView`) covers the panels; Esc or F10 closes it. It works the
+same for local files, files on a server, and root panels.
 
 - This is the only place where file contents pass through the app. The
   core reads and writes the file; the app never opens it itself.
 - `file_read` (connection, folder, name; the core joins them): the core
-  sends `file_read_started` (absolute path, size, time, encoding, BOM,
-  binary), then the text as UTF-8 in `file_read_page` events of 1 MiB.
+  sends `file_read_started` (absolute path with links followed, size,
+  time, encoding, BOM, binary, file ID), then the text as UTF-8 in
+  `file_read_page` events of 1 MiB. The header shows that path.
   Files over 64 MiB fail with `too_big`; the text must fit in memory.
 - Encoding: a BOM (UTF-8, UTF-16 LE/BE) wins, then valid UTF-8, then
   windows-1252. The user can read the file again with another encoding
@@ -255,11 +294,21 @@ root panels.
 - Save is safe, like Vim's `backupcopy=auto`: the core writes a temporary
   file in the same folder and renames it over the file. It writes in place
   instead when it cannot create files in the folder, or when a new file
-  would get another owner or group or break hard links. Links are followed:
-  the target is saved. The file mode is kept.
-- Changed on disk: `file_write` carries the size and time the file had
-  when read (or last saved). If they differ, or the file is gone, the save
-  fails with `changed`, and the app asks before saving with `overwrite`.
+  would get another owner or group or break hard links; then it opens the
+  file without emptying it, checks that it is the file it checked (not a
+  link put there meanwhile), and empties it through the open file. The
+  file mode is kept.
+- The save goes to the path that `file_read_started` reported and does not
+  follow a link there: another user who can change the folder could have
+  put one in place of the file.
+- Changed on disk: `file_write` carries the size, time, and file ID (owner
+  and group; on macOS and Linux also device and inode) the file had when
+  read (or last saved). If they differ, the file is gone, or it is a link
+  now, the save fails with `changed`, and the app asks before saving with
+  `overwrite` (which replaces a link with the file).
+- In a root panel, a folder that other users can change fails with
+  `unsafe_folder` (as for copies, see above); the app asks, and saves
+  with `allow_unsafe_folder`.
 - Line endings and tabs or spaces are taken from the start of the file and
   kept for new lines. Syntax colors are chosen from the file name, or from
   a `#!` line, and are off above 16 MiB.
@@ -343,10 +392,18 @@ the terminal follows the active panel, also when you switch panels.
   - bash: `--init-file` points to a script that loads the files bash would
     load itself (login or not), then adds the hooks.
   The scripts are written to the user's cache folder, in a subfolder named
-  after their content.
+  after their content. Without a cache folder of the user's own there are
+  no hooks: a shared folder like `/tmp` could hold another user's scripts.
 - Before each prompt the hooks send the current folder (OSC 7,
   `file://host/path`) and mark where the prompt starts and ends (OSC 133 A and
   B). These codes are invisible. `TerminalScreen` turns them into signals.
+- Any program or server can print these codes. So the core gives each
+  terminal a random token (`DIRHATCH_TOKEN`, and `token` in
+  `terminal_started`), and the hooks add `token=<token>` to their prompt
+  marks. `TerminalSession` ignores marks without it: it never types into
+  the terminal because of them (a `cat` of a file, or `ssh` to another
+  host, could print them). Marks of other shells (fish, PowerShell profiles)
+  are ignored for the same reason.
 - Terminal → panel: a folder reported from this computer opens in the active
   panel. A different host name (for example after `ssh` in the terminal) is
   ignored.
@@ -362,19 +419,25 @@ the terminal follows the active panel, also when you switch panels.
   - bash cannot redraw its prompt from a key binding, so DirHatch types
     ` cd -- '<folder>'` (the leading space keeps it out of the history) and,
     when the next prompt starts, erases the old prompt and the command from
-    the screen.
+    the screen. A folder name is typed only as printable ASCII, with
+    everything else as escapes in `$'...'` (`shellquote.h`), because a control
+    character in a name would work as a key. The hooks also turn off
+    readline's `convert-meta`: with it, some versions of bash (3.2 on macOS)
+    take non-ASCII letters for Alt+key in locales without UTF-8.
+- Pasted text loses its control characters, except tabs and line ends.
 - `sudo -s`, `sudo -i`, `sudo su`, and `su` keep the hooks: see
   [Root mode](#root-mode-sudo--s-in-the-terminal). Any other shell started
   inside the terminal (for example `bash` or `sudo bash`) has no hooks. The
   status bar then says sync is waiting for the prompt and offers to load the
   hooks into that shell with one command.
-- Other shells (fish, PowerShell, cmd) work without sync for now.
+- Other shells (fish, PowerShell, cmd) work without sync for now. The
+  panel follows their own OSC 7, but DirHatch does not type into them.
 
 ### Root mode (`sudo -s` in the terminal)
 
-Decided in ADR-0014. After `sudo -s` the terminal and the panels of that
-location (this computer or one server) work as root, and go back on `exit`.
-The user types the password only in the terminal; DirHatch never sees it.
+After `sudo -s` the terminal and the panels of that location (this computer
+or one server) work as root, and go back on `exit`. The user types the
+password only in the terminal; DirHatch never sees it.
 
 - Before each prompt the hooks put their `bin/` folder first in `PATH`. It
   has small `sudo` and `su` programs (`wrap.sh`). A program, not a shell
@@ -407,6 +470,13 @@ The user types the password only in the terminal; DirHatch never sees it.
   new session without a terminal: no job control, no Ctrl+C), BusyBox
   `-c`, macOS and BSD the user name (`root` if none was typed) and then
   `-c` for the target's shell. Unknown `su` programs run unchanged.
+- sudo does not pass `DIRHATCH_TOKEN` on, and its command line is public.
+  So for root on a local disk, `switch.sh` writes the token to
+  `.token-<checksum>` in the hooks folder (mode 0600: only the user and
+  root can read it) and puts only its path in DATA (`DH_TOKEN_FILE`); the
+  boot script reads and removes it. Other users cannot read the file: their
+  shells (`sudo -u postgres -s`) have no token, so DirHatch does not type
+  into them, but the panel still follows their folder.
 - The boot script runs as the new user. It writes the hook files into a new
   private folder (`mktemp -d`) and starts the shell with them: the invoking
   user's `$SHELL` for `sudo -s` (taken before sudo runs, because
@@ -455,8 +525,10 @@ The user types the password only in the terminal; DirHatch never sees it.
   the panels read their folder again as the user, or go to the home folder
   if the user cannot read it.
 - A shell as another user (`sudo -u postgres -s`, `su postgres`) keeps the
-  hooks and sync, but the panels stay as the base user: a non-root user
-  cannot give its pipes to the base user.
+  hooks, and the panel follows its folder. It has the terminal's token only
+  if the environment was passed on (`su` without `-`), so DirHatch may not
+  type into it. The panels stay as the base user: a non-root user cannot
+  give its pipes to the base user.
 
 ### Terminal on a server
 
@@ -468,11 +540,15 @@ keeps running in the background while the other location is shown.
 - `terminal_open` with a `connection_id` opens the shell over the panel's
   SSH connection, which the terminal also holds, so closing the panels does
   not drop the shell.
-- The core asks the server for the user's login shell (`$SHELL`). For zsh and
-  bash it uploads the same hook scripts over SFTP to
-  `~/.cache/dirhatch/shell-integration/<content hash>` on the server (once per
-  version) and starts the shell with them. Other shells start as plain login
-  shells, without sync.
+- The core asks the server for the user's login shell (`$SHELL`), which
+  reads every command the core sends. For zsh and bash it uploads the same
+  hook scripts over SFTP to `~/.cache/dirhatch/shell-integration/<content
+  hash>` on the server (once per version) and starts the shell with them
+  and the terminal's token (`DIRHATCH_TOKEN=... exec ...`: other users can
+  see it with `ps` only until the shell starts). fish starts in the panel's
+  folder too, without sync. Other shells (tcsh, nushell, ...), or a server
+  that does not say, start as plain login shells: DirHatch does not know
+  how they read quotes.
 - Panel sync works as on the local disk, between the panel and the shell of
   the same location. Folder reports are only accepted from the server the
   shell started on; an `ssh` to another host inside the terminal is ignored.
@@ -485,19 +561,23 @@ keeps running in the background while the other location is shown.
   local agent, as with OpenSSH. OpenSSH's sshd accepts the forwarding
   request only once per connection and gives every later session
   `SSH_AUTH_SOCK` by itself, so DirHatch asks only once per connection
-  (the test server behaves the same way).
+  (the test server behaves the same way). Without `ForwardAgent`, after a
+  direct copy, that socket exists but the core refuses its connections.
 - If `~/.ssh/config` says nothing about `ForwardAgent` for a server (no
   matching `Host` block sets it, `Host *` included) and a local agent is
   running, the core asks after logging in (`KIND_FORWARD_AGENT`). The
-  dialog's "Remember for this server" (on by default) keeps the answer in
-  DirHatch's settings, never in `~/.ssh/config`; it is sent with later
-  `connect` requests. Panel > Forget SSH Agent Forwarding Answers clears
-  them. The config always wins over a remembered answer.
+  dialog's default is not to forward. "Remember for this server" (on by
+  default) keeps the answer in DirHatch's settings, never in `~/.ssh/config`;
+  it is sent with later `connect` requests. Panel > Forget SSH Agent
+  Forwarding Answers clears them. The config always wins over a remembered
+  answer.
 - `ssh` in the local terminal: a plain `ssh host` (also with `-p port`,
   `-l user`, or `ssh://user@host:port`) does not run ssh. The hooks define an
   `ssh` function (only in DirHatch's local shells, marked by `DIRHATCH_SSH`,
   and only if `ssh` is not a function already) that sends OSC 6973
-  `ssh;<destination>` instead. The active panel opens the server, and the
+  `ssh;<token>;<destination>` instead. The token is random for each shell
+  (the value of `DIRHATCH_SSH`), so text printed in the terminal cannot make
+  DirHatch connect to a server. The active panel opens the server, and the
   terminal shows DirHatch's shell there, so the panel, the terminal, and
   panel sync share one connection. Anything else (port forwarding, a jump
   host on the command line, a remote command, input that is not a terminal)

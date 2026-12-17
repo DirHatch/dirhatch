@@ -70,14 +70,25 @@ func (c *Connection) DirectCopy(ctx context.Context, dst *Connection, o DirectOp
 		agentConn.Close()
 	}
 	for _, name := range o.Names {
-		if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
-			return result, &transfer.Error{Code: transfer.CodeInvalidName, Err: fmt.Errorf("%q is not a name in the folder", name)}
+		if err := checkName(name); err != nil {
+			return result, &transfer.Error{Code: transfer.CodeInvalidName, Err: err}
 		}
 	}
+	// The command runs in the user's login shell there.
+	if !terminal.QuotesKnown(c.loginShell(ctx)) {
+		return result, directError("DirHatch cannot quote names for the login shell on %s. A direct copy needs "+
+			"sh, bash, zsh, ksh, or fish as the login shell there.", from)
+	}
 
-	tool, err := c.directTool(ctx, dst, o.Tool)
+	tool, scpSFTP, err := c.directTool(ctx, dst, o.Tool)
 	if err != nil {
 		return result, err
+	}
+	// The old scp protocol gives the destination to the login shell there.
+	if tool == "scp" && !scpSFTP && !terminal.QuotesKnown(dst.loginShell(ctx)) {
+		return result, directError("scp on %s uses the old protocol, which gives the destination folder to "+
+			"the login shell on %s, and DirHatch cannot quote names for that shell. Install rsync 3.1 or "+
+			"newer on both servers, or OpenSSH 8.7 or newer on %s.", from, to, from)
 	}
 
 	// Where each entry goes, as for any copy.
@@ -159,7 +170,7 @@ func (c *Connection) DirectCopy(ctx context.Context, dst *Connection, o DirectOp
 	}
 	defer cleanup()
 
-	command := directCommand(tool, srcDir, o.Names, rename != "", destDir, rename, flags, o.Move,
+	command := directCommand(tool, scpSFTP, srcDir, o.Names, rename != "", destDir, rename, flags, o.Move,
 		dst.Target, knownHosts, func(name string) bool {
 			info, err := c.sftp.Lstat(path.Join(srcDir, name))
 			return err == nil && info.IsDir()
@@ -205,15 +216,17 @@ func (c *Connection) DirectCopy(ctx context.Context, dst *Connection, o DirectOp
 	return result, nil
 }
 
-// directTool picks rsync or scp.
-func (c *Connection) directTool(ctx context.Context, dst *Connection, want string) (string, error) {
-	out, err := c.output(ctx, `command -v rsync >/dev/null 2>&1 && rsync --version 2>/dev/null | head -n 1; echo "|"; command -v scp >/dev/null 2>&1 && echo scp`)
+// directTool picks rsync or scp. scpSFTP: scp there can use SFTP (scp -s).
+func (c *Connection) directTool(ctx context.Context, dst *Connection, want string) (tool string, scpSFTP bool, err error) {
+	out, err := c.output(ctx, `command -v rsync >/dev/null 2>&1 && rsync --version 2>/dev/null | head -n 1; echo "|"; command -v scp >/dev/null 2>&1 && echo scp; echo "|"; ssh -V 2>&1 || true`)
 	if err != nil {
-		return "", directError("could not run commands on %s: %v", c.Target.Label(), err)
+		return "", false, directError("could not run commands on %s: %v", c.Target.Label(), err)
 	}
 	before, after, _ := strings.Cut(out, "|")
+	scpFound, sshVersion, _ := strings.Cut(after, "|")
 	rsyncHere := recentRsync(before)
-	scpHere := strings.Contains(after, "scp")
+	scpHere := strings.Contains(scpFound, "scp")
+	scpSFTP = scpHasSFTP(sshVersion)
 	rsyncThere := false
 	if rsyncHere {
 		there, err := dst.output(ctx, `command -v rsync >/dev/null 2>&1 && echo rsync`)
@@ -221,17 +234,17 @@ func (c *Connection) directTool(ctx context.Context, dst *Connection, want strin
 	}
 	switch {
 	case want == "rsync" && !(rsyncHere && rsyncThere):
-		return "", directError("rsync 3.1 or newer is needed on %s, and rsync on %s", c.Target.Label(), dst.Target.Label())
+		return "", false, directError("rsync 3.1 or newer is needed on %s, and rsync on %s", c.Target.Label(), dst.Target.Label())
 	case want == "scp" && !scpHere:
-		return "", directError("scp is not installed on %s", c.Target.Label())
+		return "", false, directError("scp is not installed on %s", c.Target.Label())
 	case want != "":
-		return want, nil
+		return want, scpSFTP, nil
 	case rsyncHere && rsyncThere:
-		return "rsync", nil
+		return "rsync", false, nil
 	case scpHere:
-		return "scp", nil
+		return "scp", scpSFTP, nil
 	}
-	return "", directError("neither rsync nor scp is installed on %s", c.Target.Label())
+	return "", false, directError("neither rsync nor scp is installed on %s", c.Target.Label())
 }
 
 var rsyncVersion = regexp.MustCompile(`rsync\s+version\s+v?(\d+)\.(\d+)`)
@@ -246,6 +259,20 @@ func recentRsync(version string) bool {
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
 	return major > 3 || major == 3 && minor >= 1
+}
+
+var opensshVersion = regexp.MustCompile(`OpenSSH_(\d+)\.(\d+)`)
+
+// scpHasSFTP reports whether ssh -V output shows OpenSSH 8.7 or newer, whose
+// scp has -s (use SFTP instead of the old scp protocol).
+func scpHasSFTP(version string) bool {
+	m := opensshVersion.FindStringSubmatch(version)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 8 || major == 8 && minor >= 7
 }
 
 // output runs a short command on the server.
@@ -304,7 +331,7 @@ func (c *Connection) pinHostKey(dst *Connection) (string, func(), error) {
 }
 
 // directCommand builds the shell command run on the source server.
-func directCommand(tool, srcDir string, names []string, renamed bool, destDir, rename string,
+func directCommand(tool string, scpSFTP bool, srcDir string, names []string, renamed bool, destDir, rename string,
 	flags []string, move bool, target Target, knownHosts string, isDir func(string) bool) string {
 	sshOptions := []string{
 		"-o", "BatchMode=yes",
@@ -344,6 +371,13 @@ func directCommand(tool, srcDir string, names []string, renamed bool, destDir, r
 	} else {
 		args = append([]string{"scp", "-r", "-p"}, sshOptions...)
 		args = append(args, "-P", strconv.Itoa(target.Port))
+		if scpSFTP {
+			args = append(args, "-s")
+		} else {
+			// The old scp protocol gives the path to a shell on the
+			// destination, which would run a folder name like "$(command)".
+			destination = terminal.ShellQuote(destination)
+		}
 	}
 	args = append(args, "--")
 	args = append(args, sources...)
@@ -394,6 +428,8 @@ func (c *Connection) runDirect(ctx context.Context, command, tool, srcDir string
 		return nil, err
 	}
 	defer session.Close()
+	// The server may use the agent while the copy runs.
+	defer c.allowAgent()()
 	if err := c.requestAgent(session); err != nil {
 		return nil, directError("%s does not allow forwarding the SSH agent: %v", c.Target.Label(), err)
 	}
@@ -554,7 +590,7 @@ func (c *Connection) removeEmptyDirs(p string) {
 	}
 	entries, _ := c.sftp.ReadDir(p)
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() && checkName(e.Name()) == nil {
 			c.removeEmptyDirs(path.Join(p, e.Name()))
 		}
 	}

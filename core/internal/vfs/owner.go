@@ -3,6 +3,7 @@
 package vfs
 
 import (
+	"fmt"
 	"io/fs"
 
 	"github.com/pkg/sftp"
@@ -21,4 +22,18 @@ func Owner(info fs.FileInfo) (uid, gid uint32, ok bool) {
 // from Stat, if known. SFTP does not report it.
 func Links(fsys FS, path string, info fs.FileInfo) (uint64, bool) {
 	return osLinks(fsys, path, info)
+}
+
+// FileID identifies the file of info, to check later that a path still
+// names it: its owner and group, and on this computer (except Windows) its
+// device and inode. It is "" if none of these are known.
+func FileID(info fs.FileInfo) string {
+	id := ""
+	if uid, gid, ok := Owner(info); ok {
+		id = fmt.Sprintf("%d:%d", uid, gid)
+	}
+	if key, ok := osFileKey(info); ok {
+		id += ":" + key
+	}
+	return id
 }

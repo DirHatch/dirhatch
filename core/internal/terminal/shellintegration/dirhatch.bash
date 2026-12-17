@@ -14,6 +14,11 @@ __dirhatch_dir=${BASH_SOURCE[0]%/*}
 __dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
 __dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
 __dirhatch_core=${DIRHATCH_CORE-}
+# The prompt marks carry the terminal's token (DIRHATCH_TOKEN): DirHatch types
+# into the terminal only after a mark with it, not after one that a program or
+# a server printed.
+__dirhatch_mark=${DIRHATCH_TOKEN:+;token=$DIRHATCH_TOKEN}
+__dirhatch_end=$'\e]133;B'$__dirhatch_mark$'\a'
 unset DIRHATCH_SWITCH_DIR
 # For bin/sudo and bin/su (see wrap.sh).
 export DIRHATCH_BASE_UID=$__dirhatch_base_uid
@@ -24,6 +29,13 @@ case ":$HISTCONTROL:" in
   *:ignorespace:* | *:ignoreboth:*) ;;
   *) HISTCONTROL=${HISTCONTROL:+$HISTCONTROL:}ignorespace ;;
 esac
+
+# DirHatch's terminal is UTF-8 and sends Alt as ESC. In a locale without
+# UTF-8, some versions of bash (3.2 on macOS) would take the bytes of
+# non-ASCII letters for Alt+key commands, and a file name could run a command.
+bind 'set convert-meta off' 2>/dev/null
+bind 'set input-meta on' 2>/dev/null
+bind 'set output-meta on' 2>/dev/null
 
 __dirhatch_urlencode() {
   local LC_ALL=C str=$1 out= c i
@@ -62,9 +74,9 @@ __dirhatch_prompt() {
   # `sudo -s` and `su` keep the hooks (see wrap.sh). Before every prompt,
   # in case the user's setup changed PATH after the hooks were loaded.
   [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
-  printf '\e]133;A\a'
+  printf '\e]133;A%s\a' "$__dirhatch_mark"
   # Other prompt commands may rebuild the prompt: mark its end again.
-  [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'\[\e]133;B\a\]'
+  [[ $PS1 == *"$__dirhatch_end"* ]] || PS1+="\\[$__dirhatch_end\\]"
   return $status
 }
 
@@ -81,7 +93,8 @@ fi
 # DirHatch: the panel connects, and the terminal shows a shell there with
 # panel sync. Other ssh commands run as usual, and `command ssh` always runs
 # the real ssh. Only in DirHatch's local terminal, and only if ssh is not
-# already a function.
+# already a function. DIRHATCH_SSH is a random token: it shows DirHatch that
+# the request comes from this shell, not from text printed in the terminal.
 if [[ -n $DIRHATCH_SSH ]] && ! declare -F ssh >/dev/null; then
   ssh() {
     local args=("$@") dest= user= port=
@@ -108,7 +121,7 @@ if [[ -n $DIRHATCH_SSH ]] && ! declare -F ssh >/dev/null; then
        [[ $port != *[!0-9]* ]]; then
       dest+=${port:+:$port}
       __dirhatch_urlencode "$dest"
-      printf '\e]6973;ssh;%s\a' "$__dirhatch_reply"
+      printf '\e]6973;ssh;%s;%s\a' "$DIRHATCH_SSH" "$__dirhatch_reply"
       printf 'DirHatch: opening %s\n' "$dest"
       return 0
     fi

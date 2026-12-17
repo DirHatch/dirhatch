@@ -34,8 +34,16 @@ type Connection struct {
 	// connection, and every later session gets SSH_AUTH_SOCK by itself.
 	agentMu        sync.Mutex
 	agentForwarded bool
+	// copyAgentMu guards directCopies and copyAgentChannels. Without
+	// ForwardAgent, the server may use the agent only while a direct copy
+	// runs (see allowAgent).
+	copyAgentMu       sync.Mutex
+	directCopies      int
+	copyAgentChannels map[ssh.Channel]struct{}
 	// hostKey is the server's key, as checked when connecting.
 	hostKey ssh.PublicKey
+	// trusted: see Trusted.
+	trusted []uint32
 }
 
 // SFTP returns the SFTP client.

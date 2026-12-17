@@ -107,9 +107,11 @@ func installScripts() (string, error) {
 		return "", err
 	}
 
+	// The cache folder is the user's own. A shared folder like /tmp is not:
+	// another user could put hooks there first.
 	base, err := os.UserCacheDir()
 	if err != nil {
-		base = os.TempDir()
+		return "", err
 	}
 	dir := filepath.Join(base, "DirHatch", "shell-integration", hash)
 	if _, err := os.Stat(filepath.Join(dir, ManualScriptName)); err == nil {
@@ -175,27 +177,51 @@ fi
 		ShellQuote(join(dir, "dirhatch.bash")))
 }
 
-// ShellQuote quotes s for a POSIX shell.
+// ShellQuote quotes s as one word for a POSIX shell or fish. Backslashes go
+// outside the quotes, because fish also reads \\ and \' inside them.
 func ShellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return "'" + shellQuoter.Replace(s) + "'"
+}
+
+var shellQuoter = strings.NewReplacer(`'`, `'\''`, `\`, `'\\'`)
+
+// QuotesKnown reports whether shell (a path such as a server's $SHELL) reads
+// each ShellQuote word as one word: a POSIX shell or fish. In another shell
+// such a word could run a command.
+func QuotesKnown(shell string) bool {
+	switch path.Base(shell) {
+	case "sh", "bash", "zsh", "dash", "ash", "ksh", "ksh93", "mksh", "lksh", "oksh", "pdksh", "yash", "posh",
+		"fish":
+		return true
+	}
+	return false
 }
 
 // RemoteCommand returns the command line that starts shell (the user's
-// login shell on a server) in dir, with the hooks from scriptsDir if it is
-// zsh or bash and scriptsDir is set. It is run by the server with
-// "$SHELL -c". It returns "" for shells that cannot run it (csh, tcsh):
-// start those as a plain login shell instead.
-func RemoteCommand(shell, dir, scriptsDir, version string) string {
-	name := path.Base(shell)
-	switch name {
-	case "csh", "tcsh":
+// login shell on a server) in dir, with the hooks from scriptsDir and their
+// token (see Environment) if it is zsh or bash and scriptsDir is set. It is
+// run by the server with "$SHELL -c". It returns "" for shells whose quotes
+// DirHatch does not know (see QuotesKnown): start those as a plain login
+// shell instead.
+func RemoteCommand(shell, dir, scriptsDir, version, token string) string {
+	if !QuotesKnown(shell) {
 		return ""
 	}
+	name := path.Base(shell)
 	var b strings.Builder
 	if dir != "" {
 		fmt.Fprintf(&b, "cd -- %s 2>/dev/null; ", ShellQuote(dir))
 	}
+	if name == "fish" {
+		fmt.Fprintf(&b, "set -gx TERM_PROGRAM DirHatch; set -gx TERM_PROGRAM_VERSION %s; "+
+			"set -gx COLORTERM truecolor; exec %s -l", ShellQuote(version), ShellQuote(shell))
+		return b.String()
+	}
 	env := fmt.Sprintf("TERM_PROGRAM=DirHatch TERM_PROGRAM_VERSION=%s COLORTERM=truecolor ", ShellQuote(version))
+	if scriptsDir != "" && token != "" {
+		// Visible to other users in `ps` only until the shell starts.
+		env += "DIRHATCH_TOKEN=" + ShellQuote(token) + " "
+	}
 	switch {
 	case scriptsDir != "" && name == "zsh":
 		b.WriteString(`if [ -n "${ZDOTDIR+x}" ]; then DIRHATCH_USER_ZDOTDIR=$ZDOTDIR; ` +

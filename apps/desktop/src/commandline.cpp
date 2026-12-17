@@ -46,8 +46,10 @@ void CommandLine::setPrompt(const QString &prompt)
 
 void CommandLine::insert(const QString &text)
 {
+    // Other control characters would work as keys in the shell.
     QString line = text;
-    line.replace(u'\n', u' ').remove(u'\r');
+    line.replace(u'\n', u' ').replace(u'\t', u' ');
+    line.removeIf([](QChar c) { return c.category() == QChar::Other_Control; });
     m_text.insert(m_cursor, line);
     m_cursor += int(line.size());
     update();

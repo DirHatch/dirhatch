@@ -363,7 +363,7 @@ func TestRootLendFromTerminal(t *testing.T) {
 	os.WriteFile(filepath.Join(home, ".bashrc"), []byte(`sudo() { command sudo "$@"; }`+"\n"), 0o644)
 	shell, err := terminal.Start(terminal.Options{
 		Program: bash, Dir: home, Cols: 200, Rows: 40, ShellIntegration: true,
-		Env: append(terminal.Environment("test"), "HOME="+home, "SHELL="+bash),
+		Env: append(terminal.Environment("test", "t0ken", ""), "HOME="+home, "SHELL="+bash),
 	})
 	if err != nil {
 		t.Fatal(err)

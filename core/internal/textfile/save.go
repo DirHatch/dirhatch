@@ -30,16 +30,23 @@ type SaveOptions struct {
 	// Size is the number of UTF-8 bytes that Next returns in total.
 	Size int64
 	// The file as it was read or last saved. Without Overwrite, a file with
-	// another size or time, or a missing file, fails with CodeChanged.
+	// another size, time, or ID (when ExpectFileID is set), a missing file,
+	// or a link fails with CodeChanged.
 	ExpectSize    int64
 	ExpectModTime time.Time
+	ExpectFileID  string
 	Overwrite     bool
+	// Guard, if set (root panels), refuses a folder that other users can
+	// change with CodeUnsafeFolder, unless AllowUnsafe is set.
+	Guard       *vfs.Guard
+	AllowUnsafe bool
 	// Next returns the next part of the text.
 	Next func(ctx context.Context) ([]byte, error)
 }
 
-// Save writes text to the file at path. If path is a symbolic link, its
-// target is saved.
+// Save writes text to the file at path. A link at path is not followed
+// (path is the file Read reported): it counts as a change, and Overwrite
+// replaces it with the file.
 //
 // Like Vim's backupcopy=auto, Save writes a temporary file in the same
 // folder and renames it over the file, so a failed save keeps the old
@@ -56,46 +63,62 @@ func Save(ctx context.Context, fsys vfs.FS, path string, opts SaveOptions) (fs.F
 		return nil, err
 	}
 
-	target, err := resolveLinks(fsys, path)
-	if err != nil {
-		return nil, err
+	if opts.Guard != nil && !opts.AllowUnsafe {
+		if err := opts.Guard.Check(fsys.Dir(path)); err != nil {
+			return nil, &Error{Code: CodeUnsafeFolder, Err: err}
+		}
 	}
-	stat, err := fsys.Stat(target)
+	stat, err := fsys.Lstat(path)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, classify(err)
 	}
 	if exists && stat.IsDir() {
-		return nil, &Error{Code: CodeIsDirectory, Err: fmt.Errorf("%s is a folder", target)}
+		return nil, &Error{Code: CodeIsDirectory, Err: fmt.Errorf("%s is a folder", path)}
 	}
+	link := exists && stat.Mode()&fs.ModeSymlink != 0
 	if !opts.Overwrite {
 		switch {
 		case !exists:
-			return nil, &Error{Code: CodeChanged, Err: fmt.Errorf("%s was deleted", target)}
-		case stat.Size() != opts.ExpectSize || stat.ModTime().UnixMilli() != opts.ExpectModTime.UnixMilli():
-			return nil, &Error{Code: CodeChanged, Err: fmt.Errorf("%s was changed", target)}
+			return nil, &Error{Code: CodeChanged, Err: fmt.Errorf("%s was deleted", path)}
+		case link:
+			return nil, &Error{Code: CodeChanged, Err: fmt.Errorf("%s is a link now", path)}
+		case stat.Size() != opts.ExpectSize || stat.ModTime().UnixMilli() != opts.ExpectModTime.UnixMilli(),
+			opts.ExpectFileID != "" && vfs.FileID(stat) != opts.ExpectFileID:
+			return nil, &Error{Code: CodeChanged, Err: fmt.Errorf("%s was changed", path)}
 		}
 	}
 	perm := fs.FileMode(0o644)
-	if exists {
+	if link {
+		// Never written through: replaced by the new file.
+		stat = nil
+	} else if exists {
 		perm = stat.Mode().Perm()
 	}
 
-	w, tmp, err := openForSave(fsys, target, stat, perm)
+	w, tmp, err := openForSave(fsys, path, stat, perm)
 	if err != nil {
 		return nil, err
 	}
 	if tmp == "" {
-		err = saveInPlace(ctx, fsys, target, enc, name, opts)
+		err = saveInPlace(ctx, fsys, path, stat, enc, name, opts)
 	} else {
 		err = writeText(ctx, w, enc, name, opts)
+		// Create is subject to the umask. Through the open file: another
+		// user who can change the folder could have put a link in its place.
+		modeSet := false
+		if f, ok := w.(interface{ Chmod(fs.FileMode) error }); ok && err == nil {
+			modeSet = f.Chmod(perm) == nil
+		}
 		if closeErr := w.Close(); err == nil && closeErr != nil {
 			err = classify(closeErr)
 		}
 		if err == nil {
-			// Create is subject to the umask.
-			if err = fsys.Chmod(tmp, perm); err == nil {
-				err = fsys.Rename(tmp, target)
+			if !modeSet {
+				err = fsys.Chmod(tmp, perm)
+			}
+			if err == nil {
+				err = fsys.Rename(tmp, path)
 			}
 			if err != nil {
 				err = classify(err)
@@ -108,7 +131,7 @@ func Save(ctx context.Context, fsys vfs.FS, path string, opts SaveOptions) (fs.F
 	if err != nil {
 		return nil, err
 	}
-	info, err := fsys.Stat(target)
+	info, err := fsys.Lstat(path)
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -144,9 +167,10 @@ func resolveLinks(fsys vfs.FS, p string) (string, error) {
 
 // saveInPlace gets and converts all of the text first, so a failure (an
 // unsupported character, cancelling, a lost connection) cannot leave the
-// file empty; only a failure while writing it can.
-func saveInPlace(ctx context.Context, fsys vfs.FS, target string, enc encoding.Encoding, name string,
-	opts SaveOptions) error {
+// file empty; only a failure while writing it can. stat is target as
+// checked: the file that is opened must still be it.
+func saveInPlace(ctx context.Context, fsys vfs.FS, target string, stat fs.FileInfo, enc encoding.Encoding,
+	name string, opts SaveOptions) error {
 	var data bytes.Buffer
 	if err := writeText(ctx, &data, enc, name, opts); err != nil {
 		return err
@@ -158,8 +182,26 @@ func saveInPlace(ctx context.Context, fsys vfs.FS, target string, enc encoding.E
 	if err != nil {
 		return classify(err)
 	}
-	// io.Copy uses the SFTP writer's ReadFrom (many requests in flight).
-	_, err = io.Copy(w, &data)
+	f, ok := w.(interface {
+		Stat() (fs.FileInfo, error)
+		Truncate(size int64) error
+	})
+	if !ok {
+		_ = w.Close()
+		return &Error{Code: localfs.CodeIO, Err: fmt.Errorf("%s cannot be written in place", target)}
+	}
+	// A server may follow a link put there meanwhile: check before the file
+	// is emptied.
+	if info, err := f.Stat(); err != nil || vfs.FileID(info) != vfs.FileID(stat) ||
+		info.Size() != stat.Size() || !info.ModTime().Equal(stat.ModTime()) {
+		_ = w.Close()
+		return &Error{Code: CodeChanged, Err: fmt.Errorf("%s was changed", target)}
+	}
+	err = f.Truncate(0)
+	if err == nil {
+		// io.Copy uses the SFTP writer's ReadFrom (many requests in flight).
+		_, err = io.Copy(w, &data)
+	}
 	if closeErr := w.Close(); err == nil {
 		err = closeErr
 	}

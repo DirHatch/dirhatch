@@ -154,7 +154,7 @@ func TestStartsInFolderWithEnvironment(t *testing.T) {
 	}
 	opts := shell(`pwd -P; echo "term=$TERM"`)
 	opts.Dir = dir
-	opts.Env = Environment("1.2.3")
+	opts.Env = Environment("1.2.3", "t0ken", "")
 	_, out, done := run(t, context.Background(), opts)
 	waitExit(t, done)
 	if !strings.Contains(out.String(), dir) || !strings.Contains(out.String(), "term=xterm-256color") {

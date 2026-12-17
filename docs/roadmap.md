@@ -19,8 +19,9 @@ by step, so the order of the versions follows what each feature needs:
 
 Built in.
 
-- **File manager:** two panels with tabs, local and remote folders,
-  Midnight Commander-style shortcuts, bookmarks.
+- **File manager:** two panels, local and remote folders, Midnight
+  Commander-style shortcuts, bookmarks.
+- **Panel tabs:** several folders open in each panel, local or remote.
 - **SSH and SFTP:** your existing `~/.ssh` setup, keys, and SSH agent;
   copying between local and remote machines and between servers; a
   transfer queue.

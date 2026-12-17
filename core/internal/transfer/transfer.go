@@ -60,6 +60,10 @@ type Options struct {
 	Progress func(Progress)
 	// Pause, if set, holds the copy while paused.
 	Pause *Gate
+	// SrcGuard and DstGuard, if set (root panels), check each folder the
+	// operation creates, removes, or renames entries in on that side. A
+	// folder that other users can change is asked about (Unsafe).
+	SrcGuard, DstGuard *vfs.Guard
 }
 
 // ProgressInterval is how often Progress is called while copying.
@@ -88,6 +92,10 @@ const (
 	Exists QuestionKind = iota + 1
 	// Failed: copying one entry failed.
 	Failed
+	// Unsafe: a root panel would work in the folder Src, which other users
+	// can change (Err says who): they could swap a folder for a link.
+	// Continue or Skip.
+	Unsafe
 )
 
 // Question asks the user what to do.
@@ -116,10 +124,12 @@ const (
 	// "name (2).txt" when applied to all.
 	Rename
 	Retry
+	// Continue works in an Unsafe folder anyway.
+	Continue
 )
 
 // Answer to a question. All applies it to later questions of the same
-// kind (Exists: any action; Failed: Skip).
+// kind (Exists: any action; Failed: Skip; Unsafe: any action).
 type Answer struct {
 	Action  Action
 	NewName string
@@ -142,6 +152,7 @@ type job struct {
 	result   Result
 	onExists *Answer
 	onError  *Answer
+	onUnsafe *Answer
 }
 
 // Run copies or moves Names from SrcDir to Dest.
@@ -168,6 +179,9 @@ type item struct {
 	// caseRename: dst is src with other upper and lower case, on a disk
 	// that ignores case, so dst already "exists" as src itself.
 	caseRename bool
+	// badName: the entry cannot have its name at the destination; dst is
+	// the folder.
+	badName error
 }
 
 func (j *job) run() error {
@@ -202,6 +216,12 @@ func (j *job) run() error {
 	j.report(true)
 
 	for _, it := range items {
+		if it.badName != nil {
+			if err := j.refuseTree(it.src, it.dst, it.badName); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := j.copyEntry(it.src, it.dst); err != nil {
 			return err
 		}
@@ -214,11 +234,28 @@ func (j *job) plan() ([]item, error) {
 	if len(j.Names) == 0 {
 		return nil, nil
 	}
+	for _, name := range j.Names {
+		if err := j.Src.CheckName(name); err != nil {
+			return nil, &Error{Code: CodeInvalidName, Err: err}
+		}
+	}
 	dest := j.Dest
 	var rename string
+	// Folders the job creates, removes, or renames entries in. stop is true
+	// if the user skips one (then nothing is copied) or cancels.
+	unsafe := func(g *vfs.Guard, dir string) (stop bool, err error) {
+		ok, err := j.safe(g, dir)
+		if err == nil && !ok {
+			j.result.Errors += int64(len(j.Names))
+		}
+		return !ok || err != nil, err
+	}
 	if same, err := j.caseOnlyRename(); err != nil {
 		return nil, err
 	} else if same != nil {
+		if stop, err := unsafe(j.SrcGuard, j.SrcDir); stop {
+			return nil, err
+		}
 		return []item{*same}, nil
 	}
 	info, err := j.Dst.Stat(dest)
@@ -231,11 +268,28 @@ func (j *job) plan() ([]item, error) {
 	case errors.Is(err, fs.ErrNotExist) && len(j.Names) == 1:
 		rename, dest = j.Dst.Base(dest), j.Dst.Dir(dest)
 	case errors.Is(err, fs.ErrNotExist):
+		if stop, err := unsafe(j.DstGuard, j.Dst.Dir(dest)); stop {
+			return nil, err
+		}
 		if err := j.Dst.Mkdir(dest, 0o755); err != nil {
 			return nil, &Error{Code: CodeFailed, Err: fmt.Errorf("creating %s: %w", dest, err)}
 		}
 	default:
 		return nil, &Error{Code: CodeFailed, Err: err}
+	}
+	if stop, err := unsafe(j.DstGuard, dest); stop {
+		return nil, err
+	}
+	if j.Move {
+		if stop, err := unsafe(j.SrcGuard, j.SrcDir); stop {
+			return nil, err
+		}
+	}
+
+	if rename != "" {
+		if err := j.Dst.CheckName(rename); err != nil {
+			return nil, &Error{Code: CodeInvalidName, Err: err}
+		}
 	}
 
 	items := make([]item, len(j.Names))
@@ -243,6 +297,9 @@ func (j *job) plan() ([]item, error) {
 		target := name
 		if rename != "" {
 			target = rename
+		} else if err := j.Dst.CheckName(name); err != nil {
+			items[i] = item{src: j.Src.Join(j.SrcDir, name), dst: dest, badName: err}
+			continue
 		}
 		it := item{src: j.Src.Join(j.SrcDir, name), dst: j.Dst.Join(dest, target)}
 		if j.SameFS {
@@ -391,6 +448,9 @@ func (j *job) scan(path string, p *Progress) error {
 		return nil
 	}
 	for _, e := range entries {
+		if j.Src.CheckName(e.Name()) != nil {
+			continue // reported when copying
+		}
 		if err := j.scan(j.Src.Join(path, e.Name()), p); err != nil {
 			return err
 		}
@@ -458,11 +518,18 @@ func (j *job) copyDir(src, dst string, info fs.FileInfo) (bool, error) {
 		if !errors.Is(err, errSkipped) {
 			return false, err
 		}
-		var tree Progress
-		if err := j.scan(src, &tree); err != nil {
-			return false, err
-		}
-		return false, j.skipped(errSkipped, tree.FilesTotal, tree.BytesTotal)
+		return false, j.skipTree(src)
+	}
+	// Entries are created in dst, and for a move removed from src.
+	ok, err := j.safe(j.DstGuard, dst)
+	if err == nil && ok && j.Move {
+		ok, err = j.safe(j.SrcGuard, src)
+	}
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, j.skipTree(src)
 	}
 	var entries []fs.FileInfo
 	if err := j.retry(src, dst, func() (err error) { entries, err = j.Src.ReadDir(src); return }); err != nil {
@@ -470,7 +537,7 @@ func (j *job) copyDir(src, dst string, info fs.FileInfo) (bool, error) {
 	}
 	all := true
 	for _, e := range entries {
-		done, err := j.copyEntry(j.Src.Join(src, e.Name()), j.Dst.Join(dst, e.Name()))
+		done, err := j.copyChild(src, dst, e.Name())
 		if err != nil {
 			return false, err
 		}
@@ -485,6 +552,79 @@ func (j *job) copyDir(src, dst string, info fs.FileInfo) (bool, error) {
 		}
 	}
 	return all, nil
+}
+
+// copyChild copies the entry name of the folder src into the folder dst.
+// The name comes from the source, which may be a hostile server: a name like
+// ".." (or "..\\x" on Windows) would lead out of dst, so it is checked before
+// it becomes part of a path.
+func (j *job) copyChild(src, dst, name string) (done bool, err error) {
+	if err := j.Src.CheckName(name); err != nil {
+		return false, j.refuse(src, dst, err, 0, 0)
+	}
+	if err := j.Dst.CheckName(name); err != nil {
+		return false, j.refuseTree(j.Src.Join(src, name), dst, err)
+	}
+	return j.copyEntry(j.Src.Join(src, name), j.Dst.Join(dst, name))
+}
+
+// refuse reports an entry that cannot be copied or removed because of its
+// name. Trying again does not help, but the user can skip it or stop.
+func (j *job) refuse(src, dst string, reason error, files, bytes int64) error {
+	return j.skipped(j.retry(src, dst, func() error { return reason }), files, bytes)
+}
+
+// refuseTree is refuse for an entry that scan has counted.
+func (j *job) refuseTree(src, dst string, reason error) error {
+	var tree Progress
+	if err := j.scan(src, &tree); err != nil {
+		return err
+	}
+	return j.refuse(src, dst, reason, tree.FilesTotal, tree.BytesTotal)
+}
+
+// skipTree counts src and everything in it as skipped.
+func (j *job) skipTree(src string) error {
+	var tree Progress
+	if err := j.scan(src, &tree); err != nil {
+		return err
+	}
+	return j.skipped(errSkipped, tree.FilesTotal, tree.BytesTotal)
+}
+
+// safe checks dir with g before the job creates, removes, or renames
+// entries in it, and asks about a folder that other users can change. It
+// returns false if the user skips the folder.
+func (j *job) safe(g *vfs.Guard, dir string) (bool, error) {
+	if g == nil {
+		return true, nil
+	}
+	for {
+		// Check returns nil or an *UnsafeError, which Accept takes.
+		err := g.Check(dir)
+		if err == nil {
+			return true, nil
+		}
+		answer := j.onUnsafe
+		if answer == nil {
+			a, askErr := j.Ask(j.ctx, Question{Kind: Unsafe, Src: dir, Err: err})
+			if askErr != nil {
+				return false, askErr
+			}
+			if a.All {
+				j.onUnsafe = &a
+			}
+			answer = &a
+		}
+		switch {
+		case answer.Action != Continue:
+			return false, nil
+		case answer.All:
+			g.AcceptAll()
+		default:
+			g.Accept(err)
+		}
+	}
 }
 
 var errSkipped = errors.New("skipped")
@@ -579,9 +719,8 @@ func (j *job) resolveExists(src, dst string, info, existing fs.FileInfo) (string
 		if answer.All || answer.NewName == "" {
 			return j.freeName(dst), true, nil
 		}
-		if strings.ContainsAny(answer.NewName, `/\`) || answer.NewName == "." || answer.NewName == ".." {
-			return "", false, &Error{Code: CodeFailed,
-				Err: fmt.Errorf("%q is not a valid name", answer.NewName)}
+		if err := j.Dst.CheckName(answer.NewName); err != nil {
+			return "", false, &Error{Code: CodeFailed, Err: err}
 		}
 		target := j.Dst.Join(j.Dst.Dir(dst), answer.NewName)
 		if other, err := j.Dst.Lstat(target); err == nil {
@@ -664,11 +803,19 @@ func (j *job) copyFile(src, dst string, info fs.FileInfo) (err error) {
 	if err := j.stream(out, in); err != nil {
 		return err
 	}
+	// Through the open file: another user who can change the folder could
+	// have put a link in its place.
+	modeSet := false
+	if f, ok := out.(interface{ Chmod(fs.FileMode) error }); ok {
+		modeSet = f.Chmod(info.Mode().Perm()) == nil
+	}
 	closed = true
 	if err := out.Close(); err != nil {
 		return err
 	}
-	j.Dst.Chmod(tmp, info.Mode().Perm())
+	if !modeSet {
+		_ = j.Dst.Chmod(tmp, info.Mode().Perm())
+	}
 	j.Dst.Chtimes(tmp, info.ModTime())
 	return j.Dst.Rename(tmp, dst)
 }

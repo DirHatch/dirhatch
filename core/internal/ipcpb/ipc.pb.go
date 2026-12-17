@@ -207,6 +207,11 @@ const (
 	CopyQuestion_KIND_EXISTS CopyQuestion_Kind = 1
 	// Copying an entry failed: retry or skip.
 	CopyQuestion_KIND_FAILED CopyQuestion_Kind = 2
+	// A root panel would work in the folder src (on either side), which
+	// other users can change: they could swap a folder for a link and make
+	// the copy or delete change other files. error says who. Continue or
+	// skip it.
+	CopyQuestion_KIND_UNSAFE CopyQuestion_Kind = 3
 )
 
 // Enum value maps for CopyQuestion_Kind.
@@ -215,11 +220,13 @@ var (
 		0: "KIND_UNSPECIFIED",
 		1: "KIND_EXISTS",
 		2: "KIND_FAILED",
+		3: "KIND_UNSAFE",
 	}
 	CopyQuestion_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_EXISTS":      1,
 		"KIND_FAILED":      2,
+		"KIND_UNSAFE":      3,
 	}
 )
 
@@ -262,6 +269,8 @@ const (
 	CopyAnswerRequest_ACTION_RETRY  CopyAnswerRequest_Action = 5
 	// Stop the copy.
 	CopyAnswerRequest_ACTION_CANCEL CopyAnswerRequest_Action = 6
+	// KIND_UNSAFE: work in the folder anyway.
+	CopyAnswerRequest_ACTION_CONTINUE CopyAnswerRequest_Action = 7
 )
 
 // Enum value maps for CopyAnswerRequest_Action.
@@ -274,6 +283,7 @@ var (
 		4: "ACTION_RENAME",
 		5: "ACTION_RETRY",
 		6: "ACTION_CANCEL",
+		7: "ACTION_CONTINUE",
 	}
 	CopyAnswerRequest_Action_value = map[string]int32{
 		"ACTION_UNSPECIFIED":        0,
@@ -283,6 +293,7 @@ var (
 		"ACTION_RENAME":             4,
 		"ACTION_RETRY":              5,
 		"ACTION_CANCEL":             6,
+		"ACTION_CONTINUE":           7,
 	}
 )
 
@@ -1938,8 +1949,15 @@ type TerminalStarted struct {
 	// terminal (for example with sudo -s). Empty if the shell has no hooks.
 	// The hooks report the folder with OSC 7 and mark the prompt with OSC 133.
 	IntegrationScript string `protobuf:"bytes,2,opt,name=integration_script,json=integrationScript,proto3" json:"integration_script,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Only in the local shell: its hooks ask to open a server (a plain
+	// `ssh host`) with this token. Requests without it are not from the shell.
+	SshToken string `protobuf:"bytes,3,opt,name=ssh_token,json=sshToken,proto3" json:"ssh_token,omitempty"`
+	// The hooks add `token=<token>` to their prompt marks (OSC 133 A and B).
+	// Marks without it are not from DirHatch's hooks (a program or a server
+	// printed them): do not type into the terminal because of them.
+	Token         string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TerminalStarted) Reset() {
@@ -1982,6 +2000,20 @@ func (x *TerminalStarted) GetShell() string {
 func (x *TerminalStarted) GetIntegrationScript() string {
 	if x != nil {
 		return x.IntegrationScript
+	}
+	return ""
+}
+
+func (x *TerminalStarted) GetSshToken() string {
+	if x != nil {
+		return x.SshToken
+	}
+	return ""
+}
+
+func (x *TerminalStarted) GetToken() string {
+	if x != nil {
+		return x.Token
 	}
 	return ""
 }
@@ -2610,9 +2642,9 @@ func (x *ListSshHostsResponse) GetHosts() []string {
 // CopyRequest copies or moves entries of one folder, between any two
 // locations (the local disk or open connections). It runs until done:
 // CopyProgress events report progress, and CopyQuestion events ask what to
-// do with an existing destination or a failed entry; answer each with
-// CopyAnswerRequest. Cancel the request to stop; a file being copied is
-// then not left half-written.
+// do with an existing destination, a failed entry, or (root panels) a folder
+// that other users can change; answer each with CopyAnswerRequest. Cancel
+// the request to stop; a file being copied is then not left half-written.
 type CopyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 0 for the local disk.
@@ -2830,7 +2862,7 @@ type CopyQuestion struct {
 	SrcModifiedUnixMs int64 `protobuf:"varint,6,opt,name=src_modified_unix_ms,json=srcModifiedUnixMs,proto3" json:"src_modified_unix_ms,omitempty"`
 	DstSize           int64 `protobuf:"varint,7,opt,name=dst_size,json=dstSize,proto3" json:"dst_size,omitempty"`
 	DstModifiedUnixMs int64 `protobuf:"varint,8,opt,name=dst_modified_unix_ms,json=dstModifiedUnixMs,proto3" json:"dst_modified_unix_ms,omitempty"`
-	// KIND_FAILED: what went wrong.
+	// KIND_FAILED: what went wrong. KIND_UNSAFE: who can change the folder.
 	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
 	// A direct copy asks once: the answer applies to everything, and
 	// ACTION_RENAME is not possible.
@@ -3082,8 +3114,8 @@ func (x *CopyPauseRequest) GetPaused() bool {
 // DeleteRequest deletes entries of one folder for good, folders with
 // everything in them (links are removed, not followed). It works like
 // CopyRequest: CopyProgress events (files_* count all entries, folders
-// included), CopyQuestion events of KIND_FAILED answered with
-// CopyAnswerRequest, CopyPauseRequest, and cancelling. The response is a
+// included), CopyQuestion events of KIND_FAILED and KIND_UNSAFE answered
+// with CopyAnswerRequest, CopyPauseRequest, and cancelling. The response is a
 // CopyResponse; files counts the removed entries.
 type DeleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3366,7 +3398,8 @@ func (x *FileReadRequest) GetAllowBinary() bool {
 
 type FileReadStarted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Absolute, cleaned path of the file: use it in FileWriteRequest.
+	// Absolute, cleaned path of the file that is read, with symbolic links
+	// followed: use it in FileWriteRequest.
 	Path           string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Size           uint64 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
 	ModifiedUnixMs int64  `protobuf:"varint,3,opt,name=modified_unix_ms,json=modifiedUnixMs,proto3" json:"modified_unix_ms,omitempty"`
@@ -3375,7 +3408,10 @@ type FileReadStarted struct {
 	// The file starts with a byte order mark. It is not part of the text.
 	Bom bool `protobuf:"varint,5,opt,name=bom,proto3" json:"bom,omitempty"`
 	// The file has NUL bytes at the start.
-	Binary        bool `protobuf:"varint,6,opt,name=binary,proto3" json:"binary,omitempty"`
+	Binary bool `protobuf:"varint,6,opt,name=binary,proto3" json:"binary,omitempty"`
+	// Identifies the file (its owner, and on this computer the file itself):
+	// send it as FileWriteRequest.expect_file_id.
+	FileId        string `protobuf:"bytes,7,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3452,6 +3488,13 @@ func (x *FileReadStarted) GetBinary() bool {
 	return false
 }
 
+func (x *FileReadStarted) GetFileId() string {
+	if x != nil {
+		return x.FileId
+	}
+	return ""
+}
+
 type FileReadPage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
@@ -3500,15 +3543,17 @@ func (x *FileReadPage) GetData() []byte {
 // core writes a temporary file next to it and renames it over the file, so
 // a failed save leaves the old file. It writes the file in place instead
 // when it cannot create files in the folder, or when the file has another
-// owner or other hard links. A symbolic link is followed: its target is
-// saved.
+// owner or other hard links. A symbolic link at path is not followed (path
+// is the file that was read): it counts as a change, and overwrite replaces
+// it with the file.
 //
 // The core asks for the text with FileWriteNeed events; answer each with one
 // FileWriteDataRequest, until `size` bytes are sent. Errors: "changed" (the
 // file is not as expected and overwrite is false), "unsupported_character"
 // (the text has a character that the encoding cannot store),
 // "permission_denied", "not_found" (the folder is gone),
-// "unknown_encoding".
+// "unknown_encoding", "unsafe_folder" (a root panel, and users other than
+// root and the user can change the folder; the message says who).
 type FileWriteRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	ConnectionId uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
@@ -3523,9 +3568,14 @@ type FileWriteRequest struct {
 	ExpectSize           uint64 `protobuf:"varint,6,opt,name=expect_size,json=expectSize,proto3" json:"expect_size,omitempty"`
 	ExpectModifiedUnixMs int64  `protobuf:"varint,7,opt,name=expect_modified_unix_ms,json=expectModifiedUnixMs,proto3" json:"expect_modified_unix_ms,omitempty"`
 	// Save even if the file changed (or was deleted).
-	Overwrite     bool `protobuf:"varint,8,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Overwrite bool `protobuf:"varint,8,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	// From FileReadStarted or the last FileWriteResponse. If path is now
+	// another file, the save fails with "changed".
+	ExpectFileId string `protobuf:"bytes,9,opt,name=expect_file_id,json=expectFileId,proto3" json:"expect_file_id,omitempty"`
+	// Save even in a folder that fails with "unsafe_folder".
+	AllowUnsafeFolder bool `protobuf:"varint,10,opt,name=allow_unsafe_folder,json=allowUnsafeFolder,proto3" json:"allow_unsafe_folder,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *FileWriteRequest) Reset() {
@@ -3610,6 +3660,20 @@ func (x *FileWriteRequest) GetExpectModifiedUnixMs() int64 {
 func (x *FileWriteRequest) GetOverwrite() bool {
 	if x != nil {
 		return x.Overwrite
+	}
+	return false
+}
+
+func (x *FileWriteRequest) GetExpectFileId() string {
+	if x != nil {
+		return x.ExpectFileId
+	}
+	return ""
+}
+
+func (x *FileWriteRequest) GetAllowUnsafeFolder() bool {
+	if x != nil {
+		return x.AllowUnsafeFolder
 	}
 	return false
 }
@@ -3710,8 +3774,10 @@ type FileWriteResponse struct {
 	// The saved file.
 	Size           uint64 `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`
 	ModifiedUnixMs int64  `protobuf:"varint,2,opt,name=modified_unix_ms,json=modifiedUnixMs,proto3" json:"modified_unix_ms,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// As FileReadStarted.file_id, for the next save.
+	FileId        string `protobuf:"bytes,3,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FileWriteResponse) Reset() {
@@ -3756,6 +3822,13 @@ func (x *FileWriteResponse) GetModifiedUnixMs() int64 {
 		return x.ModifiedUnixMs
 	}
 	return 0
+}
+
+func (x *FileWriteResponse) GetFileId() string {
+	if x != nil {
+		return x.FileId
+	}
+	return ""
 }
 
 // Ack answers requests that return nothing.
@@ -3964,10 +4037,12 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\vterminal_id\x18\x01 \x01(\x04R\n" +
 	"terminalId\x12\x12\n" +
 	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
-	"\x04rows\x18\x03 \x01(\rR\x04rows\"V\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rows\"\x89\x01\n" +
 	"\x0fTerminalStarted\x12\x14\n" +
 	"\x05shell\x18\x01 \x01(\tR\x05shell\x12-\n" +
-	"\x12integration_script\x18\x02 \x01(\tR\x11integrationScript\"$\n" +
+	"\x12integration_script\x18\x02 \x01(\tR\x11integrationScript\x12\x1b\n" +
+	"\tssh_token\x18\x03 \x01(\tR\bsshToken\x12\x14\n" +
+	"\x05token\x18\x04 \x01(\tR\x05token\"$\n" +
 	"\x0eTerminalOutput\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"-\n" +
 	"\x0eTerminalExited\x12\x1b\n" +
@@ -4035,7 +4110,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"bytes_done\x18\x05 \x01(\x03R\tbytesDone\x12\x18\n" +
 	"\acurrent\x18\x06 \x01(\tR\acurrent\x12\x16\n" +
 	"\x06direct\x18\a \x01(\bR\x06direct\x12\x16\n" +
-	"\x06method\x18\b \x01(\tR\x06method\"\xb5\x03\n" +
+	"\x06method\x18\b \x01(\tR\x06method\"\xc6\x03\n" +
 	"\fCopyQuestion\x12\x1f\n" +
 	"\vquestion_id\x18\x01 \x01(\rR\n" +
 	"questionId\x123\n" +
@@ -4049,18 +4124,19 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x05error\x18\t \x01(\tR\x05error\x12\x16\n" +
 	"\x06direct\x18\n" +
 	" \x01(\bR\x06direct\x12%\n" +
-	"\x0eoverwrite_only\x18\v \x01(\bR\roverwriteOnly\">\n" +
+	"\x0eoverwrite_only\x18\v \x01(\bR\roverwriteOnly\"O\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vKIND_EXISTS\x10\x01\x12\x0f\n" +
-	"\vKIND_FAILED\x10\x02\"\xdb\x02\n" +
+	"\vKIND_FAILED\x10\x02\x12\x0f\n" +
+	"\vKIND_UNSAFE\x10\x03\"\xf0\x02\n" +
 	"\x11CopyAnswerRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\x04R\x06copyId\x12\x1f\n" +
 	"\vquestion_id\x18\x02 \x01(\rR\n" +
 	"questionId\x12>\n" +
 	"\x06action\x18\x03 \x01(\x0e2&.dirhatch.ipc.CopyAnswerRequest.ActionR\x06action\x12\x19\n" +
 	"\bnew_name\x18\x04 \x01(\tR\anewName\x12\x10\n" +
-	"\x03all\x18\x05 \x01(\bR\x03all\"\x9e\x01\n" +
+	"\x03all\x18\x05 \x01(\bR\x03all\"\xb3\x01\n" +
 	"\x06Action\x12\x16\n" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vACTION_SKIP\x10\x01\x12\x14\n" +
@@ -4068,7 +4144,8 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x19ACTION_OVERWRITE_IF_NEWER\x10\x03\x12\x11\n" +
 	"\rACTION_RENAME\x10\x04\x12\x10\n" +
 	"\fACTION_RETRY\x10\x05\x12\x11\n" +
-	"\rACTION_CANCEL\x10\x06\"C\n" +
+	"\rACTION_CANCEL\x10\x06\x12\x13\n" +
+	"\x0fACTION_CONTINUE\x10\a\"C\n" +
 	"\x10CopyPauseRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\x04R\x06copyId\x12\x16\n" +
 	"\x06paused\x18\x02 \x01(\bR\x06paused\"\\\n" +
@@ -4090,16 +4167,17 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
 	"\bencoding\x18\x04 \x01(\tR\bencoding\x12\x19\n" +
 	"\bmax_size\x18\x05 \x01(\x04R\amaxSize\x12!\n" +
-	"\fallow_binary\x18\x06 \x01(\bR\vallowBinary\"\xa9\x01\n" +
+	"\fallow_binary\x18\x06 \x01(\bR\vallowBinary\"\xc2\x01\n" +
 	"\x0fFileReadStarted\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\x12(\n" +
 	"\x10modified_unix_ms\x18\x03 \x01(\x03R\x0emodifiedUnixMs\x12\x1a\n" +
 	"\bencoding\x18\x04 \x01(\tR\bencoding\x12\x10\n" +
 	"\x03bom\x18\x05 \x01(\bR\x03bom\x12\x16\n" +
-	"\x06binary\x18\x06 \x01(\bR\x06binary\"\"\n" +
+	"\x06binary\x18\x06 \x01(\bR\x06binary\x12\x17\n" +
+	"\afile_id\x18\a \x01(\tR\x06fileId\"\"\n" +
 	"\fFileReadPage\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"\x83\x02\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\xd9\x02\n" +
 	"\x10FileWriteRequest\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
@@ -4109,14 +4187,18 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\vexpect_size\x18\x06 \x01(\x04R\n" +
 	"expectSize\x125\n" +
 	"\x17expect_modified_unix_ms\x18\a \x01(\x03R\x14expectModifiedUnixMs\x12\x1c\n" +
-	"\toverwrite\x18\b \x01(\bR\toverwrite\"\x0f\n" +
+	"\toverwrite\x18\b \x01(\bR\toverwrite\x12$\n" +
+	"\x0eexpect_file_id\x18\t \x01(\tR\fexpectFileId\x12.\n" +
+	"\x13allow_unsafe_folder\x18\n" +
+	" \x01(\bR\x11allowUnsafeFolder\"\x0f\n" +
 	"\rFileWriteNeed\"E\n" +
 	"\x14FileWriteDataRequest\x12\x19\n" +
 	"\bwrite_id\x18\x01 \x01(\x04R\awriteId\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"Q\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"j\n" +
 	"\x11FileWriteResponse\x12\x12\n" +
 	"\x04size\x18\x01 \x01(\x04R\x04size\x12(\n" +
-	"\x10modified_unix_ms\x18\x02 \x01(\x03R\x0emodifiedUnixMs\"\x05\n" +
+	"\x10modified_unix_ms\x18\x02 \x01(\x03R\x0emodifiedUnixMs\x12\x17\n" +
+	"\afile_id\x18\x03 \x01(\tR\x06fileId\"\x05\n" +
 	"\x03Ack\"5\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +

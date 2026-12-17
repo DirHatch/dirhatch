@@ -101,13 +101,18 @@ signals:
     // The shell reported its current folder (OSC 7). host may be empty.
     void directoryReported(const QString &host, const QString &path);
     // The shell started drawing its prompt (OSC 133 A). options holds what
-    // follows "A;", for example "dirhatch=zle".
+    // follows "A;", for example "dirhatch=zle;token=...". Anything printed
+    // in the terminal can send these marks: the DirHatch hooks add the
+    // terminal's token.
     void promptStarted(const QString &options);
     // The shell finished drawing its prompt and waits for input (OSC 133 B).
-    void promptReady();
+    // options holds what follows "B;".
+    void promptReady(const QString &options);
     // The DirHatch hooks ask to open a server instead of running a plain
-    // `ssh destination` (OSC 6973 "ssh;" + percent-encoded destination).
-    void serverRequested(const QString &destination);
+    // `ssh destination` (OSC 6973 "ssh;" token, percent-encoded destination).
+    // Anything printed in the terminal can send this: only the shell knows
+    // the right token.
+    void serverRequested(const QString &destination, const QString &token);
     // Who runs the shell, before each prompt (OSC 6973 "user;" uid, name
     // percent-encoded, and pid). A new pid is a shell started inside the
     // terminal, for example by sudo -s.

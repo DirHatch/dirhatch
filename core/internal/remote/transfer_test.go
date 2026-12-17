@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
+
+	"github.com/DirHatch/dirhatch/core/internal/localfs"
 	"github.com/DirHatch/dirhatch/core/internal/testsshd"
 	"github.com/DirHatch/dirhatch/core/internal/textfile"
 	"github.com/DirHatch/dirhatch/core/internal/transfer"
@@ -191,5 +196,99 @@ func TestTextFileWithServer(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(root); len(entries) != 1 {
 		t.Fatalf("left files behind: %v", entries)
+	}
+}
+
+// hostileServer lists "x/.." in its folders, which the SFTP package turns
+// into "..", and has a file in the root folder.
+type hostileServer struct{}
+
+type hostileInfo struct {
+	name string
+	mode os.FileMode
+}
+
+func (i hostileInfo) Name() string       { return i.name }
+func (i hostileInfo) Size() int64        { return 5 }
+func (i hostileInfo) Mode() os.FileMode  { return i.mode }
+func (i hostileInfo) ModTime() time.Time { return time.Unix(0, 0) }
+func (i hostileInfo) IsDir() bool        { return i.mode.IsDir() }
+func (i hostileInfo) Sys() any           { return nil }
+
+type infoList []os.FileInfo
+
+func (l infoList) ListAt(out []os.FileInfo, offset int64) (int, error) {
+	n := copy(out, l[min(int(offset), len(l)):])
+	if n < len(out) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (hostileServer) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	dir, file := hostileInfo{"x/..", os.ModeDir | 0o755}, hostileInfo{"evil.txt", 0o644}
+	switch {
+	case r.Method == "List" && r.Filepath == "/":
+		return infoList{file}, nil
+	case r.Method == "List":
+		return infoList{dir, file}, nil
+	case strings.HasSuffix(r.Filepath, file.name):
+		return infoList{file}, nil
+	}
+	return infoList{dir}, nil
+}
+
+func (hostileServer) Fileread(*sftp.Request) (io.ReaderAt, error) {
+	return strings.NewReader("evil!"), nil
+}
+
+// A server cannot make a copy write outside the destination folder.
+func TestHostileServerNames(t *testing.T) {
+	near, far := net.Pipe()
+	server := sftp.NewRequestServer(far, sftp.Handlers{FileGet: hostileServer{}, FileList: hostileServer{}})
+	go server.Serve()
+	defer server.Close()
+	client, err := sftp.NewClientPipe(near, near)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Connection{sftp: client, Home: "/", lost: make(chan struct{})}
+
+	home := t.TempDir()
+	downloads := filepath.Join(home, "Downloads")
+	os.Mkdir(downloads, 0o755)
+	asked := 0
+	result, err := transfer.Run(context.Background(), transfer.Options{
+		Src: c.FS(), SrcDir: "/share", Names: []string{"loot"}, Dst: vfs.Local{}, Dest: downloads,
+		Ask: func(_ context.Context, q transfer.Question) (transfer.Answer, error) {
+			asked++
+			return transfer.Answer{Action: transfer.Skip}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{home, downloads} {
+		if _, err := os.Stat(filepath.Join(dir, "evil.txt")); err == nil {
+			t.Fatalf("the server wrote into %s", dir)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(downloads, "loot", "evil.txt")); err != nil || asked != 1 || result.Files != 1 {
+		t.Fatalf("%v, asked %d, result %+v", err, asked, result)
+	}
+
+	// The panel does not show such a name.
+	var names []string
+	if _, err := c.List(context.Background(), "/share", localfs.DefaultListOptions, func() error { return nil },
+		func(entries []localfs.Entry) error {
+			for _, e := range entries {
+				names = append(names, e.Name)
+			}
+			return nil
+		}); err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 1 || names[0] != "evil.txt" {
+		t.Fatalf("listed %q", names)
 	}
 }

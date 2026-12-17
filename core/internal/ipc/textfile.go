@@ -12,6 +12,7 @@ import (
 	"github.com/DirHatch/dirhatch/core/internal/localfs"
 	"github.com/DirHatch/dirhatch/core/internal/remote"
 	"github.com/DirHatch/dirhatch/core/internal/textfile"
+	"github.com/DirHatch/dirhatch/core/internal/vfs"
 )
 
 func (s *Server) fileRead(ctx context.Context, req *ipcpb.FileReadRequest, emit func(*ipcpb.Event)) *ipcpb.Response {
@@ -26,12 +27,13 @@ func (s *Server) fileRead(ctx context.Context, req *ipcpb.FileReadRequest, emit 
 		AllowBinary: req.GetAllowBinary(),
 	}, func(info textfile.Info) error {
 		emit(&ipcpb.Event{Body: &ipcpb.Event_FileReadStarted{FileReadStarted: &ipcpb.FileReadStarted{
-			Path:           path,
+			Path:           info.Path,
 			Size:           uint64(max(info.Size, 0)),
 			ModifiedUnixMs: info.ModTime.UnixMilli(),
 			Encoding:       info.Encoding,
 			Bom:            info.BOM,
 			Binary:         info.Binary,
+			FileId:         info.FileID,
 		}}})
 		return nil
 	}, func(data []byte) error {
@@ -67,7 +69,10 @@ func (s *Server) fileWrite(ctx context.Context, id uint64, req *ipcpb.FileWriteR
 		Size:          int64(min(req.GetSize(), 1<<62)),
 		ExpectSize:    int64(min(req.GetExpectSize(), 1<<62)),
 		ExpectModTime: time.UnixMilli(req.GetExpectModifiedUnixMs()),
+		ExpectFileID:  req.GetExpectFileId(),
 		Overwrite:     req.GetOverwrite(),
+		Guard:         guard(fsys, conn),
+		AllowUnsafe:   req.GetAllowUnsafeFolder(),
 		Next: func(ctx context.Context) ([]byte, error) {
 			emit(&ipcpb.Event{Body: &ipcpb.Event_FileWriteNeed{FileWriteNeed: &ipcpb.FileWriteNeed{}}})
 			select {
@@ -84,6 +89,7 @@ func (s *Server) fileWrite(ctx context.Context, id uint64, req *ipcpb.FileWriteR
 	return &ipcpb.Response{Body: &ipcpb.Response_FileWrite{FileWrite: &ipcpb.FileWriteResponse{
 		Size:           uint64(max(info.Size(), 0)),
 		ModifiedUnixMs: info.ModTime().UnixMilli(),
+		FileId:         vfs.FileID(info),
 	}}}
 }
 
@@ -110,6 +116,10 @@ func fileError(conn *remote.Connection, err error) *ipcpb.Response {
 	}
 	var te *textfile.Error
 	if errors.As(err, &te) {
+		if te.Code == textfile.CodeUnsafeFolder {
+			// The UI shows who can change the folder.
+			return errorResponse(te.Code, te.Err.Error())
+		}
 		return errorResponse(te.Code, err.Error())
 	}
 	return listError(err)

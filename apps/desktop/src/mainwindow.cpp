@@ -10,6 +10,7 @@
 #include "editorview.h"
 #include "filepanel.h"
 #include "keys.h"
+#include "shellquote.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
 
@@ -31,7 +32,6 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -159,6 +159,8 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     statusBar()->addWidget(m_coreStatus, 1);
     m_shellUser = new QLabel(this);
     m_shellUser->setObjectName(QStringLiteral("shellUser"));
+    // The user name comes from text printed in the terminal.
+    m_shellUser->setTextFormat(Qt::PlainText);
     m_shellUser->hide();
     statusBar()->addPermanentWidget(m_shellUser);
     statusBar()->addPermanentWidget(m_syncStatus);
@@ -376,23 +378,6 @@ void MainWindow::openInOtherPanel(FilePanel *panel, bool underCursor)
     other->model()->openAt(model->destination(), model->path(), child);
 }
 
-namespace {
-
-// Quotes a file name for the shell, if it needs it.
-QString shellWord(const QString &name, bool posix)
-{
-    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._+,:@%/=-]+$"));
-    if (plain.match(name).hasMatch())
-        return name;
-    if (!posix)
-        return u'"' + name + u'"';
-    QString quoted = name;
-    quoted.replace(u'\'', QLatin1String("'\\''"));
-    return u'\'' + quoted + u'\'';
-}
-
-} // namespace
-
 bool MainWindow::handleCommandLineKey(QKeyEvent *event)
 {
     const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
@@ -594,6 +579,7 @@ void MainWindow::makeDir(const QString &name)
                     statusBar()->showMessage(text, 10000);
                     auto *box = new QMessageBox(QMessageBox::Warning, tr("New Folder"), text,
                                                 QMessageBox::Ok, this);
+                    box->setTextFormat(Qt::PlainText);
                     box->setAttribute(Qt::WA_DeleteOnClose);
                     box->open();
                     return;
@@ -629,6 +615,8 @@ void MainWindow::startDelete(bool permanent)
     const QString trashName = tr("Trash");
 #endif
     QMessageBox box(QMessageBox::Question, tr("Delete"), {}, QMessageBox::NoButton, this);
+    // Names come from the disk or a server: not rich text.
+    box.setTextFormat(Qt::PlainText);
     QPushButton *yes = nullptr;
     if (trash) {
         box.setText(tr("Move %1 to the %2?").arg(what, trashName));
@@ -820,6 +808,7 @@ void MainWindow::onCopyFinished(CopyJob *job)
         if (!m_copyQuestions) {
             auto *box = new QMessageBox(QMessageBox::Warning, title, job->errorString(),
                                         QMessageBox::Ok, this);
+            box->setTextFormat(Qt::PlainText);
             box->setAttribute(Qt::WA_DeleteOnClose);
             box->open();
         }
@@ -931,6 +920,7 @@ void MainWindow::openEditor(bool edit)
         statusBar()->showMessage(message, 10000);
         auto *box =
             new QMessageBox(QMessageBox::Warning, tr("Open File"), message, QMessageBox::Ok, this);
+        box->setTextFormat(Qt::PlainText);
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->open();
     });
