@@ -196,6 +196,10 @@ message TerminalStarted {
   // Only in the local shell: its hooks ask to open a server (a plain
   // `ssh host`) with this token. Requests without it are not from the shell.
   string ssh_token = 3;
+  // The hooks add `token=<token>` to their prompt marks (OSC 133 A and B).
+  // Marks without it are not from DirHatch's hooks (a program or a server
+  // printed them): do not type into the terminal because of them.
+  string token = 4;
 }
 
 // TerminalOutput holds bytes written by the shell, in order.
@@ -309,9 +313,9 @@ message ListSshHostsResponse {
 // CopyRequest copies or moves entries of one folder, between any two
 // locations (the local disk or open connections). It runs until done:
 // CopyProgress events report progress, and CopyQuestion events ask what to
-// do with an existing destination or a failed entry; answer each with
-// CopyAnswerRequest. Cancel the request to stop; a file being copied is
-// then not left half-written.
+// do with an existing destination, a failed entry, or (root panels) a folder
+// that other users can change; answer each with CopyAnswerRequest. Cancel
+// the request to stop; a file being copied is then not left half-written.
 message CopyRequest {
   // 0 for the local disk.
   uint64 src_connection_id = 1;
@@ -354,6 +358,11 @@ message CopyQuestion {
     KIND_EXISTS = 1;
     // Copying an entry failed: retry or skip.
     KIND_FAILED = 2;
+    // A root panel would work in the folder src (on either side), which
+    // other users can change: they could swap a folder for a link and make
+    // the copy or delete change other files. error says who. Continue or
+    // skip it.
+    KIND_UNSAFE = 3;
   }
   uint32 question_id = 1;
   Kind kind = 2;
@@ -364,7 +373,7 @@ message CopyQuestion {
   int64 src_modified_unix_ms = 6;
   int64 dst_size = 7;
   int64 dst_modified_unix_ms = 8;
-  // KIND_FAILED: what went wrong.
+  // KIND_FAILED: what went wrong. KIND_UNSAFE: who can change the folder.
   string error = 9;
   // A direct copy asks once: the answer applies to everything, and
   // ACTION_RENAME is not possible.
@@ -384,6 +393,8 @@ message CopyAnswerRequest {
     ACTION_RETRY = 5;
     // Stop the copy.
     ACTION_CANCEL = 6;
+    // KIND_UNSAFE: work in the folder anyway.
+    ACTION_CONTINUE = 7;
   }
   // ID of the CopyRequest.
   uint64 copy_id = 1;
@@ -403,8 +414,8 @@ message CopyPauseRequest {
 // DeleteRequest deletes entries of one folder for good, folders with
 // everything in them (links are removed, not followed). It works like
 // CopyRequest: CopyProgress events (files_* count all entries, folders
-// included), CopyQuestion events of KIND_FAILED answered with
-// CopyAnswerRequest, CopyPauseRequest, and cancelling. The response is a
+// included), CopyQuestion events of KIND_FAILED and KIND_UNSAFE answered
+// with CopyAnswerRequest, CopyPauseRequest, and cancelling. The response is a
 // CopyResponse; files counts the removed entries.
 message DeleteRequest {
   uint64 connection_id = 1;
@@ -449,7 +460,8 @@ message FileReadRequest {
 }
 
 message FileReadStarted {
-  // Absolute, cleaned path of the file: use it in FileWriteRequest.
+  // Absolute, cleaned path of the file that is read, with symbolic links
+  // followed: use it in FileWriteRequest.
   string path = 1;
   uint64 size = 2;
   int64 modified_unix_ms = 3;
@@ -459,6 +471,9 @@ message FileReadStarted {
   bool bom = 5;
   // The file has NUL bytes at the start.
   bool binary = 6;
+  // Identifies the file (its owner, and on this computer the file itself):
+  // send it as FileWriteRequest.expect_file_id.
+  string file_id = 7;
 }
 
 message FileReadPage {
@@ -469,15 +484,17 @@ message FileReadPage {
 // core writes a temporary file next to it and renames it over the file, so
 // a failed save leaves the old file. It writes the file in place instead
 // when it cannot create files in the folder, or when the file has another
-// owner or other hard links. A symbolic link is followed: its target is
-// saved.
+// owner or other hard links. A symbolic link at path is not followed (path
+// is the file that was read): it counts as a change, and overwrite replaces
+// it with the file.
 //
 // The core asks for the text with FileWriteNeed events; answer each with one
 // FileWriteDataRequest, until `size` bytes are sent. Errors: "changed" (the
 // file is not as expected and overwrite is false), "unsupported_character"
 // (the text has a character that the encoding cannot store),
 // "permission_denied", "not_found" (the folder is gone),
-// "unknown_encoding".
+// "unknown_encoding", "unsafe_folder" (a root panel, and users other than
+// root and the user can change the folder; the message says who).
 message FileWriteRequest {
   uint64 connection_id = 1;
   string path = 2;
@@ -492,6 +509,11 @@ message FileWriteRequest {
   int64 expect_modified_unix_ms = 7;
   // Save even if the file changed (or was deleted).
   bool overwrite = 8;
+  // From FileReadStarted or the last FileWriteResponse. If path is now
+  // another file, the save fails with "changed".
+  string expect_file_id = 9;
+  // Save even in a folder that fails with "unsafe_folder".
+  bool allow_unsafe_folder = 10;
 }
 
 // FileWriteNeed asks for the next part of the text.
@@ -508,6 +530,8 @@ message FileWriteResponse {
   // The saved file.
   uint64 size = 1;
   int64 modified_unix_ms = 2;
+  // As FileReadStarted.file_id, for the next save.
+  string file_id = 3;
 }
 
 // Ack answers requests that return nothing.

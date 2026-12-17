@@ -68,6 +68,7 @@ bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QS
     auto *label = new QLabel(move ? QDialog::tr("Move %1 to:").arg(what)
                                   : QDialog::tr("Copy %1 to:").arg(what),
                              &dialog);
+    label->setTextFormat(Qt::PlainText);
     auto *edit = new QLineEdit(*dest, &dialog);
     edit->setMinimumWidth(480);
     edit->selectAll();
@@ -117,6 +118,7 @@ bool askNewName(QWidget *parent, bool move, bool folder, const QString &name, QS
     auto *label = new QLabel(move ? QDialog::tr("Rename “%1” to:").arg(name)
                                   : QDialog::tr("Copy “%1” in this folder as:").arg(name),
                              &dialog);
+    label->setTextFormat(Qt::PlainText);
     auto *edit = new QLineEdit(*newName, &dialog);
     edit->setMinimumWidth(480);
     // Select the name without its extension, so typing keeps ".txt".
@@ -154,21 +156,29 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
             return;
         const quint32 id = question.questionId();
         const bool exists = question.kind() == ipc::CopyQuestion::Kind::KIND_EXISTS;
+        const bool unsafe = question.kind() == ipc::CopyQuestion::Kind::KIND_UNSAFE;
 
         QDialog dialog(owner);
-        dialog.setWindowTitle(exists ? QDialog::tr("File Exists") : QDialog::tr("Copy Error"));
+        dialog.setWindowTitle(exists   ? QDialog::tr("File Exists")
+                              : unsafe ? QDialog::tr("Folder Others Can Change")
+                                       : QDialog::tr("Copy Error"));
         auto *layout = new QVBoxLayout(&dialog);
+        // Names and errors come from the disk or a server: not rich text.
+        const auto plain = [&dialog](const QString &text) {
+            auto *label = new QLabel(text, &dialog);
+            label->setTextFormat(Qt::PlainText);
+            return label;
+        };
         if (exists && question.direct()) {
-            auto *text = new QLabel(
-                QDialog::tr("Some items already exist at the destination, for example “%1”.\n"
-                            "A direct copy answers once for all of them.")
-                    .arg(fileName(question.dst())),
-                &dialog);
+            auto *text =
+                plain(QDialog::tr("Some items already exist at the destination, for example “%1”.\n"
+                                  "A direct copy answers once for all of them.")
+                          .arg(fileName(question.dst())));
             text->setWordWrap(true);
             layout->addWidget(text);
         } else if (exists) {
-            layout->addWidget(new QLabel(
-                QDialog::tr("“%1” already exists.").arg(fileName(question.dst())), &dialog));
+            layout->addWidget(
+                plain(QDialog::tr("“%1” already exists.").arg(fileName(question.dst()))));
             auto *details = new QFormLayout;
             details->addRow(QDialog::tr("New:"), new QLabel(QStringLiteral("%1, %2").arg(
                                                                 dataSize(question.srcSize()),
@@ -180,19 +190,28 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
                                                         when(question.dstModifiedUnixMs())),
                            &dialog));
             layout->addLayout(details);
-            auto *path = new QLabel(question.dst(), &dialog);
+            auto *path = plain(question.dst());
             path->setTextInteractionFlags(Qt::TextSelectableByMouse);
             layout->addWidget(path);
+        } else if (unsafe) {
+            auto *text = plain(
+                QDialog::tr("This panel works as root, and %1. They could swap a folder there "
+                            "for a link, and DirHatch would change other files as root.\n\n"
+                            "Continue only if you trust them.\n\nFolder: %2")
+                    .arg(question.error(), question.src()));
+            text->setWordWrap(true);
+            text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            layout->addWidget(text);
         } else {
-            auto *text = new QLabel(QDialog::tr("Could not copy “%1”:\n%2")
-                                        .arg(fileName(question.src()), question.error()),
-                                    &dialog);
+            auto *text = plain(QDialog::tr("Could not copy “%1”:\n%2")
+                                   .arg(fileName(question.src()), question.error()));
             text->setWordWrap(true);
             text->setTextInteractionFlags(Qt::TextSelectableByMouse);
             layout->addWidget(text);
         }
-        auto *all = new QCheckBox(exists ? QDialog::tr("Do this for all remaining files")
-                                         : QDialog::tr("Skip all remaining errors"),
+        auto *all = new QCheckBox(exists   ? QDialog::tr("Do this for all remaining files")
+                                  : unsafe ? QDialog::tr("Do this for all such folders")
+                                           : QDialog::tr("Skip all remaining errors"),
                                   &dialog);
         layout->addWidget(all);
         all->setVisible(!question.direct());
@@ -218,6 +237,9 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
             add(QDialog::tr("Overwrite if Newer"), CopyJob::Action::OverwriteIfNewer);
             add(QDialog::tr("Skip"), CopyJob::Action::Skip);
             add(QDialog::tr("Rename…"), CopyJob::Action::Rename);
+        } else if (unsafe) {
+            add(QDialog::tr("Skip"), CopyJob::Action::Skip)->setDefault(true);
+            add(QDialog::tr("Continue"), CopyJob::Action::Continue);
         } else {
             add(QDialog::tr("Retry"), CopyJob::Action::Retry)->setDefault(true);
             add(QDialog::tr("Skip"), CopyJob::Action::Skip);
@@ -261,6 +283,7 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
                                       : tr("Copying"));
     m_baseTitle = windowTitle();
     setMinimumWidth(520);
+    m_title->setTextFormat(Qt::PlainText);
     m_current->setTextFormat(Qt::PlainText);
     m_bar->setRange(0, 1000);
 

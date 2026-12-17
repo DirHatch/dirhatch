@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"time"
 
 	"golang.org/x/text/transform"
@@ -17,11 +18,15 @@ import (
 
 // Info describes a file being read.
 type Info struct {
+	// Path is the file that is read: the path with links followed.
+	Path     string
 	Size     int64
 	ModTime  time.Time
 	Encoding string
 	BOM      bool
 	Binary   bool
+	// FileID identifies the file (vfs.FileID), for SaveOptions.ExpectFileID.
+	FileID string
 }
 
 // ReadOptions control Read.
@@ -37,9 +42,9 @@ type ReadOptions struct {
 	PageSize int
 }
 
-// Read reads the file at path (links are followed) and sends its text as
-// UTF-8: first started, then the pages in order. page must not keep data
-// after it returns.
+// Read reads the file at path (links are followed: Info.Path is the file)
+// and sends its text as UTF-8: first started, then the pages in order. page
+// must not keep data after it returns.
 func Read(ctx context.Context, fsys vfs.FS, path string, opts ReadOptions,
 	started func(Info) error, page func(data []byte) error) error {
 	var explicit *detected
@@ -51,6 +56,11 @@ func Read(ctx context.Context, fsys vfs.FS, path string, opts ReadOptions,
 		explicit = &detected{encoding: name}
 	}
 
+	// Saving writes this very file, and does not follow links (Save).
+	path, err := resolveLinks(fsys, path)
+	if err != nil {
+		return err
+	}
 	stat, err := fsys.Stat(path)
 	if err != nil {
 		return classify(err)
@@ -68,6 +78,12 @@ func Read(ctx context.Context, fsys vfs.FS, path string, opts ReadOptions,
 		return classify(err)
 	}
 	defer file.Close()
+	// The file that was opened, if path changed meanwhile.
+	if f, ok := file.(interface{ Stat() (fs.FileInfo, error) }); ok {
+		if info, err := f.Stat(); err == nil {
+			stat = info
+		}
+	}
 
 	head := make([]byte, sniffSize)
 	n, err := io.ReadFull(file, head)
@@ -92,8 +108,8 @@ func Read(ctx context.Context, fsys vfs.FS, path string, opts ReadOptions,
 	}
 
 	if err := started(Info{
-		Size: stat.Size(), ModTime: stat.ModTime(),
-		Encoding: found.encoding, BOM: found.bom, Binary: found.binary,
+		Path: path, Size: stat.Size(), ModTime: stat.ModTime(),
+		Encoding: found.encoding, BOM: found.bom, Binary: found.binary, FileID: vfs.FileID(stat),
 	}); err != nil {
 		return err
 	}

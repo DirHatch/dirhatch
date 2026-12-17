@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/DirHatch/dirhatch/core/internal/ipcpb"
@@ -56,8 +57,40 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 			opts.Src, opts.SrcDir, opts.Names = src, srcDir, req.GetNames()
 			opts.Dst, opts.Dest, opts.Move = dst, dest, req.GetMove()
 			opts.SameFS = req.GetSrcConnectionId() == req.GetDstConnectionId()
+			opts.SrcGuard, opts.DstGuard = guard(src, srcConn), guard(dst, dstConn)
+			if opts.SameFS {
+				// One question per folder.
+				opts.DstGuard = opts.SrcGuard
+			}
+			if srcConn == nil {
+				tree, done := vfs.NewTree(srcDir)
+				defer done()
+				opts.Src = tree
+			}
+			if dstConn == nil {
+				tree, done := vfs.NewTree(startFolder(dest))
+				defer done()
+				opts.Dst = tree
+			}
 			return transfer.Run(ctx, opts)
 		})
+}
+
+// startFolder returns the local folder that a copy to dest starts in: dest
+// if it is a folder, or else the folder that dest is in.
+func startFolder(dest string) string {
+	if info, err := os.Stat(dest); err == nil && info.IsDir() {
+		return dest
+	}
+	return filepath.Dir(dest)
+}
+
+// guard checks the folders that a root panel works in (nil elsewhere).
+func guard(fsys vfs.FS, conn *remote.Connection) *vfs.Guard {
+	if conn == nil || !conn.IsLend() {
+		return nil
+	}
+	return vfs.NewGuard(fsys, conn.Trusted()...)
 }
 
 func (s *Server) deleteFiles(ctx context.Context, id uint64, req *ipcpb.DeleteRequest,
@@ -69,6 +102,12 @@ func (s *Server) deleteFiles(ctx context.Context, id uint64, req *ipcpb.DeleteRe
 	return s.runJob(ctx, id, emit, []*remote.Connection{conn},
 		func(opts transfer.Options) (transfer.Result, error) {
 			opts.Src, opts.SrcDir, opts.Names = fsys, dir, req.GetNames()
+			opts.SrcGuard = guard(fsys, conn)
+			if conn == nil {
+				tree, done := vfs.NewTree(dir)
+				defer done()
+				opts.Src = tree
+			}
 			return transfer.Remove(ctx, opts)
 		})
 }
@@ -141,6 +180,9 @@ func (s *Server) runJob(ctx context.Context, id uint64, emit func(*ipcpb.Event),
 		case transfer.Failed:
 			question.Kind = ipcpb.CopyQuestion_KIND_FAILED
 			question.Error = q.Err.Error()
+		case transfer.Unsafe:
+			question.Kind = ipcpb.CopyQuestion_KIND_UNSAFE
+			question.Error = q.Err.Error()
 		}
 		emit(&ipcpb.Event{Body: &ipcpb.Event_CopyQuestion{CopyQuestion: question}})
 		select {
@@ -207,6 +249,8 @@ func copyAnswer(a *ipcpb.CopyAnswerRequest) (transfer.Answer, error) {
 		answer.Action = transfer.Rename
 	case ipcpb.CopyAnswerRequest_ACTION_RETRY:
 		answer.Action = transfer.Retry
+	case ipcpb.CopyAnswerRequest_ACTION_CONTINUE:
+		answer.Action = transfer.Continue
 	default:
 		return transfer.Answer{}, transfer.ErrCancelled
 	}

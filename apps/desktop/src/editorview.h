@@ -108,7 +108,7 @@ private:
     void finishLoading();
     void startSave(bool overwrite);
     void sendNextPart(quint64 writeId);
-    void onSaveFinished(bool ok, const QString &code, const QString &message);
+    void onSaveFinished(bool ok, const QString &code, const QString &message, bool overwrite);
     void reopen(const QString &encoding);
     void setupEditor();
     void applyColors();
@@ -144,6 +144,10 @@ private:
     QString m_path;
     qint64 m_size = 0;
     qint64 m_modifiedMs = 0;
+    // Identifies the file read or saved, so a save notices another file there.
+    QString m_fileId;
+    // The user saves into a folder that other users can change (root panels).
+    bool m_unsafeFolderOk = false;
     QString m_encoding;
     bool m_bom = false;
     bool m_binary = false;

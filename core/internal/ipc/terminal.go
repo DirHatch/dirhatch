@@ -21,6 +21,7 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 	var session terminal.Shell
 	var conn *remote.Connection
 	var sshToken string // local shells only
+	token := terminal.NewToken()
 	if id := req.GetConnectionId(); id != 0 {
 		var err error
 		if conn, err = s.connection(id); err != nil {
@@ -32,16 +33,17 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 			Rows:        int(req.GetRows()),
 			Integration: true,
 			Version:     s.version,
+			Token:       token,
 		})
 		if err != nil {
 			return remoteError(err)
 		}
 		session = shell
 	} else {
-		sshToken = terminal.NewSSHToken()
+		sshToken = terminal.NewToken()
 		local, err := terminal.Start(terminal.Options{
 			Dir:  req.GetCwd(),
-			Env:  terminal.Environment(s.version, sshToken),
+			Env:  terminal.Environment(s.version, sshToken, token),
 			Cols: int(req.GetCols()),
 			Rows: int(req.GetRows()),
 
@@ -66,6 +68,7 @@ func (s *Server) terminalOpen(ctx context.Context, id uint64, req *ipcpb.Termina
 		Shell:             session.Program(),
 		IntegrationScript: session.IntegrationScript(),
 		SshToken:          sshToken,
+		Token:             token,
 	}}})
 
 	// Output read after Run returns must not follow the response.

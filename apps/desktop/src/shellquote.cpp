@@ -36,10 +36,20 @@ QString ansiQuote(const QList<uint> &text, bool asciiOnly)
     return quoted + u'\'';
 }
 
-QString singleQuote(QString text)
+// A quote or a backslash goes outside the quotes, so the word is the same in
+// fish, which also reads \\ and \' inside single quotes.
+QString singleQuote(const QString &text)
 {
-    text.replace(u'\'', QLatin1String("'\\''"));
-    return u'\'' + text + u'\'';
+    QString quoted(u'\'');
+    for (const QChar c : text) {
+        if (c == u'\'')
+            quoted += QLatin1String("'\\''");
+        else if (c == u'\\')
+            quoted += QLatin1String("'\\\\'");
+        else
+            quoted += c;
+    }
+    return quoted + u'\'';
 }
 
 } // namespace

@@ -2,8 +2,8 @@
 #
 # DirHatch shell integration: the boot script. It runs as the new user after
 # sudo or su (see switch.sh), in the folder sudo or su started in. switch.sh
-# puts DH_KIND, DH_SHELL, DH_BASE_UID, and DH_CORE before this text, and the
-# hook files (__dh_put) and __dh_start after it.
+# puts DH_KIND, DH_SHELL, DH_BASE_UID, DH_CORE, and DH_TOKEN_FILE before this
+# text, and the hook files (__dh_put) and __dh_start after it.
 #
 # It writes the hook files to a new private folder and starts the shell with
 # them. The shell is never a login shell: after sudo -i or su - the shell
@@ -34,6 +34,13 @@ __dh_start() {
   fi
   [ -x "$__dh_shell" ] || __dh_shell=/bin/sh
   unset DIRHATCH_LOGIN
+  # The terminal's token for the hooks' prompt marks; sudo does not pass it
+  # on. Without it, DirHatch does not type into this shell.
+  if [ -n "${DH_TOKEN_FILE-}" ]; then
+    DIRHATCH_TOKEN=$(cat "$DH_TOKEN_FILE" 2>/dev/null)
+    rm -f "$DH_TOKEN_FILE"
+    export DIRHATCH_TOKEN
+  fi
 
   case $__dh_shell in
     */bash | bash | */zsh | zsh) ;;

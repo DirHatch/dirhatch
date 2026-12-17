@@ -159,6 +159,8 @@ MainWindow::MainWindow(CoreClient *core, QWidget *parent)
     statusBar()->addWidget(m_coreStatus, 1);
     m_shellUser = new QLabel(this);
     m_shellUser->setObjectName(QStringLiteral("shellUser"));
+    // The user name comes from text printed in the terminal.
+    m_shellUser->setTextFormat(Qt::PlainText);
     m_shellUser->hide();
     statusBar()->addPermanentWidget(m_shellUser);
     statusBar()->addPermanentWidget(m_syncStatus);
@@ -577,6 +579,7 @@ void MainWindow::makeDir(const QString &name)
                     statusBar()->showMessage(text, 10000);
                     auto *box = new QMessageBox(QMessageBox::Warning, tr("New Folder"), text,
                                                 QMessageBox::Ok, this);
+                    box->setTextFormat(Qt::PlainText);
                     box->setAttribute(Qt::WA_DeleteOnClose);
                     box->open();
                     return;
@@ -612,6 +615,8 @@ void MainWindow::startDelete(bool permanent)
     const QString trashName = tr("Trash");
 #endif
     QMessageBox box(QMessageBox::Question, tr("Delete"), {}, QMessageBox::NoButton, this);
+    // Names come from the disk or a server: not rich text.
+    box.setTextFormat(Qt::PlainText);
     QPushButton *yes = nullptr;
     if (trash) {
         box.setText(tr("Move %1 to the %2?").arg(what, trashName));
@@ -803,6 +808,7 @@ void MainWindow::onCopyFinished(CopyJob *job)
         if (!m_copyQuestions) {
             auto *box = new QMessageBox(QMessageBox::Warning, title, job->errorString(),
                                         QMessageBox::Ok, this);
+            box->setTextFormat(Qt::PlainText);
             box->setAttribute(Qt::WA_DeleteOnClose);
             box->open();
         }
@@ -914,6 +920,7 @@ void MainWindow::openEditor(bool edit)
         statusBar()->showMessage(message, 10000);
         auto *box =
             new QMessageBox(QMessageBox::Warning, tr("Open File"), message, QMessageBox::Ok, this);
+        box->setTextFormat(Qt::PlainText);
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->open();
     });

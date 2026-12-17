@@ -274,7 +274,7 @@ struct TerminalScreen::Private
         } else if (d->oscBuffer.startsWith('A')) {
             emit d->q->promptStarted(QString::fromUtf8(d->oscBuffer.mid(2)));
         } else if (d->oscBuffer.startsWith('B')) {
-            emit d->q->promptReady();
+            emit d->q->promptReady(QString::fromUtf8(d->oscBuffer.mid(2)));
         }
         return 1;
     }

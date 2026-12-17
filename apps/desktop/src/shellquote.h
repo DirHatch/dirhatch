@@ -18,7 +18,8 @@ namespace dirhatch {
 QByteArray bashTypedWord(const QString &name);
 
 // Quotes name, if it needs it, for a command line the user sees and edits:
-// for zsh and bash (posix), or for PowerShell and cmd.
+// for zsh and bash (posix), or for PowerShell and cmd. fish reads a posix
+// word the same way, except one with control characters, which it refuses.
 QString shellWord(const QString &name, bool posix);
 
 } // namespace dirhatch

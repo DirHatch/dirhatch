@@ -109,6 +109,7 @@ void TerminalSession::start(const QString &folder)
     m_directory.clear();
     m_integrationScript.clear();
     m_sshToken.clear();
+    m_token.clear();
     m_shellHost.clear();
     m_runningCommand = false;
     m_followPending = false;
@@ -204,6 +205,7 @@ void TerminalSession::onEvent(const ipc::Event &event)
         m_started = true;
         m_integrationScript = event.terminalStarted().integrationScript();
         m_sshToken = event.terminalStarted().sshToken();
+        m_token = event.terminalStarted().token();
         emit syncStateChanged();
         // The widget may have been resized while the shell was starting.
         onSizeChanged(m_widget->screen()->rows(), m_widget->screen()->cols());
@@ -257,8 +259,15 @@ void TerminalSession::onFinished(const ipc::Response &response)
         emit shellExited();
 }
 
-void TerminalSession::onPromptReady()
+bool TerminalSession::fromHooks(const QString &options) const
 {
+    return !m_token.isEmpty() && options.split(u';').contains(QStringLiteral("token=") + m_token);
+}
+
+void TerminalSession::onPromptReady(const QString &options)
+{
+    if (!fromHooks(options))
+        return;
     m_reportsSeen = true;
     m_followPending = false;
     m_promptSeen = true;
@@ -334,7 +343,6 @@ bool TerminalSession::isOwnHost(const QString &host)
 
 void TerminalSession::onDirectoryReported(const QString &host, const QString &path)
 {
-    m_reportsSeen = true;
     if (!isOwnHost(host))
         return;
     // Server paths are not on this computer: compare them as text.
@@ -349,6 +357,8 @@ void TerminalSession::onDirectoryReported(const QString &host, const QString &pa
 
 void TerminalSession::onPromptStarted(const QString &options)
 {
+    if (!fromHooks(options))
+        return;
     m_hiddenCd = options.split(u';').contains(QLatin1String("dirhatch=zle"));
     TerminalScreen *screen = m_widget->screen();
     if (m_eraseFrom >= 0) {

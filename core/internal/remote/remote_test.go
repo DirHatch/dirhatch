@@ -350,6 +350,67 @@ func TestAgentForwarding(t *testing.T) {
 	}
 }
 
+// Without ForwardAgent, a direct copy forwards the agent only while it runs,
+// although sshd keeps the agent socket until the connection ends.
+func TestAgentOnlyDuringDirectCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix socket")
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(priv)
+	server := startServer(t, testsshd.Options{AuthorizedKeys: []ssh.PublicKey{signer.PublicKey()}})
+	e := newEnv(t, map[string]*testsshd.Server{"test": server},
+		"  IdentityAgent "+startAgent(t, priv)+"\n  IdentitiesOnly no\n  ForwardAgent no\n")
+	e.trust(t, server, server.HostKey.PublicKey())
+	c, err := connect(t, e, "test", &scripted{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := c.allowAgent()
+	session, err := c.client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.requestAgent(session); err != nil {
+		t.Fatal(err)
+	}
+	session.Close()
+	socket, err := c.output(context.Background(), `printf '%s' "$SSH_AUTH_SOCK"`)
+	if err != nil || socket == "" {
+		t.Fatalf("no agent socket on the server: %q, %v", socket, err)
+	}
+	list := func() error {
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		_, err = agent.NewClient(conn).List()
+		return err
+	}
+	if err := list(); err != nil {
+		t.Fatalf("the copy cannot use the agent: %v", err)
+	}
+	held, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	heldAgent := agent.NewClient(held)
+	if _, err := heldAgent.List(); err != nil {
+		t.Fatal(err)
+	}
+
+	done()
+	if err := list(); err == nil {
+		t.Fatal("the server can use the agent after the copy")
+	}
+	if _, err := heldAgent.List(); err == nil {
+		t.Fatal("an agent connection opened during the copy is still open")
+	}
+}
+
 func TestTerminalEndsWithLostConnection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test server runs POSIX shells")
@@ -608,7 +669,8 @@ func TestRemoteTerminal(t *testing.T) {
 	}
 
 	open := func(ctx context.Context) (*Shell, *output, chan int) {
-		shell, err := c.OpenTerminal(ctx, TerminalOptions{Dir: dir, Cols: 100, Rows: 30, Integration: true, Version: "test"})
+		shell, err := c.OpenTerminal(ctx, TerminalOptions{Dir: dir, Cols: 100, Rows: 30, Integration: true, Version: "test",
+			Token: "tok3n"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -628,7 +690,7 @@ func TestRemoteTerminal(t *testing.T) {
 			t.Fatalf("hook script not uploaded: %v", err)
 		}
 		out.waitFor(t, percentEncode(dir)+"\a")
-		out.waitFor(t, "\x1b]133;B\a")
+		out.waitFor(t, "\x1b]133;B;token=tok3n\a")
 	}
 	shell.Write([]byte("echo remote-$((1+1)); stty size\r"))
 	out.waitFor(t, "remote-2")

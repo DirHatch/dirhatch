@@ -16,6 +16,11 @@ typeset -g __dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
 typeset -g __dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
 typeset -g __dirhatch_core=${DIRHATCH_CORE-}
 typeset -g __dirhatch_lent=
+# The prompt marks carry the terminal's token (DIRHATCH_TOKEN): DirHatch types
+# into the terminal only after a mark with it, not after one that a program or
+# a server printed.
+typeset -g __dirhatch_mark=${DIRHATCH_TOKEN:+;token=$DIRHATCH_TOKEN}
+typeset -g __dirhatch_end=$'\e]133;B'$__dirhatch_mark$'\a'
 unset DIRHATCH_SWITCH_DIR
 # For bin/sudo and bin/su (see wrap.sh).
 export DIRHATCH_BASE_UID=$__dirhatch_base_uid
@@ -53,9 +58,9 @@ __dirhatch_precmd() {
   # in case the user's setup changed PATH after the hooks were loaded.
   [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
   # "dirhatch=zle" tells DirHatch it can use the key below to change folder.
-  printf '\e]133;A;dirhatch=zle\a'
+  printf '\e]133;A;dirhatch=zle%s\a' "$__dirhatch_mark"
   # Themes may rebuild the prompt before every command: mark its end again.
-  [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'%{\e]133;B\a%}'
+  [[ $PS1 == *"$__dirhatch_end"* ]] || PS1+="%{$__dirhatch_end%}"
 }
 
 autoload -Uz add-zsh-hook

@@ -10,6 +10,11 @@ import (
 
 func osOwner(fs.FileInfo) (uid, gid uint32, ok bool) { return 0, 0, false }
 
+func osFileKey(fs.FileInfo) (string, bool) { return "", false }
+
+// noFollow: Windows has no O_NOFOLLOW.
+const noFollow = 0
+
 // osLinks asks Windows for the link count: FileInfo does not have it.
 func osLinks(fsys FS, path string, _ fs.FileInfo) (uint64, bool) {
 	if _, local := fsys.(Local); !local {

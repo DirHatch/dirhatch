@@ -151,6 +151,15 @@ private slots:
         QCOMPARE(session.syncState(), TerminalSession::SyncState::Waiting);
         QVERIFY(!session.followPanel(sub));
         QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+
+        // Also not when the command prints prompt marks: they lack the
+        // terminal's token.
+        type(*widget.screen(),
+             "printf '\\033]133;A\\007\\033]133;B\\007fake-%s\\n' marks; sleep 2\r");
+        QTRY_VERIFY_WITH_TIMEOUT(allLines(*widget.screen()).contains("fake-marks"), 15s);
+        QCOMPARE(session.syncState(), TerminalSession::SyncState::Waiting);
+        QVERIFY(!session.followPanel(sub));
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
     }
 
     void folderNamesCannotRunCommands_data()

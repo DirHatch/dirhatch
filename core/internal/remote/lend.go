@@ -127,7 +127,7 @@ func (c *Connection) openLend(ctx context.Context, l Lend) (*Connection, error) 
 	}
 	target := c.Target
 	target.User = "root"
-	lend, err := newLend(ctx, target, stdout, stdin, l.Token, func() { session.Close() })
+	lend, err := newLend(ctx, target, stdout, stdin, l, func() { _ = session.Close() })
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func openLocalLend(ctx context.Context, l Lend) (*Connection, error) {
 	}
 	host, _ := os.Hostname()
 	target := Target{Alias: host, Host: host, Port: 22, User: "root"}
-	return newLend(ctx, target, out, in, l.Token, func() {
+	return newLend(ctx, target, out, in, l, func() {
 		in.Close()
 		out.Close()
 	})
@@ -223,7 +223,7 @@ func openLocalPipes(ctx context.Context, dir string) (in, out *os.File, err erro
 }
 
 // newLend writes the token and starts SFTP on the pipes.
-func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, token string,
+func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, l Lend,
 	closePipes func()) (*Connection, error) {
 	type result struct {
 		client *sftp.Client
@@ -232,7 +232,7 @@ func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, 
 	}
 	started := make(chan result, 1)
 	go func() {
-		if _, err := io.WriteString(w, token+"\n"); err != nil {
+		if _, err := io.WriteString(w, l.Token+"\n"); err != nil {
 			started <- result{err: err}
 			return
 		}
@@ -272,7 +272,7 @@ func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, 
 	}
 
 	c := &Connection{Target: target, Home: res.home, sftp: res.client, lost: make(chan struct{}),
-		closePipes: closePipes}
+		closePipes: closePipes, trusted: []uint32{0, l.BaseUID}}
 	go func() {
 		res.client.Wait()
 		close(c.lost)
@@ -283,6 +283,12 @@ func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, 
 
 // IsLend reports whether c is a lend from a root shell (SFTP only).
 func (c *Connection) IsLend() bool { return c.client == nil }
+
+// Trusted returns the users who may be able to change the folders that a
+// lend works in, root and the user of the shell DirHatch started (nil for
+// other connections). Others could swap a folder for a link and make root
+// change files elsewhere (see vfs.Guard).
+func (c *Connection) Trusted() []uint32 { return c.trusted }
 
 func sftpUID(info fs.FileInfo) (uint32, bool) {
 	if st, ok := info.Sys().(*sftp.FileStat); ok {

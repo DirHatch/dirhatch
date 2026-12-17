@@ -186,6 +186,9 @@ private slots:
 
         QCOMPARE(shellWord(QStringLiteral("a.txt"), true), QStringLiteral("a.txt"));
         QCOMPARE(shellWord(cafe, true), QString(u'\'' + cafe + u'\''));
+        // fish reads \' inside single quotes: this would end them there.
+        QCOMPARE(shellWord(QStringLiteral("x\\';rm -rf ~;#"), true),
+                 QStringLiteral("'x'\\\\''\\'';rm -rf ~;#'"));
         QCOMPARE(shellWord(cafe + QStringLiteral("\n"), true),
                  QString(QStringLiteral("$'") + cafe + QStringLiteral("\\012'")));
         QCOMPARE(shellWord(QStringLiteral("a\n"), true), QStringLiteral("$'a\\012'"));
@@ -525,13 +528,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT((box = window.findChild<QMessageBox *>()) && box->isVisible(),
                                  15s);
         QVERIFY2(box->text().contains(QStringLiteral("already exists")), qPrintable(box->text()));
+        // Names and server errors are never read as rich text.
+        QCOMPARE(box->textFormat(), Qt::PlainText);
         box->close();
 
         // F8 asks first; Esc cancels and keeps everything, Enter deletes.
-        const auto answer = [this](bool accept, QString *text) {
-            QTimer::singleShot(200, this, [accept, text] {
+        Qt::TextFormat format = Qt::AutoText;
+        const auto answer = [this, &format](bool accept, QString *text) {
+            QTimer::singleShot(200, this, [accept, text, &format] {
                 if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
                     *text = box->text() + u' ' + box->informativeText();
+                    format = box->textFormat();
                     if (accept)
                         QTest::keyClick(box, Qt::Key_Return);
                     else
@@ -545,6 +552,7 @@ private slots:
         QVERIFY2(asked.contains(QStringLiteral("Trash")) ||
                      asked.contains(QStringLiteral("Recycle")),
                  qPrintable(asked));
+        QCOMPARE(format, Qt::PlainText);
         QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/made")));
 
         // Shift+F8 deletes marked entries for good, folders included.

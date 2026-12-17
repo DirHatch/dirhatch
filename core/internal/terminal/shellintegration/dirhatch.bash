@@ -14,6 +14,11 @@ __dirhatch_dir=${BASH_SOURCE[0]%/*}
 __dirhatch_switched=${DIRHATCH_SWITCH_DIR-}
 __dirhatch_base_uid=${DIRHATCH_BASE_UID:-$UID}
 __dirhatch_core=${DIRHATCH_CORE-}
+# The prompt marks carry the terminal's token (DIRHATCH_TOKEN): DirHatch types
+# into the terminal only after a mark with it, not after one that a program or
+# a server printed.
+__dirhatch_mark=${DIRHATCH_TOKEN:+;token=$DIRHATCH_TOKEN}
+__dirhatch_end=$'\e]133;B'$__dirhatch_mark$'\a'
 unset DIRHATCH_SWITCH_DIR
 # For bin/sudo and bin/su (see wrap.sh).
 export DIRHATCH_BASE_UID=$__dirhatch_base_uid
@@ -69,9 +74,9 @@ __dirhatch_prompt() {
   # `sudo -s` and `su` keep the hooks (see wrap.sh). Before every prompt,
   # in case the user's setup changed PATH after the hooks were loaded.
   [[ :$PATH: == *:"$__dirhatch_dir/bin":* ]] || PATH=$__dirhatch_dir/bin:$PATH
-  printf '\e]133;A\a'
+  printf '\e]133;A%s\a' "$__dirhatch_mark"
   # Other prompt commands may rebuild the prompt: mark its end again.
-  [[ $PS1 == *$'\e]133;B\a'* ]] || PS1+=$'\[\e]133;B\a\]'
+  [[ $PS1 == *"$__dirhatch_end"* ]] || PS1+="\\[$__dirhatch_end\\]"
   return $status
 }
 

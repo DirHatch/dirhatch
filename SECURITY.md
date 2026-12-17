@@ -61,6 +61,10 @@ of that computer or server can work as root too, until you leave the root shell.
   replace them. DirHatch checks this before it uses them, so text printed in
   the terminal cannot fake a root panel.
 - The SFTP server stops about a second after the root shell exits.
+- In a folder that other users can change (for example `/home/bob/x` or
+  `/var/www`), they could swap a folder for a link while a copy, a delete, or
+  a save runs as root, and make it change other files. DirHatch asks before
+  it works in such a folder as root.
 
 While a root shell is open, other programs that run as your user may be able
 to use its rights, as with any `sudo` session. To turn root mode off, add

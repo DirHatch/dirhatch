@@ -46,6 +46,12 @@ func (j *job) remove() error {
 			return &Error{Code: CodeInvalidName, Err: err}
 		}
 	}
+	if ok, err := j.safe(j.SrcGuard, j.SrcDir); err != nil {
+		return err
+	} else if !ok {
+		j.result.Errors += int64(len(j.Names))
+		return nil
+	}
 	j.progress.Scanning = true
 	j.report(true)
 	for _, name := range j.Names {
@@ -92,6 +98,24 @@ func (j *job) countAll(p string) error {
 	return nil
 }
 
+// countTree returns how many entries p and everything below it are.
+func (j *job) countTree(p string) int64 {
+	info, err := j.Src.Lstat(p)
+	if err != nil {
+		return 0
+	}
+	n := int64(1)
+	if info.IsDir() {
+		entries, _ := j.Src.ReadDir(p)
+		for _, e := range entries {
+			if j.Src.CheckName(e.Name()) == nil {
+				n += j.countTree(j.Src.Join(p, e.Name()))
+			}
+		}
+	}
+	return n
+}
+
 // removeEntry removes p and, for a folder, everything in it. done is false
 // if something stayed.
 func (j *job) removeEntry(p string) (done bool, err error) {
@@ -104,6 +128,11 @@ func (j *job) removeEntry(p string) (done bool, err error) {
 	}
 	j.progress.Current = p
 	if info.IsDir() {
+		if ok, err := j.safe(j.SrcGuard, p); err != nil {
+			return false, err
+		} else if !ok {
+			return false, j.skipped(errSkipped, j.countTree(p), 0)
+		}
 		var entries []fs.FileInfo
 		if err := j.retry(p, "", func() (err error) { entries, err = j.Src.ReadDir(p); return }); err != nil {
 			return false, j.skipped(err, 1, 0)

@@ -6,6 +6,7 @@
 
 #include <QCheckBox>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -14,6 +15,26 @@
 #include <QUrl>
 
 namespace dirhatch {
+
+namespace {
+
+// QInputDialog::getText, but its label shows the text as it is: a server's
+// login prompt can look like HTML, and a QLabel would show that as rich
+// text, with links that open.
+QString askText(QWidget *parent, const QString &title, const QString &label,
+                QLineEdit::EchoMode echo, bool *ok)
+{
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setLabelText(label);
+    dialog.setTextEchoMode(echo);
+    for (QLabel *text : dialog.findChildren<QLabel *>())
+        text->setTextFormat(Qt::PlainText);
+    *ok = dialog.exec() == QDialog::Accepted;
+    return *ok ? dialog.textValue() : QString();
+}
+
+} // namespace
 
 DialogPromptHandler::DialogPromptHandler(QWidget *parent)
     : m_parent(parent)
@@ -28,6 +49,7 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
         if (prompt.kind() == ipc::ConnectPrompt::Kind::KIND_FORWARD_AGENT) {
             QMessageBox box(QMessageBox::Question, QObject::tr("Forward SSH Agent"),
                             prompt.message(), QMessageBox::NoButton, parent);
+            box.setTextFormat(Qt::PlainText);
             box.setOptions(QMessageBox::Option::DontUseNativeDialog);
             QPushButton *yes = box.addButton(QObject::tr("Forward"), QMessageBox::AcceptRole);
             QPushButton *no = box.addButton(QObject::tr("Don't Forward"), QMessageBox::RejectRole);
@@ -47,15 +69,17 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
             return;
         }
         if (prompt.kind() == ipc::ConnectPrompt::Kind::KIND_HOST_KEY) {
-            const auto answer = QMessageBox::question(
-                parent, QObject::tr("New server key"),
+            QMessageBox box(
+                QMessageBox::Question, QObject::tr("New server key"),
                 QObject::tr("%1\n\nDirHatch has not connected to %2 before. Check that the key "
                             "fingerprint above is the server's before you trust it.\n\n"
                             "Trust this server and add its key to known_hosts?")
                     .arg(prompt.message(), prompt.host()),
-                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-            reply(answer == QMessageBox::Yes ? std::optional<QString>(QStringLiteral("yes"))
-                                             : std::nullopt);
+                QMessageBox::Yes | QMessageBox::Cancel, parent);
+            box.setTextFormat(Qt::PlainText);
+            box.setDefaultButton(QMessageBox::Cancel);
+            reply(box.exec() == QMessageBox::Yes ? std::optional<QString>(QStringLiteral("yes"))
+                                                 : std::nullopt);
             return;
         }
         QString title;
@@ -71,9 +95,8 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
             break;
         }
         bool ok = false;
-        const QString text =
-            QInputDialog::getText(parent, title, prompt.message(),
-                                  prompt.echo() ? QLineEdit::Normal : QLineEdit::Password, {}, &ok);
+        const QString text = askText(parent, title, prompt.message(),
+                                     prompt.echo() ? QLineEdit::Normal : QLineEdit::Password, &ok);
         reply(ok ? std::optional<QString>(text) : std::nullopt);
     });
 }

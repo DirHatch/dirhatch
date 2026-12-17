@@ -18,8 +18,9 @@ import (
 // fakeSudo runs the command like sudo -s and sudo -i do, without changing
 // the user: sudo escapes every character except letters, digits, _, -, and
 // $, and runs the result with "$SHELL -c" (-s) or the target's login shell
-// (-i).
+// (-i). Like sudo's env_reset, it does not pass DIRHATCH_TOKEN on.
 const fakeSudo = `#!/bin/sh
+unset DIRHATCH_TOKEN
 mode=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -72,6 +73,25 @@ func pids(o *output) []string {
 	return list
 }
 
+// nextMark waits for the first prompt end mark (OSC 133 B) after offset in
+// o, and returns it.
+func nextMark(t *testing.T, o *output, offset int) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rest := o.String()[offset:]
+		if i := strings.Index(rest, "\x1b]133;B"); i >= 0 {
+			if j := strings.IndexByte(rest[i:], '\a'); j >= 0 {
+				return rest[i : i+j+1]
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no prompt mark in %q", rest)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func waitForPid(t *testing.T, o *output, accept func(string) bool) string {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -96,17 +116,20 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 		name, outer, inner, command string
 		login                       bool
 		rc                          string
+		// The new shell gets the terminal's token: as root, from a file.
+		token bool
 	}{
-		{"sudo -s zsh", "zsh", "zsh", "sudo -s", false, ""},
-		{"sudo -s bash", "bash", "bash", "sudo -s", false, ""},
-		{"sudo -i bash from zsh", "zsh", "bash", "sudo -i", true, ""},
-		{"sudo -i zsh from bash", "bash", "zsh", "sudo -iu root", true, ""},
-		{"su - bash", "bash", "bash", "su -", true, ""},
-		{"sudo su zsh", "zsh", "zsh", "sudo su", false, ""},
-		{"own sudo function zsh", "zsh", "zsh", "sudo -s", false, ownSudo},
-		{"own sudo function bash", "bash", "bash", "sudo -s", false, ownSudo},
-		// Not root: the whole boot script goes in the command line.
-		{"sudo -u another user", "bash", "zsh", "sudo -u nobody -s", false, ""},
+		{"sudo -s zsh", "zsh", "zsh", "sudo -s", false, "", true},
+		{"sudo -s bash", "bash", "bash", "sudo -s", false, "", true},
+		{"sudo -i bash from zsh", "zsh", "bash", "sudo -i", true, "", true},
+		{"sudo -i zsh from bash", "bash", "zsh", "sudo -iu root", true, "", true},
+		{"su - bash", "bash", "bash", "su -", true, "", true},
+		{"sudo su zsh", "zsh", "zsh", "sudo su", false, "", true},
+		{"own sudo function zsh", "zsh", "zsh", "sudo -s", false, ownSudo, true},
+		{"own sudo function bash", "bash", "bash", "sudo -s", false, ownSudo, true},
+		// Not root: the whole boot script goes in the command line, and the
+		// other user could not read a file with the token.
+		{"sudo -u another user", "bash", "zsh", "sudo -u nobody -s", false, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,13 +167,13 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 				}
 			}
 
-			env := append(Environment("test", "t0ken"), "HOME="+home, "TMPDIR="+tmp, "SHELL="+inner,
+			env := append(Environment("test", "t0ken", "tok3n"), "HOME="+home, "TMPDIR="+tmp, "SHELL="+inner,
 				"TARGET_SHELL="+inner, "PATH="+bin+":"+os.Getenv("PATH"),
 				"HISTFILE="+filepath.Join(home, "history"))
 			s, out, done := run(t, context.Background(), Options{
 				Program: outer, Dir: home, Cols: 200, Rows: 30, Env: env, ShellIntegration: true,
 			})
-			out.waitFor(t, "\x1b]133;B\a")
+			out.waitFor(t, "\x1b]133;B;token=tok3n\a")
 			base := waitForPid(t, out, func(string) bool { return true })
 
 			// Other sudo commands run the real program.
@@ -174,6 +197,16 @@ func TestSwitchUserKeepsHooks(t *testing.T) {
 			baseBin := filepath.Join(filepath.Dir(s.IntegrationScript()), "bin")
 			s.Write([]byte("case :$PATH: in *:" + baseBin + ":*) echo base-bin-$((1+1));; *) echo own-bin-$((2+2));; esac\r"))
 			out.waitFor(t, "own-bin-4")
+			want := "\x1b]133;B\a"
+			if tc.token {
+				want = "\x1b]133;B;token=tok3n\a"
+			}
+			if got := nextMark(t, out, strings.LastIndex(out.String(), "own-bin-4")); got != want {
+				t.Fatalf("prompt mark %q, want %q", got, want)
+			}
+			if left, _ := filepath.Glob(filepath.Join(filepath.Dir(s.IntegrationScript()), ".token-*")); len(left) != 0 {
+				t.Fatalf("token file left: %v", left)
+			}
 
 			s.Write([]byte("exit\r"))
 			waitForPid(t, out, func(p string) bool { return p == base })

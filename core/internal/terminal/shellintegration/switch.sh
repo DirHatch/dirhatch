@@ -57,8 +57,19 @@ encode() {
 # vars prints the boot script's settings. $1: s (start the shell $2) or t
 # (start the target user's $SHELL).
 vars() {
-  printf 'DH_KIND=%s DH_SHELL=%s DH_BASE_UID=%s DH_CORE=%s\n' \
-    "$(q "$1")" "$(q "$2")" "$(q "$base_uid")" "$(q "$core")"
+  printf 'DH_KIND=%s DH_SHELL=%s DH_BASE_UID=%s DH_CORE=%s DH_TOKEN_FILE=%s\n' \
+    "$(q "$1")" "$(q "$2")" "$(q "$base_uid")" "$(q "$core")" "$(q "${token_file-}")"
+}
+
+# write_token writes the terminal's token (for the prompt marks, see
+# dirhatch.bash) to a file in DIR that only this user and root can read, and
+# sets token_file. Not on the command line: `ps` shows that to every user.
+write_token() {
+  token_file=
+  [ -n "${DIRHATCH_TOKEN-}" ] || return 0
+  # One file for each terminal; the boot script removes it.
+  f=$dir/.token-$(printf '%s' "$DIRHATCH_TOKEN" | cksum | cut -d' ' -f1)
+  (umask 077 && printf '%s\n' "$DIRHATCH_TOKEN" >"$f") 2>/dev/null && token_file=$f
 }
 
 # body prints the boot script without its settings.
@@ -101,6 +112,7 @@ short() {
   fi
   sum=$(printf '%s\n' "$(cat "$bundle")" | sha)
   [ ${#sum} -eq 64 ] || return 1
+  write_token
   vars "$1" "$2"
   # The hash is checked on the very text that runs, read once.
   printf 's=`cat %s 2>/dev/null` && [ "`printf %s "$s" | { sha256sum || shasum -a 256; } 2>/dev/null | cut -c1-64`" = %s ] && eval "$s"\n' \

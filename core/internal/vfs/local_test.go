@@ -8,7 +8,8 @@ import (
 )
 
 func TestLocalCheckName(t *testing.T) {
-	for _, name := range []string{"a", "a.txt", ".hidden", "..a", "a..b", "...a", "two words", "caf\u00e9", "-rf"} {
+	for _, name := range []string{"a", "a.txt", ".hidden", "..a", "a..b", "...a", "two words", "caf\u00e9", "-rf",
+		"notes.txt~", "file.~1~", "Document~1.doc", "a~b", "~1"} {
 		if err := (Local{}).CheckName(name); err != nil {
 			t.Errorf("%q refused: %v", name, err)
 		}
@@ -19,9 +20,22 @@ func TestLocalCheckName(t *testing.T) {
 		}
 	}
 	// Plain names on macOS and Linux, something else on Windows.
-	for _, name := range []string{`..\a`, `a\b`, `\a`, `C:a`, `C:\a`, "file:stream", "NUL", "nul.txt", "COM1", "a.", "a ", "...", ".. "} {
+	for _, name := range []string{`..\a`, `a\b`, `\a`, `C:a`, `C:\a`, "file:stream", "NUL", "nul.txt", "COM1", "a.", "a ", "...", ".. ",
+		"GIT~1", "git~1", "SSH~1", "PROGRA~1", "DOCUME~1.TXT", "AB12C~12"} {
 		if refused := (Local{}).CheckName(name) != nil; refused != (runtime.GOOS == "windows") {
 			t.Errorf("%q: refused %v", name, refused)
+		}
+	}
+}
+
+func TestShortName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"GIT~1": true, "git~1": true, "PROGRA~1": true, "DOCUME~1.TXT": true, "AB12C~12": true, "A~1.B": true,
+		"Document~1.doc": false, "notes.txt~": false, "file.~1~": false, "GIT~1.html": false, "~1": false,
+		"a~b": false, "GIT~": false, "git": false, ".git": false,
+	} {
+		if got := shortName(name); got != want {
+			t.Errorf("shortName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

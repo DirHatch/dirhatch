@@ -28,7 +28,8 @@ class TerminalWidget;
 // Panel sync: zsh and bash started by the core report their folder and mark
 // their prompt. directoryChanged() follows `cd` in the shell, and
 // followPanel() types `cd` into the shell, but only while it waits at an
-// empty prompt.
+// empty prompt, after a prompt mark with the terminal's token (text that a
+// program prints can look like a prompt mark).
 //
 // Root mode (ADR-0014): the hooks also report who runs the shell, and keep
 // working in shells started by sudo -s, sudo -i, or su. A root shell lends
@@ -41,7 +42,7 @@ class TerminalSession : public QObject
 
 public:
     enum class SyncState {
-        Off,     // no shell, or the shell does not report its folder
+        Off,     // no shell, or one without DirHatch's hooks
         Waiting, // a command is running or the user is typing
         Ready,   // at an empty prompt: the panel can change the folder
     };
@@ -116,7 +117,8 @@ private:
     void onSizeChanged(int rows, int cols);
     void onEvent(const ipc::Event &event);
     void onFinished(const ipc::Response &response);
-    void onPromptReady();
+    void onPromptReady(const QString &options);
+    bool fromHooks(const QString &options) const;
     void finishCommand();
     void sendInput(const QByteArray &data);
     void onDirectoryReported(const QString &host, const QString &path);
@@ -164,6 +166,9 @@ private:
     QString m_directory;
     QString m_integrationScript;
     QString m_sshToken; // what the local shell's hooks send to open a server
+    // In the prompt marks of DirHatch's hooks: marks without it were printed
+    // by a program or a server, and nothing is typed because of them.
+    QString m_token;
 
     struct Shell
     {

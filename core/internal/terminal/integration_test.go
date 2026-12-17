@@ -75,7 +75,7 @@ func TestShellIntegration(t *testing.T) {
 			}
 			s, out, done := run(t, context.Background(), Options{
 				Program: program, Args: args, Dir: dir, Cols: 120, Rows: 30,
-				Env:              append(Environment("test", "t0ken"), "HOME="+home, "HISTFILE="+filepath.Join(home, "history")),
+				Env:              append(Environment("test", "t0ken", "tok3n"), "HOME="+home, "HISTFILE="+filepath.Join(home, "history")),
 				ShellIntegration: true,
 			})
 			if s.IntegrationScript() == "" {
@@ -84,8 +84,10 @@ func TestShellIntegration(t *testing.T) {
 
 			out.waitFor(t, "user-rc-42")
 			out.waitFor(t, osc7(dir))
+			// The marks carry the token: printed text cannot fake them.
 			out.waitFor(t, "\x1b]133;A")
-			out.waitFor(t, "\x1b]133;B\a")
+			out.waitFor(t, "token=tok3n\a")
+			out.waitFor(t, "\x1b]133;B;token=tok3n\a")
 
 			sub := filepath.Join(dir, "sub")
 			if tc.shell == "zsh" {
@@ -146,6 +148,61 @@ func TestUnsupportedShellHasNoIntegration(t *testing.T) {
 	}
 }
 
+// A quoted word reaches the program unchanged in each shell, also when it
+// tries to end the quotes. fish also reads \' inside single quotes, so a
+// word quoted only for sh could run a command there.
+func TestShellQuoteInEachShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shells and fish")
+	}
+	words := []string{"plain", "two words", "it's", `back\slash`, `x\';touch injected;#`, `\\'`, `'\''`,
+		"$(touch injected)", "`touch injected`", "new\nline", "*?[a]{b,c}~#;|&<>!%", ""}
+	found := 0
+	for _, shell := range []string{"sh", "bash", "zsh", "dash", "ksh", "fish"} {
+		program, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		found++
+		if !QuotesKnown(program) {
+			t.Errorf("%s: quotes not known", program)
+		}
+		dir := t.TempDir()
+		for _, word := range words {
+			cmd := exec.Command(program, "-c", "printf '%s' "+ShellQuote(word))
+			cmd.Dir = dir
+			// Not the user's startup files.
+			cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+dir, "ZDOTDIR="+dir)
+			out, err := cmd.Output()
+			if err != nil || string(out) != word {
+				t.Errorf("%s: %q came out as %q (%v)", shell, word, out, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "injected")); err == nil {
+			t.Errorf("%s: a quoted word ran a command", shell)
+		}
+	}
+	if found == 0 {
+		t.Skip("no shell found")
+	}
+	for _, shell := range []string{"/usr/bin/nu", "/bin/tcsh"} {
+		if QuotesKnown(shell) || RemoteCommand(shell, "/srv/x", "", "1.0", "") != "" {
+			t.Errorf("%s: a command for a shell whose quotes are not known", shell)
+		}
+	}
+}
+
+// Without the user's own cache folder, the hooks are not put in a shared
+// one, where another user could have written them first.
+func TestNoHooksWithoutCacheFolder(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("LocalAppData", "")
+	if dir, err := installScripts(); err == nil {
+		t.Fatalf("hooks installed in %s", dir)
+	}
+}
+
 func TestSSHIsHandedToDirHatch(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("zsh and bash only")
@@ -170,7 +227,7 @@ func TestSSHIsHandedToDirHatch(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(fake), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			env := append(Environment("test", "t0ken"), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+			env := append(Environment("test", "t0ken", ""), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
 			s, out, done := run(t, context.Background(), Options{
 				Program: program, Dir: home, Cols: 200, Rows: 30, Env: env, ShellIntegration: true,
 			})
@@ -221,7 +278,7 @@ func TestBashKeepsNonASCIIText(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			env := append(Environment("test", "t0ken"), "HOME="+home, "LC_ALL=C")
+			env := append(Environment("test", "t0ken", ""), "HOME="+home, "LC_ALL=C")
 			s, out, done := run(t, context.Background(), Options{
 				Program: program, Dir: home, Cols: 200, Rows: 30, Env: env, ShellIntegration: true,
 			})

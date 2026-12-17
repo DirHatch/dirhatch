@@ -28,6 +28,8 @@ type TerminalOptions struct {
 	// ~/.cache/dirhatch on the server) and starts the shell with them.
 	Integration bool
 	Version     string
+	// Token goes to the hooks (terminal.Environment).
+	Token string
 }
 
 // Shell is the user's login shell running on the server.
@@ -80,7 +82,7 @@ func (c *Connection) OpenTerminal(ctx context.Context, opts TerminalOptions) (*S
 	// With a pseudo-terminal the server sends errors to standard output.
 	session.Stderr = io.Discard
 
-	if command := terminal.RemoteCommand(program, opts.Dir, scriptsDir, opts.Version); command != "" {
+	if command := terminal.RemoteCommand(program, opts.Dir, scriptsDir, opts.Version, opts.Token); command != "" {
 		err = session.Start(command)
 	} else {
 		err = session.Shell()
@@ -97,11 +99,12 @@ func (c *Connection) OpenTerminal(ctx context.Context, opts TerminalOptions) (*S
 	return s, nil
 }
 
-// loginShell asks the server for the user's shell.
+// loginShell asks the server for the user's login shell, which runs every
+// command DirHatch sends. It returns "" if the server does not say.
 func (c *Connection) loginShell(ctx context.Context) string {
 	session, err := c.client.NewSession()
 	if err != nil {
-		return "/bin/sh"
+		return ""
 	}
 	defer session.Close()
 	done := make(chan []byte, 1)
@@ -117,7 +120,7 @@ func (c *Connection) loginShell(ctx context.Context) string {
 	case <-ctx.Done():
 	case <-time.After(10 * time.Second):
 	}
-	return "/bin/sh"
+	return ""
 }
 
 // installScripts uploads the hook scripts to a folder named after their
@@ -275,10 +278,11 @@ func (c *Connection) forwardAgent(session *ssh.Session) {
 	_ = c.requestAgent(session)
 }
 
-// requestAgent forwards the local agent to session, whatever ForwardAgent
-// says. OpenSSH's sshd accepts this only once per connection (later
-// requests are denied) and then gives every new session SSH_AUTH_SOCK, so
-// it is asked only once.
+// requestAgent forwards the local agent to session. OpenSSH's sshd accepts
+// this only once per connection (later requests are denied) and then gives
+// every new session SSH_AUTH_SOCK, so it is asked only once. Without
+// ForwardAgent, the server's agent connections are refused unless a direct
+// copy runs (allowAgent).
 func (c *Connection) requestAgent(session *ssh.Session) error {
 	c.agentMu.Lock()
 	defer c.agentMu.Unlock()
@@ -315,7 +319,63 @@ func (c *Connection) agentAddress() string {
 
 const agentChannelType = "auth-agent@openssh.com"
 
+// allowAgent lets the server use the local agent for a direct copy, until
+// done is called. With ForwardAgent off, the server's agent connections are
+// refused at other times, and those it opened meanwhile are closed when the
+// last direct copy ends: sshd keeps the agent socket until the connection
+// closes, and root on the server could use it.
+func (c *Connection) allowAgent() (done func()) {
+	c.copyAgentMu.Lock()
+	c.directCopies++
+	c.copyAgentMu.Unlock()
+	return sync.OnceFunc(func() {
+		c.copyAgentMu.Lock()
+		c.directCopies--
+		var open []ssh.Channel
+		if c.directCopies == 0 {
+			for ch := range c.copyAgentChannels {
+				open = append(open, ch)
+			}
+			clear(c.copyAgentChannels)
+		}
+		c.copyAgentMu.Unlock()
+		for _, ch := range open {
+			_ = ch.Close()
+		}
+	})
+}
+
+// addCopyAgentChannel records an agent channel opened during a direct copy.
+// It returns false if no direct copy runs (any more).
+func (c *Connection) addCopyAgentChannel(ch ssh.Channel) bool {
+	c.copyAgentMu.Lock()
+	defer c.copyAgentMu.Unlock()
+	if c.directCopies == 0 {
+		return false
+	}
+	if c.copyAgentChannels == nil {
+		c.copyAgentChannels = map[ssh.Channel]struct{}{}
+	}
+	c.copyAgentChannels[ch] = struct{}{}
+	return true
+}
+
+func (c *Connection) removeCopyAgentChannel(ch ssh.Channel) {
+	c.copyAgentMu.Lock()
+	delete(c.copyAgentChannels, ch)
+	c.copyAgentMu.Unlock()
+}
+
 func (c *Connection) serveAgentChannel(nch ssh.NewChannel) {
+	if !c.Target.ForwardAgent {
+		c.copyAgentMu.Lock()
+		copying := c.directCopies > 0
+		c.copyAgentMu.Unlock()
+		if !copying {
+			_ = nch.Reject(ssh.Prohibited, "agent forwarding is not allowed")
+			return
+		}
+	}
 	conn := dialAgent(c.agentAddress())
 	if conn == nil {
 		nch.Reject(ssh.ConnectionFailed, "no SSH agent")
@@ -327,6 +387,12 @@ func (c *Connection) serveAgentChannel(nch ssh.NewChannel) {
 		return
 	}
 	defer ch.Close()
+	if !c.Target.ForwardAgent {
+		if !c.addCopyAgentChannel(ch) {
+			return
+		}
+		defer c.removeCopyAgentChannel(ch)
+	}
 	go ssh.DiscardRequests(requests)
 	go func() {
 		io.Copy(ch, conn)

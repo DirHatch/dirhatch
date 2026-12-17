@@ -26,6 +26,8 @@ ipc::CopyAnswerRequest::Action toIpc(CopyJob::Action action)
         return A::ACTION_RENAME;
     case CopyJob::Action::Retry:
         return A::ACTION_RETRY;
+    case CopyJob::Action::Continue:
+        return A::ACTION_CONTINUE;
     case CopyJob::Action::Cancel:
         break;
     }

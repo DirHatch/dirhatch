@@ -61,7 +61,7 @@ public:
     };
 
     enum class State { Connecting, Running, Finished, Failed, Cancelled };
-    enum class Action { Skip, Overwrite, OverwriteIfNewer, Rename, Retry, Cancel };
+    enum class Action { Skip, Overwrite, OverwriteIfNewer, Rename, Retry, Cancel, Continue };
 
     using QuestionHandler = std::function<void(CopyJob *job, const ipc::CopyQuestion &question)>;
 

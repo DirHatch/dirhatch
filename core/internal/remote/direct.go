@@ -74,10 +74,21 @@ func (c *Connection) DirectCopy(ctx context.Context, dst *Connection, o DirectOp
 			return result, &transfer.Error{Code: transfer.CodeInvalidName, Err: err}
 		}
 	}
+	// The command runs in the user's login shell there.
+	if !terminal.QuotesKnown(c.loginShell(ctx)) {
+		return result, directError("DirHatch cannot quote names for the login shell on %s. A direct copy needs "+
+			"sh, bash, zsh, ksh, or fish as the login shell there.", from)
+	}
 
 	tool, scpSFTP, err := c.directTool(ctx, dst, o.Tool)
 	if err != nil {
 		return result, err
+	}
+	// The old scp protocol gives the destination to the login shell there.
+	if tool == "scp" && !scpSFTP && !terminal.QuotesKnown(dst.loginShell(ctx)) {
+		return result, directError("scp on %s uses the old protocol, which gives the destination folder to "+
+			"the login shell on %s, and DirHatch cannot quote names for that shell. Install rsync 3.1 or "+
+			"newer on both servers, or OpenSSH 8.7 or newer on %s.", from, to, from)
 	}
 
 	// Where each entry goes, as for any copy.
@@ -417,6 +428,8 @@ func (c *Connection) runDirect(ctx context.Context, command, tool, srcDir string
 		return nil, err
 	}
 	defer session.Close()
+	// The server may use the agent while the copy runs.
+	defer c.allowAgent()()
 	if err := c.requestAgent(session); err != nil {
 		return nil, directError("%s does not allow forwarding the SSH agent: %v", c.Target.Label(), err)
 	}
