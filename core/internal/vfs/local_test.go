@@ -3,6 +3,7 @@
 package vfs
 
 import (
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -20,11 +21,25 @@ func TestLocalCheckName(t *testing.T) {
 		}
 	}
 	// Plain names on macOS and Linux, something else on Windows.
-	for _, name := range []string{`..\a`, `a\b`, `\a`, `C:a`, `C:\a`, "file:stream", "NUL", "nul.txt", "COM1", "a.", "a ", "...", ".. ",
+	for _, name := range []string{`..\a`, `a\b`, `\a`, `C:a`, `C:\a`, "file:stream", "NUL", "COM1", "a.", "a ", "...", ".. ",
 		"GIT~1", "git~1", "SSH~1", "PROGRA~1", "DOCUME~1.TXT", "AB12C~12"} {
 		if refused := (Local{}).CheckName(name) != nil; refused != (runtime.GOOS == "windows") {
 			t.Errorf("%q: refused %v", name, refused)
 		}
+	}
+}
+
+// Windows 11 and Server 2025 no longer read "nul.txt" as the device NUL;
+// older versions do. CheckName follows what this Windows does.
+func TestLocalCheckNameDeviceWithExtension(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		if err := (Local{}).CheckName("nul.txt"); err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		return
+	}
+	if (Local{}).CheckName("nul.txt") == nil && !filepath.IsLocal("nul.txt") {
+		t.Fatal("accepted a name this Windows reads as a device")
 	}
 }
 
