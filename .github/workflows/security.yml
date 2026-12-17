@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GOVULNCHECK_VERSION: "v1.1.4"
+  GOVULNCHECK_VERSION: "v1.11.0"
 
 jobs:
   govulncheck:
