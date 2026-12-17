@@ -68,8 +68,38 @@ set_target_properties(dirhatch PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.dirhatch.DirHatch"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+
+# App icons, from the DirHatch logo kit (app-icon/).
 if(APPLE)
-    set_target_properties(dirhatch PROPERTIES OUTPUT_NAME "DirHatch")
+    set_target_properties(dirhatch PROPERTIES
+        OUTPUT_NAME "DirHatch"
+        MACOSX_BUNDLE_ICON_FILE "dirhatch.icns")
+    set_source_files_properties(icons/dirhatch.icns PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources")
+    target_sources(dirhatch PRIVATE icons/dirhatch.icns)
+    # Builds only change files inside the bundle, and the macOS icon cache
+    # keys on the bundle's own date, so it would keep showing an old icon.
+    add_custom_command(TARGET dirhatch POST_BUILD
+        COMMAND touch "$<TARGET_BUNDLE_DIR:dirhatch>"
+        VERBATIM)
+elseif(WIN32)
+    target_sources(dirhatch PRIVATE icons/dirhatch.rc)
+else()
+    # macOS and Windows take the icon from the bundle / .exe; elsewhere main()
+    # sets it as the window icon from these resources.
+    qt_add_resources(dirhatch "icons"
+        PREFIX "/icons"
+        BASE icons
+        FILES
+            icons/hicolor/16x16/apps/dirhatch.png
+            icons/hicolor/22x22/apps/dirhatch.png
+            icons/hicolor/24x24/apps/dirhatch.png
+            icons/hicolor/32x32/apps/dirhatch.png
+            icons/hicolor/48x48/apps/dirhatch.png
+            icons/hicolor/64x64/apps/dirhatch.png
+            icons/hicolor/128x128/apps/dirhatch.png
+            icons/hicolor/256x256/apps/dirhatch.png
+            icons/hicolor/512x512/apps/dirhatch.png)
 endif()
 
 if(BUILD_TESTING)
