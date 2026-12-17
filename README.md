@@ -1,5 +1,16 @@
 # DirHatch
 
+[![CI](https://github.com/DirHatch/dirhatch/actions/workflows/ci.yml/badge.svg)](https://github.com/DirHatch/dirhatch/actions/workflows/ci.yml)
+[![Security](https://github.com/DirHatch/dirhatch/actions/workflows/security.yml/badge.svg)](https://github.com/DirHatch/dirhatch/actions/workflows/security.yml)
+<!-- Scorecard works only for public repositories. Uncomment after the repository is public:
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DirHatch/dirhatch/badge)](https://scorecard.dev/viewer/?uri=github.com/DirHatch/dirhatch)
+-->
+[![License: MPL 2.0](https://img.shields.io/badge/license-MPL%202.0-blue)](LICENSE)
+![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
+![Qt 6](https://img.shields.io/badge/Qt-6-41CD52?logo=qt&logoColor=white)
+![Go](https://img.shields.io/badge/Go-00ADD8?logo=go&logoColor=white)
+![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)
+
 DirHatch is a fast, native, dual-pane file manager for software developers,
 DevOps engineers, and system administrators. It aims to be a modern
 alternative to Midnight Commander:

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+
+version: "2"
+
+linters:
+  enable:
+    - gosec
+  settings:
+    gosec:
+      excludes:
+        # A file manager opens user-chosen paths and runs ssh, shells, and
+        # user commands by design.
+        - G204
+        - G304
+  exclusions:
+    rules:
+      - path: (_test\.go|core/internal/testsshd/)
+        linters:
+          - errcheck
+          - gosec
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
