@@ -43,6 +43,28 @@ ctest --preset dev
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how the parts fit together.
 
+## Sponsors
+
+DirHatch is free and open source. Sponsors help pay for code signing,
+test servers, CI, and development time. A sponsorship supports the project
+as a whole. It does not buy a specific feature or change the roadmap.
+
+<!-- Enable when the GitHub Sponsors listing is public:
+[Become a sponsor](https://github.com/sponsors/DirHatch)
+-->
+
+### Lead company sponsors
+
+No lead company sponsors yet.
+
+### Company sponsors
+
+No company sponsors yet.
+
+### Supporters
+
+No supporters yet.
+
 ## License
 
 DirHatch is licensed under the [Mozilla Public License 2.0](LICENSE).
