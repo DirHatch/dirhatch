@@ -320,6 +320,8 @@ QString CopyProgressDialog::method(const CopyJob *job)
         return {};
     if (!job->progress().method.isEmpty())
         return job->progress().method;
+    if (job->progress().onServer)
+        return tr("on the server");
     if (spec.direct)
         return tr("direct"); // until the server has picked rsync or scp
     if (!spec.srcDestination.isEmpty() || !spec.dstDestination.isEmpty())
@@ -361,7 +363,12 @@ void CopyProgressDialog::update()
                                     : tr("Copying %1 directly from %2 to %3 with %4"))
                              .arg(what, spec.srcDestination, spec.dstDestination + u':' + spec.dest,
                                   method(m_job)));
-    else if (!spec.srcDestination.isEmpty() && !spec.dstDestination.isEmpty())
+    else if (p.onServer)
+        m_title->setText(
+            (spec.move ? tr("Moving %1 to %2 on the server") : tr("Copying %1 to %2 on the server"))
+                .arg(what, spec.dstDestination + u':' + spec.dest));
+    else if (!spec.srcDestination.isEmpty() && !spec.dstDestination.isEmpty() &&
+             spec.srcDestination != spec.dstDestination)
         m_title->setText(
             (spec.move ? tr("Moving %1 from %2 to %3 through this computer (SFTP)")
                        : tr("Copying %1 from %2 to %3 through this computer (SFTP)"))

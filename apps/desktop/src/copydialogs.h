@@ -51,8 +51,9 @@ public:
 
     // A one-line summary for the status bar, like "Copying 42% (rsync)".
     static QString summary(const CopyJob *job);
-    // How the data travels: "rsync" or "scp" (direct copies), "SFTP" when a
-    // server is involved, or "" for local copies.
+    // How the data travels: "rsync" or "scp" (direct copies), "on the
+    // server" when both sides are on one server and it copies the data
+    // itself, "SFTP" when a server is involved, or "" for local copies.
     static QString method(const CopyJob *job);
 
 private:

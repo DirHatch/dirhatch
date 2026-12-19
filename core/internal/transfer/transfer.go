@@ -53,6 +53,9 @@ type Options struct {
 	Move bool
 	// SameFS: Src and Dst are the same file system, so a move can rename.
 	SameFS bool
+	// Copier, if set, copies the data of files from Src to Dst (both on one
+	// server) there, instead of through this computer.
+	Copier vfs.Copier
 
 	// Ask answers a question; it returns ErrCancelled to stop.
 	Ask func(ctx context.Context, q Question) (Answer, error)
@@ -82,6 +85,9 @@ type Progress struct {
 	Direct bool
 	// Method is that program: "rsync" or "scp".
 	Method string
+	// OnServer: the server copies the data itself (Options.Copier); it does
+	// not pass through this computer.
+	OnServer bool
 }
 
 // QuestionKind tells what a question is about.
@@ -777,15 +783,38 @@ func (j *job) copyFile(src, dst string, info fs.FileInfo) (err error) {
 		}
 	}()
 
+	suffix := make([]byte, 4)
+	rand.Read(suffix)
+	tmp := j.Dst.Join(j.Dst.Dir(dst), "."+j.Dst.Base(dst)+".dirhatch-"+hex.EncodeToString(suffix))
+
+	if j.Copier != nil {
+		j.progress.OnServer = true
+		err := j.Copier.CopyFile(j.ctx, src, tmp, info, j.copied)
+		switch {
+		case errors.Is(err, errors.ErrUnsupported):
+			// The data goes through this computer from now on.
+			j.Copier, j.progress.OnServer = nil, false
+			j.progress.BytesDone, j.result.Bytes = startDone, startBytes
+		case err != nil && j.ctx.Err() != nil:
+			return ErrCancelled
+		case err != nil:
+			return err
+		default:
+			_ = j.Dst.Chtimes(tmp, info.ModTime())
+			if err := j.Dst.Rename(tmp, dst); err != nil {
+				_ = j.Dst.Remove(tmp)
+				return err
+			}
+			return nil
+		}
+	}
+
 	in, err := j.Src.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	suffix := make([]byte, 4)
-	rand.Read(suffix)
-	tmp := j.Dst.Join(j.Dst.Dir(dst), "."+j.Dst.Base(dst)+".dirhatch-"+hex.EncodeToString(suffix))
 	out, err := j.Dst.Create(tmp, info.Mode().Perm()|0o600)
 	if err != nil {
 		return err
@@ -870,6 +899,14 @@ func (c *counter) add(n int) {
 	c.j.progress.BytesDone += int64(n)
 	c.j.result.Bytes += int64(n)
 	c.j.report(false)
+}
+
+// copied counts n bytes that the Copier copied, and holds it while paused.
+func (j *job) copied(n int64) error {
+	j.progress.BytesDone += n
+	j.result.Bytes += n
+	j.report(false)
+	return j.Pause.Wait(j.ctx)
 }
 
 func (j *job) report(force bool) {

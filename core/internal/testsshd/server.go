@@ -36,6 +36,10 @@ type Options struct {
 	KeyboardInteractive string // answer to the single question "Code: "
 	// Root is the folder SFTP starts in (the user's "home").
 	Root string
+	// SFTPServer, if set, is an SFTP server program (such as OpenSSH's
+	// sftp-server) that serves the sftp subsystem instead of the built-in
+	// one, which has no copy-data.
+	SFTPServer string
 	// HostKey, or a new ed25519 key if nil.
 	HostKey ssh.Signer
 }
@@ -45,14 +49,15 @@ type Server struct {
 	Addr    string
 	HostKey ssh.Signer
 
-	listener net.Listener
-	config   *ssh.ServerConfig
-	root     string
-	wg       sync.WaitGroup
-	mu       sync.Mutex
-	conns    map[*ssh.ServerConn]bool
-	sessions map[ssh.Channel]bool
-	closed   atomic.Bool
+	listener   net.Listener
+	config     *ssh.ServerConfig
+	root       string
+	sftpServer string
+	wg         sync.WaitGroup
+	mu         sync.Mutex
+	conns      map[*ssh.ServerConn]bool
+	sessions   map[ssh.Channel]bool
+	closed     atomic.Bool
 
 	// Logins counts successful logins.
 	Logins atomic.Int32
@@ -126,13 +131,14 @@ func Start(opts Options) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		Addr:     listener.Addr().String(),
-		HostKey:  hostKey,
-		listener: listener,
-		config:   config,
-		root:     opts.Root,
-		conns:    make(map[*ssh.ServerConn]bool),
-		sessions: make(map[ssh.Channel]bool),
+		Addr:       listener.Addr().String(),
+		HostKey:    hostKey,
+		listener:   listener,
+		config:     config,
+		root:       opts.Root,
+		sftpServer: opts.SFTPServer,
+		conns:      make(map[*ssh.ServerConn]bool),
+		sessions:   make(map[ssh.Channel]bool),
 	}
 	s.wg.Add(1)
 	go s.accept()
@@ -263,6 +269,10 @@ func (s *Server) session(agent *agentForwarding, nch ssh.NewChannel) {
 		case "subsystem":
 			if len(r.Payload) > 4 && string(r.Payload[4:]) == "sftp" {
 				r.Reply(true, nil)
+				if s.sftpServer != "" {
+					s.runSFTPServer(ch)
+					return
+				}
 				var opts []sftp.ServerOption
 				if s.root != "" {
 					opts = append(opts, sftp.WithServerWorkingDirectory(s.root))
@@ -352,6 +362,19 @@ func (s *Server) shellCommand(command string, env []string) (string, []string, [
 		environment = append(environment, "HOME="+s.root)
 	}
 	return shell, args, environment
+}
+
+// runSFTPServer serves the sftp subsystem with Options.SFTPServer, which
+// starts in the root folder.
+func (s *Server) runSFTPServer(ch ssh.Channel) {
+	var args []string
+	if s.root != "" {
+		args = append(args, "-d", s.root)
+	}
+	cmd := exec.Command(s.sftpServer, args...)
+	cmd.Dir = s.root
+	cmd.Stdin, cmd.Stdout = ch, ch
+	sendExit(ch, cmd.Run())
 }
 
 func (s *Server) run(ch ssh.Channel, command string, env []string) {
