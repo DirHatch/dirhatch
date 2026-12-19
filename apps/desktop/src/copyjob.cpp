@@ -133,8 +133,9 @@ void CopyJob::onEvent(const ipc::Event &event)
 {
     if (event.hasCopyProgress()) {
         const ipc::CopyProgress &p = event.copyProgress();
-        m_progress = Progress{p.scanning(),  p.filesTotal(), p.bytesTotal(), p.filesDone(),
-                              p.bytesDone(), p.current(),    p.direct(),     p.method()};
+        m_progress =
+            Progress{p.scanning(), p.filesTotal(), p.bytesTotal(), p.filesDone(), p.bytesDone(),
+                     p.current(),  p.direct(),     p.method(),     p.onServer()};
         const qint64 now = m_clock.elapsed();
         if (!m_paused)
             m_samples.push_back(Sample{now, m_progress.bytesDone});

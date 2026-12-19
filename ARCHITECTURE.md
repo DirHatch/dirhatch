@@ -202,6 +202,43 @@ A path, `.`, `..`, or the same name is refused.
   (some systems ignore a rename that only changes case) and a copy is
   refused (`same_file`), instead of moving a folder into itself.
 
+### Copies on one server
+
+When both sides of a copy use the same connection (both panels on one
+server), the server copies each file itself: the data does not come to this
+computer and go back (`core/internal/remote/servercopy.go`). Everything
+else works as for any copy (questions, Rename, pausing, the temporary file,
+modes and times); only the file data moves another way (`vfs.Copier`):
+
+- With the SFTP extension `copy-data` (OpenSSH 9.0 and newer), on a second
+  SFTP channel of the connection, so that the panels' requests do not wait
+  behind a long copy. The new file is created with `O_EXCL` and at most its
+  final mode (less the server's umask); if the server gives it more (it
+  ignored the mode), the copy goes through this computer, which writes the
+  file privately. But if setting the mode through the open file changes
+  nothing (a file system with fixed modes, such as NTFS or FAT mounted with
+  `fmask`), every file there has that mode, the finished copy too, so the
+  copy stays on the server. Each request copies up to 32 MiB; the new
+  file's size (FSTAT on its handle) tells how much, because servers also
+  answer OK when the source ended within the request. Progress, pausing,
+  and cancelling happen between requests.
+- Otherwise with `dd` in `sh` on the server. `sh` opens the source and the
+  new file once (`umask 077`, and `set -C`, so it never opens an existing
+  file), and every `dd` (32 MiB) and the final `chmod /dev/fd/3` work
+  through those open files: another user who can change the folder cannot
+  make the copy write to (or change the mode of) another file by swapping
+  the new file for a link. The new file's size, read over SFTP, gives the
+  progress. `sh` must see the first file at the path SFTP uses (not so with
+  Windows servers). If the mode cannot be set through the open file, the
+  copy goes through this computer.
+- If neither works (an SFTP-only account, no `sh`, no free session on the
+  connection), or the channel or shell ends while the connection still
+  works, the copy goes on through this computer.
+- `copy_progress` has `on_server` set once a file is copied this way; the
+  progress window and the status bar button say "on the server".
+- Root panels have only their one SFTP channel, so their copies go through
+  this computer.
+
 ### Direct copies between servers
 
 Normally a copy between two servers passes through this computer: the core
@@ -591,7 +628,7 @@ keeps running in the background while the other location is shown.
 | `core/` | Go core; the program is `core/cmd/dirhatch-core` |
 | `core/internal/localfs/` | Reading folders on the local disk |
 | `core/internal/terminal/` | Running a shell in a pseudo-terminal, and the shell hooks (`shellintegration/`, also for sudo and su) |
-| `core/internal/remote/` | SSH connections, SFTP folders, and root shells' lends |
+| `core/internal/remote/` | SSH connections, SFTP folders, copies on one server, and root shells' lends |
 | `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
 | `core/internal/transfer/` | Copying and moving between any two locations |
 | `core/internal/textfile/` | Reading and saving files for the viewer and editor, with encodings |

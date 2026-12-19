@@ -56,8 +56,9 @@ public:
         qint64 filesDone = 0;
         qint64 bytesDone = 0;
         QString current;
-        bool direct = false; // cannot be paused
-        QString method;      // direct copies: "rsync" or "scp"
+        bool direct = false;   // cannot be paused
+        QString method;        // direct copies: "rsync" or "scp"
+        bool onServer = false; // one server copies the data itself
     };
 
     enum class State { Connecting, Running, Finished, Failed, Cancelled };

@@ -72,6 +72,13 @@ func (s *Server) copyFiles(ctx context.Context, id uint64, req *ipcpb.CopyReques
 				defer done()
 				opts.Dst = tree
 			}
+			// Both sides on one server: it copies the data itself.
+			if opts.SameFS && srcConn != nil {
+				if copier := srcConn.ServerCopier(); copier != nil {
+					defer copier.Close()
+					opts.Copier = copier
+				}
+			}
 			return transfer.Run(ctx, opts)
 		})
 }
@@ -206,6 +213,7 @@ func (s *Server) runJob(ctx context.Context, id uint64, emit func(*ipcpb.Event),
 				Current:    p.Current,
 				Direct:     p.Direct,
 				Method:     p.Method,
+				OnServer:   p.OnServer,
 			}}})
 		},
 	})

@@ -349,6 +349,10 @@ message CopyProgress {
   bool direct = 7;
   // The program a direct copy runs on the source server: "rsync" or "scp".
   string method = 8;
+  // Both sides are on one server, which copies the data itself (SFTP
+  // copy-data, or dd in a shell there): it does not pass through this
+  // computer. Set once the first file is copied that way.
+  bool on_server = 9;
 }
 
 message CopyQuestion {

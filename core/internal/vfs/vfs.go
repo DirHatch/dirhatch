@@ -5,6 +5,7 @@
 package vfs
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -58,4 +59,15 @@ func (e *NameError) Error() string {
 // ReadFrom and WriteTo, which keep many requests in flight.
 type Remote interface {
 	Remote()
+}
+
+// Copier copies files where they are, so that the data does not pass
+// through this computer (on a server, when both sides of a copy are there).
+type Copier interface {
+	// CopyFile makes the new file dst (it fails if dst exists) with the
+	// contents of src and the mode info.Mode().Perm(); info is src's Lstat.
+	// It calls progress with the bytes copied since the last call, and
+	// stops with progress's error. If it fails, dst does not exist.
+	// errors.ErrUnsupported: it cannot copy here; copy the data another way.
+	CopyFile(ctx context.Context, src, dst string, info fs.FileInfo, progress func(n int64) error) error
 }

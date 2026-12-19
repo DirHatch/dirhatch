@@ -494,6 +494,25 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(left->model()->rowCount(), 3, 15s);
 
+        // A copy on one server: the server copies the data itself.
+        writeFile(server + QStringLiteral("/same.txt"), QByteArray(300000, 's'));
+        right->refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
+        QTest::keyClick(right->view(), Qt::Key_End);
+        CopyJob *same =
+            window.copy(false, right->model()->displayPath() + QStringLiteral("/same (2).txt"));
+        QVERIFY(same);
+        bool onServer = false;
+        connect(same, &CopyJob::progressChanged, this,
+                [&onServer, same] { onServer = onServer || same->progress().onServer; });
+        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QVERIFY(onServer);
+        QCOMPARE(readFile(server + QStringLiteral("/same (2).txt")), QByteArray(300000, 's'));
+        QVERIFY(QFile::remove(server + QStringLiteral("/same.txt")) &&
+                QFile::remove(server + QStringLiteral("/same (2).txt")));
+        right->refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
+
         // "Copy directly" is offered only for another server.
         QTest::keyClick(right->view(), Qt::Key_Home);
         QStringList shown;

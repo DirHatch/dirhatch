@@ -2760,7 +2760,11 @@ type CopyProgress struct {
 	// A direct copy (CopyRequest.direct): it cannot be paused.
 	Direct bool `protobuf:"varint,7,opt,name=direct,proto3" json:"direct,omitempty"`
 	// The program a direct copy runs on the source server: "rsync" or "scp".
-	Method        string `protobuf:"bytes,8,opt,name=method,proto3" json:"method,omitempty"`
+	Method string `protobuf:"bytes,8,opt,name=method,proto3" json:"method,omitempty"`
+	// Both sides are on one server, which copies the data itself (SFTP
+	// copy-data, or dd in a shell there): it does not pass through this
+	// computer. Set once the first file is copied that way.
+	OnServer      bool `protobuf:"varint,9,opt,name=on_server,json=onServer,proto3" json:"on_server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2849,6 +2853,13 @@ func (x *CopyProgress) GetMethod() string {
 		return x.Method
 	}
 	return ""
+}
+
+func (x *CopyProgress) GetOnServer() bool {
+	if x != nil {
+		return x.OnServer
+	}
+	return false
 }
 
 type CopyQuestion struct {
@@ -4097,7 +4108,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x11dst_connection_id\x18\x04 \x01(\x04R\x0fdstConnectionId\x12\x12\n" +
 	"\x04dest\x18\x05 \x01(\tR\x04dest\x12\x12\n" +
 	"\x04move\x18\x06 \x01(\bR\x04move\x12\x16\n" +
-	"\x06direct\x18\a \x01(\bR\x06direct\"\xf4\x01\n" +
+	"\x06direct\x18\a \x01(\bR\x06direct\"\x91\x02\n" +
 	"\fCopyProgress\x12\x1a\n" +
 	"\bscanning\x18\x01 \x01(\bR\bscanning\x12\x1f\n" +
 	"\vfiles_total\x18\x02 \x01(\x03R\n" +
@@ -4110,7 +4121,8 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"bytes_done\x18\x05 \x01(\x03R\tbytesDone\x12\x18\n" +
 	"\acurrent\x18\x06 \x01(\tR\acurrent\x12\x16\n" +
 	"\x06direct\x18\a \x01(\bR\x06direct\x12\x16\n" +
-	"\x06method\x18\b \x01(\tR\x06method\"\xc6\x03\n" +
+	"\x06method\x18\b \x01(\tR\x06method\x12\x1b\n" +
+	"\ton_server\x18\t \x01(\bR\bonServer\"\xc6\x03\n" +
 	"\fCopyQuestion\x12\x1f\n" +
 	"\vquestion_id\x18\x01 \x01(\rR\n" +
 	"questionId\x123\n" +
