@@ -24,10 +24,21 @@ int main(int argc, char *argv[])
 #endif
 
     dirhatch::CoreClient core(dirhatch::CoreClient::defaultProgram());
-    dirhatch::MainWindow window(&core);
-    window.resize(1100, 700);
-    window.show();
+    // Windows delete themselves when closed; the File menu opens more.
+    auto *window = new dirhatch::MainWindow(&core);
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window->resize(1100, 700);
+    window->show();
     core.start();
 
-    return app.exec();
+    const int code = app.exec();
+    // Windows closed when the app quits are not deleted yet: the event loop
+    // has ended. Delete them while the core still runs.
+    QList<dirhatch::MainWindow *> windows;
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        if (auto *open = qobject_cast<dirhatch::MainWindow *>(widget))
+            windows.append(open);
+    }
+    qDeleteAll(windows);
+    return code;
 }

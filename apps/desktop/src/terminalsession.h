@@ -70,7 +70,10 @@ public:
     QString integrationScript() const { return m_integrationScript; }
 
     // Types `cd` to path into the shell if it waits at an empty prompt and is
-    // in another folder. Returns true if it did.
+    // in another folder. Returns true if it did. While the shell is still
+    // starting, it changes to path at its first prompt instead (returns
+    // true), and the folder it started in is not reported: it is older than
+    // path.
     bool followPanel(const QString &path);
     // Types the command that loads integrationScript() into the shell.
     void enableSyncInShell();
@@ -126,6 +129,9 @@ private:
     void openShell(const QString &folder, quint64 connection);
     void releaseConnection();
     bool isOwnHost(const QString &host);
+    bool isSameFolder(const QString &a, const QString &b) const;
+    // The folder start() was given (home if empty, on this computer).
+    QString startFolder() const;
     void setAtPrompt(bool atPrompt);
     void onUserReported(uint uid, const QString &name, qint64 pid);
     void onLendOffered(const QString &dir, const QString &token);
@@ -160,6 +166,8 @@ private:
     bool m_runningCommand = false;
     // followPanel() changed the folder; the prompt is about to come back.
     bool m_followPending = false;
+    // followPanel() before the first prompt: the folder to change to there.
+    QString m_followAtPrompt;
     // The shell has shown a prompt since it started.
     bool m_promptSeen = false;
     QByteArray m_queuedCommand;

@@ -1,0 +1,1158 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "workspace.h"
+
+#include "commandline.h"
+#include "connectionmanager.h"
+#include "copydialogs.h"
+#include "coreclient.h"
+#include "directorymodel.h"
+#include "editorview.h"
+#include "filepanel.h"
+#include "keys.h"
+#include "shellquote.h"
+#include "terminalsession.h"
+#include "terminalwidget.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QShortcut>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTableView>
+#include <QThread>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <memory>
+#include <utility>
+
+namespace dirhatch {
+
+Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
+    : QWidget(parent)
+    , m_core(core)
+    , m_connections(new ConnectionManager(core, this))
+    , m_pages(new QStackedWidget(this))
+    , m_statusBar(new QStatusBar(this))
+    , m_start(start)
+    , m_promptHandler(std::make_unique<DialogPromptHandler>(this))
+    , m_left(new FilePanel(core, m_connections, this))
+    , m_right(new FilePanel(core, m_connections, this))
+    , m_terminals(new QStackedWidget(this))
+    , m_terminalArea(new QWidget(this))
+    , m_fullButton(new QToolButton(m_terminalArea))
+    , m_panelsArea(new QSplitter(Qt::Horizontal, this))
+    , m_commandLine(new CommandLine(this))
+    , m_runTimer(new QTimer(this))
+    , m_lastPanel(m_left)
+    , m_coreStatus(new QLabel(this))
+    , m_restartCore(new QPushButton(tr("Restart core"), this))
+    , m_syncStatus(new QLabel(this))
+    , m_enableSync(new QPushButton(tr("Turn on panel sync in this shell"), this))
+    , m_syncWaitTimer(new QTimer(this))
+{
+    m_connections->setPromptHandler(m_promptHandler.get());
+
+    m_panelsArea->setChildrenCollapsible(false);
+    m_panelsArea->addWidget(m_left);
+    m_panelsArea->addWidget(m_right);
+
+    // The button sits over the terminal's top right corner.
+    m_fullButton->setFocusPolicy(Qt::NoFocus);
+    m_fullButton->setAutoRaise(true);
+    connect(m_fullButton, &QToolButton::clicked, this, [this] {
+        m_autoShown = false;
+        setTerminalFull(!m_terminalFull);
+    });
+    auto *terminalLayout = new QGridLayout(m_terminalArea);
+    terminalLayout->setContentsMargins(0, 0, 0, 0);
+    terminalLayout->addWidget(m_terminals, 0, 0);
+    terminalLayout->addWidget(m_fullButton, 0, 0, Qt::AlignTop | Qt::AlignRight);
+    m_fullButton->raise();
+
+    auto *main = new QSplitter(Qt::Vertical, this);
+    main->setChildrenCollapsible(false);
+    main->addWidget(m_panelsArea);
+    main->addWidget(m_terminalArea);
+    m_terminalSession = sessionFor({});
+    m_terminals->setCurrentWidget(m_terminalSession->widget());
+    main->setStretchFactor(0, 3);
+    main->setStretchFactor(1, 2);
+    auto *central = new QWidget(this);
+    auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    centralLayout->addWidget(main, 1);
+    centralLayout->addWidget(m_commandLine);
+    m_pages->addWidget(central);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(m_pages, 1);
+    layout->addWidget(m_statusBar);
+
+    // Panels mode: keys typed in a panel may belong to the command line.
+    m_left->view()->installEventFilter(this);
+    m_right->view()->installEventFilter(this);
+    auto *modeShortcut = new QShortcut(controlKey(Qt::Key_O), this);
+    connect(modeShortcut, &QShortcut::activated, this, &Workspace::toggleMode);
+    m_runTimer->setSingleShot(true);
+    m_runTimer->setInterval(1000);
+    connect(m_runTimer, &QTimer::timeout, this, [this] {
+        if (m_mode == Mode::Panels && m_terminalSession->isCommandRunning()) {
+            setMode(Mode::Terminal);
+            m_autoShown = true;
+            applyLayout();
+        }
+    });
+
+    // Ctrl+` moves between the terminal and the last used panel. On macOS
+    // this is the Control key, not Cmd.
+    auto *toggle = new QShortcut(controlKey(Qt::Key_QuoteLeft), this);
+    connect(toggle, &QShortcut::activated, this, &Workspace::toggleTerminalFocus);
+    // The active panel is the one used last. When it changes (Tab or a
+    // click), the terminal follows it: it shows the shell for the panel's
+    // location and changes to the panel's folder.
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        FilePanel *panel = now == m_left->view()    ? m_left
+                           : now == m_right->view() ? m_right
+                                                    : nullptr;
+        if (!panel || panel == m_lastPanel)
+            return;
+        m_lastPanel = panel;
+        showTerminalFor(panel);
+        if (m_terminalSession->destination() == panel->model()->destination())
+            m_terminalSession->followPanel(panel->model()->path());
+        updatePrompt();
+        emit titleChanged();
+    });
+
+    for (FilePanel *panel : {m_left, m_right}) {
+        connect(panel, &FilePanel::copyRequested, this, &Workspace::startCopy);
+        connect(panel, &FilePanel::copyInPlaceRequested, this, &Workspace::startCopyInPlace);
+        connect(panel, &FilePanel::makeDirRequested, this, &Workspace::startMakeDir);
+        connect(panel, &FilePanel::deleteRequested, this, &Workspace::startDelete);
+        connect(panel, &FilePanel::viewRequested, this, &Workspace::openEditor);
+    }
+    connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
+            qOverload<>(&QWidget::setFocus));
+    connect(m_right, &FilePanel::switchPanelRequested, m_left->view(),
+            qOverload<>(&QWidget::setFocus));
+    if (start.rightActive)
+        m_lastPanel = m_right;
+    giveFocus(m_lastPanel->view());
+
+    // Keep keyboard focus in the panels.
+    m_restartCore->setFocusPolicy(Qt::NoFocus);
+
+    statusBar()->addWidget(m_coreStatus, 1);
+    m_shellUser = new QLabel(this);
+    m_shellUser->setObjectName(QStringLiteral("shellUser"));
+    // The user name comes from text printed in the terminal.
+    m_shellUser->setTextFormat(Qt::PlainText);
+    m_shellUser->hide();
+    statusBar()->addPermanentWidget(m_shellUser);
+    statusBar()->addPermanentWidget(m_syncStatus);
+    statusBar()->addPermanentWidget(m_enableSync);
+    statusBar()->addPermanentWidget(m_restartCore);
+
+    // Panel sync: the active panel follows `cd` in the terminal, and the
+    // terminal follows the active panel while it waits at an empty prompt.
+    m_enableSync->setFocusPolicy(Qt::NoFocus);
+    m_enableSync->setToolTip(
+        tr("Use this after starting another shell in the terminal, for example with sudo -s. "
+           "It types a command that loads the DirHatch hooks into that shell."));
+    connect(m_enableSync, &QPushButton::clicked, this, [this] {
+        m_terminalSession->enableSyncInShell();
+        terminal()->setFocus();
+    });
+    // Commands usually finish quickly: only say sync is waiting after a moment.
+    m_syncWaitTimer->setSingleShot(true);
+    m_syncWaitTimer->setInterval(1500);
+    connect(m_syncWaitTimer, &QTimer::timeout, this, &Workspace::updateSyncStatus);
+    for (FilePanel *panel : {m_left, m_right}) {
+        connect(panel->model(), &DirectoryModel::folderOpened, this, [this, panel] {
+            if (panel == m_serverPanel)
+                m_serverPanel = nullptr;
+            onPanelFolderOpened(panel);
+            updatePrompt();
+            emit titleChanged();
+        });
+        connect(panel->model(), &DirectoryModel::stateChanged, this, [this, panel] {
+            // The panel may be hidden behind the terminal: say why nothing
+            // opened.
+            if (panel == m_serverPanel &&
+                panel->model()->state() == DirectoryModel::State::Failed) {
+                m_serverPanel = nullptr;
+                statusBar()->showMessage(panel->model()->errorString(), 10000);
+            }
+        });
+    }
+    updateSyncStatus();
+
+    connect(m_restartCore, &QPushButton::clicked, m_core, &CoreClient::restart);
+    connect(m_core, &CoreClient::stateChanged, this, &Workspace::updateCoreStatus);
+    connect(m_core, &CoreClient::stateChanged, this, [this](CoreClient::State state) {
+        if (state == CoreClient::State::Ready)
+            onCoreReady();
+    });
+    updateCoreStatus();
+    applyLayout();
+    updatePrompt();
+    // A new tab while the core runs.
+    if (m_core->state() == CoreClient::State::Ready)
+        onCoreReady();
+}
+
+void Workspace::onCoreReady()
+{
+    // The old shells are gone: start them again when shown.
+    m_startedSessions.clear();
+    if (const std::optional<Locations> start = std::exchange(m_start, std::nullopt)) {
+        m_left->model()->openAt(start->leftDestination, start->leftPath);
+        m_right->model()->openAt(start->rightDestination, start->rightPath);
+        // Start the shell in the active panel's folder, which the panel
+        // opens later: then it needs no cd.
+        const bool local =
+            (start->rightActive ? start->rightDestination : start->leftDestination).isEmpty();
+        if (local) {
+            TerminalSession *session = sessionFor({});
+            m_startedSessions.insert(session);
+            session->start(start->rightActive ? start->rightPath : start->leftPath);
+        }
+    } else {
+        // After a restart of the core, what was on screen may be out of date.
+        m_left->model()->reload();
+        m_right->model()->reload();
+    }
+    showTerminalFor(m_lastPanel);
+}
+
+Workspace::Locations Workspace::locations() const
+{
+    if (m_start)
+        return *m_start;
+    return Locations{m_left->model()->destination(), m_left->model()->path(),
+                     m_right->model()->destination(), m_right->model()->path(),
+                     m_lastPanel == m_right};
+}
+
+QString Workspace::title() const
+{
+    const DirectoryModel *model = m_lastPanel->model();
+    const QString path = model->path();
+    if (path.isEmpty())
+        return tr("New Tab");
+    QString name = path.section(u'/', -1, -1, QString::SectionSkipEmpty);
+    if (name.isEmpty())
+        name = model->isLocal() ? QDir::toNativeSeparators(path) : path;
+    // A server: its host, as in host:path.
+    if (!model->isLocal())
+        name = model->destination().section(u'@', -1) + u':' + name;
+    return name;
+}
+
+QString Workspace::description() const
+{
+    QStringList lines;
+    for (const FilePanel *panel : {m_left, m_right}) {
+        const DirectoryModel *model = panel->model();
+        lines.append(model->isLocal() ? QDir::toNativeSeparators(model->path())
+                                      : model->displayPath());
+    }
+    return lines.join(u'\n');
+}
+
+void Workspace::restoreFocus()
+{
+    QWidget *target = m_focusLater ? m_focusLater.data() : focusWidget();
+    m_focusLater = nullptr;
+    if (!target || !target->isVisibleTo(this)) {
+        target = m_editorView               ? m_editorView
+                 : m_mode == Mode::Terminal ? static_cast<QWidget *>(terminal())
+                                            : m_lastPanel->view();
+    }
+    target->setFocus(Qt::OtherFocusReason);
+}
+
+void Workspace::giveFocus(QWidget *widget, Qt::FocusReason reason)
+{
+    // A hidden widget in the active window would still take the keyboard,
+    // from the tab that is shown: wait until this tab is shown.
+    if (!isVisible()) {
+        m_focusLater = widget;
+        return;
+    }
+    m_focusLater = nullptr;
+    widget->setFocus(reason);
+}
+
+TerminalWidget *Workspace::terminal() const
+{
+    return m_terminalSession->widget();
+}
+
+TerminalSession *Workspace::sessionFor(const QString &destination)
+{
+    if (TerminalSession *session = m_sessions.value(destination))
+        return session;
+    auto *widget = new TerminalWidget(m_terminals);
+    m_terminals->addWidget(widget);
+    auto *session = new TerminalSession(m_core, widget, m_connections, destination, this);
+    m_sessions.insert(destination, session);
+
+    connect(widget, &TerminalWidget::focusToggleRequested, this, &Workspace::toggleTerminalFocus);
+    connect(session, &TerminalSession::directoryChanged, this,
+            [this, session](const QString &path) { followTerminal(session, path); });
+    connect(session, &TerminalSession::serverRequested, this,
+            [this, session](const QString &destination) {
+                if (session == m_terminalSession)
+                    openServer(destination);
+            });
+    connect(session, &TerminalSession::shellExited, this,
+            [this, session] { onShellExited(session); });
+    connect(session, &TerminalSession::commandFinished, this, [this, session] {
+        if (session != m_terminalSession)
+            return;
+        m_runTimer->stop();
+        if (m_autoShown)
+            setMode(Mode::Panels);
+    });
+    connect(session, &TerminalSession::userChanged, this, [this, session] {
+        if (session == m_terminalSession)
+            updateSyncStatus();
+    });
+    connect(session, &TerminalSession::lendMessage, this, [this, session](const QString &message) {
+        if (session == m_terminalSession)
+            statusBar()->showMessage(message, 15000);
+    });
+    connect(session, &TerminalSession::syncStateChanged, this, [this, session] {
+        if (session != m_terminalSession)
+            return;
+        if (session->syncState() == TerminalSession::SyncState::Waiting)
+            m_syncWaitTimer->start();
+        else
+            m_syncWaitTimer->stop();
+        updateSyncStatus();
+    });
+    return session;
+}
+
+void Workspace::showTerminalFor(FilePanel *panel)
+{
+    TerminalSession *session = sessionFor(panel->model()->destination());
+    if (session != m_terminalSession) {
+        const bool hadFocus = terminal()->hasFocus();
+        m_terminalSession = session;
+        m_terminals->setCurrentWidget(session->widget());
+        if (hadFocus)
+            session->widget()->setFocus();
+        m_syncWaitTimer->stop();
+        updateSyncStatus();
+    }
+    // Start each shell the first time it is shown; a shell the user exited
+    // is started again with Enter.
+    if (m_core->state() == CoreClient::State::Ready && !session->isRunning() &&
+        !m_startedSessions.contains(session)) {
+        m_startedSessions.insert(session);
+        session->start(panel->model()->path());
+    }
+}
+
+void Workspace::toggleTerminalFocus()
+{
+    if (m_editorView)
+        return;
+    if (m_mode == Mode::Panels) {
+        setMode(Mode::Terminal);
+        return;
+    }
+    m_autoShown = false;
+    if (terminal()->hasFocus()) {
+        // The panels have to be visible to get the focus.
+        if (m_terminalFull)
+            setTerminalFull(false);
+        m_lastPanel->view()->setFocus(Qt::ShortcutFocusReason);
+    } else {
+        applyLayout();
+        terminal()->setFocus(Qt::ShortcutFocusReason);
+    }
+}
+
+void Workspace::toggleMode()
+{
+    if (m_editorView)
+        return;
+    setMode(m_mode == Mode::Panels ? Mode::Terminal : Mode::Panels);
+}
+
+void Workspace::setMode(Mode mode)
+{
+    m_autoShown = false;
+    m_mode = mode;
+    applyLayout();
+    if (mode == Mode::Terminal)
+        giveFocus(terminal(), Qt::ShortcutFocusReason);
+    else
+        giveFocus(m_lastPanel->view(), Qt::ShortcutFocusReason);
+}
+
+void Workspace::setTerminalFull(bool full)
+{
+    m_terminalFull = full;
+    applyLayout();
+}
+
+void Workspace::applyLayout()
+{
+    const bool terminalMode = m_mode == Mode::Terminal;
+    const bool full = isTerminalFull();
+    m_terminalArea->setVisible(terminalMode);
+    m_panelsArea->setVisible(!terminalMode || !full);
+    m_commandLine->setVisible(!terminalMode);
+    m_fullButton->setText(full ? QStringLiteral("⤡") : QStringLiteral("⤢"));
+    m_fullButton->setToolTip(full ? tr("Show the panels above the terminal")
+                                  : tr("Show the terminal in the whole window"));
+}
+
+bool Workspace::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress &&
+        (watched == m_left->view() || watched == m_right->view())) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        // Before the command line: Option+O on macOS types a letter.
+        const bool altO = isAltLetter(key, Qt::Key_O);
+        if (altO || isAltLetter(key, Qt::Key_I)) {
+            openInOtherPanel(watched == m_left->view() ? m_left : m_right, altO);
+            return true;
+        }
+        if (m_mode == Mode::Panels)
+            return handleCommandLineKey(key);
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void Workspace::openInOtherPanel(FilePanel *panel, bool underCursor)
+{
+    FilePanel *other = panel == m_left ? m_right : m_left;
+    DirectoryModel *model = panel->model();
+    QString child;
+    if (underCursor) {
+        const QModelIndex index = panel->view()->currentIndex();
+        if (index.data(DirectoryModel::IsParentRole).toBool())
+            child = QStringLiteral("..");
+        else if (index.data(DirectoryModel::IsDirectoryRole).toBool())
+            child = index.data(DirectoryModel::NameRole).toString();
+    }
+    other->model()->openAt(model->destination(), model->path(), child);
+}
+
+bool Workspace::handleCommandLineKey(QKeyEvent *event)
+{
+    const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+    if (enter && (event->modifiers() & PhysicalControl)) {
+        const QString name = m_lastPanel->currentName();
+        if (!name.isEmpty()) {
+#ifdef Q_OS_WIN
+            const bool posix = !m_lastPanel->model()->destination().isEmpty();
+#else
+            const bool posix = true;
+#endif
+            m_commandLine->insert(shellWord(name, posix) + u' ');
+        }
+        return true;
+    }
+    if (event->matches(QKeySequence::Paste)) {
+        m_commandLine->insert(QGuiApplication::clipboard()->text());
+        return true;
+    }
+    if (m_commandLine->text().isEmpty()) {
+        // Backspace belongs to the command line here: on an empty line it
+        // does nothing, so a stray press does not leave the folder.
+        if (event->key() == Qt::Key_Backspace)
+            return true;
+        return !enter && event->key() != Qt::Key_Escape && m_commandLine->handleKey(event);
+    }
+    if (enter) {
+        runCommandLine();
+        return true;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        m_commandLine->clear();
+        return true;
+    }
+    return m_commandLine->handleKey(event);
+}
+
+void Workspace::runCommandLine()
+{
+    const QString command = m_commandLine->text().trimmed();
+    if (command.isEmpty())
+        return;
+    showTerminalFor(m_lastPanel);
+    TerminalSession *session = m_terminalSession;
+    if (!session->isRunning()) {
+        m_startedSessions.insert(session);
+        session->start(m_lastPanel->model()->path());
+    }
+    switch (session->runCommand(command)) {
+    case TerminalSession::RunResult::Started:
+        m_commandLine->clear();
+        m_runTimer->start();
+        break;
+    case TerminalSession::RunResult::Untracked:
+        // This shell does not say when the command is done: show it.
+        m_commandLine->clear();
+        setMode(Mode::Terminal);
+        break;
+    case TerminalSession::RunResult::Busy:
+        setMode(Mode::Terminal);
+        statusBar()->showMessage(
+            tr("The shell is busy or has typed text. Finish or clear it, then try again."), 8000);
+        break;
+    }
+}
+
+void Workspace::openServer(const QString &destination)
+{
+    m_serverPanel = m_lastPanel;
+    statusBar()->showMessage(tr("Opening %1…").arg(destination), 5000);
+    m_lastPanel->model()->openAt(destination, {});
+}
+
+void Workspace::onShellExited(TerminalSession *session)
+{
+    if (session->destination().isEmpty())
+        return;
+    // A new shell starts the next time the panel goes there.
+    m_startedSessions.remove(session);
+    if (m_lastPanel->model()->destination() == session->destination())
+        m_lastPanel->goToLocalDisk();
+}
+
+void Workspace::startCopy(bool move)
+{
+    const QStringList names = m_lastPanel->selectedNames();
+    if (names.isEmpty())
+        return;
+    FilePanel *other = m_lastPanel == m_left ? m_right : m_left;
+    QString dest = other->model()->isLocal() ? QDir::toNativeSeparators(other->model()->path())
+                                             : other->model()->displayPath();
+    const QString source = m_lastPanel->model()->destination();
+    bool direct = false;
+    const auto canDirect = [this, source](const QString &text) {
+        QString destination;
+        QString path;
+        return !source.isEmpty() && parseTypedLocation(text, &destination, &path) &&
+               !destination.isEmpty() && destination != source;
+    };
+    if (!askCopyDestination(this, move, names, &dest, &direct, canDirect))
+        return;
+    if (!copy(move, dest, direct))
+        QMessageBox::warning(this, move ? tr("Move") : tr("Copy"),
+                             tr("“%1” is not a folder or server location.").arg(dest));
+}
+
+void Workspace::startCopyInPlace(bool move)
+{
+    const QString name = m_lastPanel->currentName();
+    if (name.isEmpty())
+        return;
+    const bool folder =
+        m_lastPanel->view()->currentIndex().data(DirectoryModel::IsDirectoryRole).toBool();
+    QString newName = move     ? name
+                      : folder ? name + QStringLiteral(" (2)")
+                               : suggestedCopyName(name);
+    if (!askNewName(this, move, folder, name, &newName) || newName == name)
+        return;
+    if (!copyInPlace(move, newName))
+        QMessageBox::warning(this, move ? tr("Rename") : tr("Copy"),
+                             tr("“%1” is not a new name in this folder. To copy or move to "
+                                "another folder, use F5 or F6.")
+                                 .arg(newName));
+}
+
+CopyJob *Workspace::copyInPlace(bool move, const QString &newName)
+{
+    FilePanel *panel = m_lastPanel;
+    DirectoryModel *model = panel->model();
+    const QString name = panel->currentName();
+#ifdef Q_OS_WIN
+    const bool badChar = newName.contains(u'/') || (model->isLocal() && newName.contains(u'\\'));
+#else
+    const bool badChar = newName.contains(u'/');
+#endif
+    if (name.isEmpty() || newName.isEmpty() || newName == name || badChar ||
+        newName == QLatin1String(".") || newName == QLatin1String(".."))
+        return nullptr;
+
+    const QString dir = model->path();
+    const QString dest =
+        model->isLocal() ? QDir(dir).filePath(newName)
+                         : dir + (dir.endsWith(u'/') ? QString() : QStringLiteral("/")) + newName;
+    CopyJob *job = startJob(CopyJob::Spec{
+        model->destination(), dir, {name}, model->destination(), dest, move, false, false});
+    // Put the cursor on the new name once it is there.
+    const QString destination = model->destination();
+    connect(job, &CopyJob::finished, panel, [job, panel, destination, dir, newName] {
+        DirectoryModel *m = panel->model();
+        if (job->state() == CopyJob::State::Finished && m->destination() == destination &&
+            m->path() == dir)
+            m->open(dir, {}, newName);
+    });
+    return job;
+}
+
+void Workspace::startMakeDir()
+{
+    bool ok = false;
+    const QString name =
+        QInputDialog::getText(this, tr("New Folder"),
+                              tr("Name (a/b/c creates the folders inside each other):"),
+                              QLineEdit::Normal, {}, &ok)
+            .trimmed();
+    if (ok && !name.isEmpty())
+        makeDir(name);
+}
+
+void Workspace::makeDir(const QString &name)
+{
+    FilePanel *panel = m_lastPanel;
+    DirectoryModel *model = panel->model();
+    QString path = QDir::fromNativeSeparators(name);
+    while (path.endsWith(u'/') && path.size() > 1)
+        path.chop(1);
+    const bool absolute = model->isLocal() ? QDir::isAbsolutePath(path) : path.startsWith(u'/');
+    if (!absolute)
+        path =
+            model->path() + (model->path().endsWith(u'/') ? QString() : QStringLiteral("/")) + path;
+    // The cursor goes to the new folder, or the first one of a/b/c.
+    const QString select = absolute ? QString() : name.section(u'/', 0, 0).section(u'\\', 0, 0);
+
+    ipc::MakeDirRequest makeDir;
+    makeDir.setConnectionId(model->connectionId());
+    makeDir.setPath(model->isLocal() ? QDir::toNativeSeparators(path) : path);
+    ipc::Request request;
+    request.setMakeDir(makeDir);
+    CoreCall *call = m_core->call(request);
+    const QString destination = model->destination();
+    const QString folder = model->path();
+    connect(call, &CoreCall::finished, this,
+            [this, panel, destination, folder, select, name](const ipc::Response &response) {
+                if (response.hasError()) {
+                    const QString code = response.error().code();
+                    const QString text =
+                        code == QLatin1String("exists")
+                            ? tr("“%1” already exists.").arg(name)
+                            : ConnectionManager::errorText(code, response.error().message());
+                    statusBar()->showMessage(text, 10000);
+                    auto *box = new QMessageBox(QMessageBox::Warning, tr("New Folder"), text,
+                                                QMessageBox::Ok, this);
+                    box->setTextFormat(Qt::PlainText);
+                    box->setAttribute(Qt::WA_DeleteOnClose);
+                    box->open();
+                    return;
+                }
+                for (FilePanel *p : {m_left, m_right}) {
+                    if (p->model()->destination() != destination || p->model()->path() != folder)
+                        continue;
+                    if (p == panel && !select.isEmpty())
+                        p->model()->open(folder, {}, select);
+                    else
+                        p->refresh();
+                }
+            });
+}
+
+void Workspace::startDelete(bool permanent)
+{
+    FilePanel *panel = m_lastPanel;
+    const QStringList names = panel->selectedNames();
+    if (names.isEmpty())
+        return;
+    // Root's files do not go to the user's Trash.
+    const bool asRoot = panel->model()->isLend();
+    const bool trash = !permanent && panel->model()->isLocal() && !asRoot;
+    QString what = names.size() == 1 ? QStringLiteral("“%1”").arg(names.first())
+                                     : tr("%n item(s)", nullptr, int(names.size()));
+    if (panel->model()->markedCount() > 0 && panel->model()->markedSize() > 0)
+        what += QStringLiteral(" (%1)").arg(
+            QLocale().formattedDataSize(qint64(panel->model()->markedSize())));
+#ifdef Q_OS_WIN
+    const QString trashName = tr("Recycle Bin");
+#else
+    const QString trashName = tr("Trash");
+#endif
+    QMessageBox box(QMessageBox::Question, tr("Delete"), {}, QMessageBox::NoButton, this);
+    // Names come from the disk or a server: not rich text.
+    box.setTextFormat(Qt::PlainText);
+    QPushButton *yes = nullptr;
+    if (trash) {
+        box.setText(tr("Move %1 to the %2?").arg(what, trashName));
+        yes = box.addButton(tr("Move to %1").arg(trashName), QMessageBox::AcceptRole);
+    } else {
+        box.setText(panel->model()->isLocal()
+                        ? tr("Delete %1 for good?").arg(what)
+                        : tr("Delete %1 on %2 for good?")
+                              .arg(what, panel->model()->displayPath().section(u':', 0, 0)));
+        QString info = panel->model()->isLocal()
+                           ? tr("This cannot be undone.")
+                           : tr("Servers have no trash: this cannot be undone.");
+        if (asRoot)
+            info += u' ' + tr("It runs as root.");
+        box.setInformativeText(info);
+        box.setIcon(QMessageBox::Warning);
+        yes = box.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+    }
+    box.addButton(QMessageBox::Cancel);
+    // Enter deletes, Esc cancels. The native macOS alert never gives Enter
+    // to a destructive button, so this one is Qt's own.
+    box.setOptions(QMessageBox::Option::DontUseNativeDialog);
+    box.setDefaultButton(yes);
+    box.setEscapeButton(QMessageBox::Cancel);
+    yes->setFocus();
+    box.exec();
+    if (box.clickedButton() != yes)
+        return;
+    if (trash)
+        moveToTrash(panel, names);
+    else
+        startJob(CopyJob::Spec{
+            panel->model()->destination(), panel->model()->path(), names, {}, {}, false, true});
+}
+
+void Workspace::moveToTrash(FilePanel *panel, const QStringList &names)
+{
+    // The operating system's own trash (Qt calls the native API), on a
+    // worker thread: a slow disk must not freeze the window.
+    const QString folder = panel->model()->path();
+    auto failures = std::make_shared<QStringList>();
+    QThread *thread = QThread::create([folder, names, failures] {
+        for (const QString &name : names) {
+            QFile file(QDir(folder).filePath(name));
+            if (!file.moveToTrash())
+                failures->append(name + QStringLiteral(": ") + file.errorString());
+        }
+    });
+    m_trashThreads.append(thread);
+    connect(thread, &QThread::finished, this, [this, thread, folder, names, failures] {
+        m_trashThreads.removeOne(thread);
+        thread->deleteLater();
+        for (FilePanel *p : {m_left, m_right}) {
+            if (p->model()->isLocal() && p->model()->path() == folder)
+                p->refresh();
+        }
+        const qsizetype moved = names.size() - failures->size();
+        statusBar()->showMessage(tr("Moved %n item(s) to the Trash", nullptr, int(moved)), 10000);
+        if (!failures->isEmpty()) {
+            auto *box = new QMessageBox(
+                QMessageBox::Warning, tr("Delete"),
+                tr("Some items could not be moved to the Trash. Shift+F8 deletes them for good."),
+                QMessageBox::Ok, this);
+            box->setDetailedText(failures->join(u'\n'));
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        }
+        emit trashFinished();
+    });
+    thread->start();
+}
+
+bool Workspace::parseTypedLocation(const QString &text, QString *destination, QString *path) const
+{
+    if (!FilePanel::parseLocation(text, destination, path))
+        return false;
+    for (FilePanel *panel : {m_left, m_right}) {
+        QString shown;
+        QString unused;
+        if (!panel->model()->isLocal() &&
+            FilePanel::parseLocation(panel->model()->displayPath(), &shown, &unused) &&
+            shown == *destination)
+            *destination = panel->model()->destination();
+    }
+    return true;
+}
+
+CopyJob *Workspace::copy(bool move, const QString &dest, bool direct)
+{
+    FilePanel *source = m_lastPanel;
+    const QStringList names = source->selectedNames();
+    QString destination;
+    QString path;
+    if (names.isEmpty() || !parseTypedLocation(dest, &destination, &path))
+        return nullptr;
+    // A relative local path is relative to the source folder.
+    if (destination.isEmpty() && source->model()->isLocal())
+        path = QDir(source->model()->path()).absoluteFilePath(QDir::fromNativeSeparators(path));
+
+    CopyJob::Spec spec{source->model()->destination(),
+                       source->model()->path(),
+                       names,
+                       destination,
+                       path,
+                       move,
+                       false,
+                       direct};
+    return startJob(spec);
+}
+
+CopyJob *Workspace::startJob(const CopyJob::Spec &spec)
+{
+    auto *job = new CopyJob(m_core, m_connections, spec, this);
+    auto *dialog = new CopyProgressDialog(job, this);
+    auto *button = new QToolButton(this);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setAutoRaise(true);
+    button->setToolTip(tr("Show the progress window"));
+    statusBar()->addPermanentWidget(button);
+    const auto updateButton = [job, button] { button->setText(CopyProgressDialog::summary(job)); };
+    connect(job, &CopyJob::progressChanged, button, updateButton);
+    connect(job, &CopyJob::pausedChanged, button, updateButton);
+    connect(button, &QToolButton::clicked, dialog, [dialog] {
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    });
+    updateButton();
+
+    job->setQuestionHandler([this, dialog](CopyJob *j, const ipc::CopyQuestion &question) {
+        if (m_copyQuestions) {
+            m_copyQuestions(j, question);
+            return;
+        }
+        dialog->show();
+        dialog->raise();
+        askCopyQuestion(dialog, j, question);
+    });
+    connect(job, &CopyJob::finished, this, [this, job, dialog, button] {
+        // Give the keyboard back to the panels if the progress window had it.
+        const bool wasActive = dialog->isActiveWindow();
+        dialog->hide();
+        if (wasActive) {
+            window()->activateWindow();
+            giveFocus(m_lastPanel->view());
+        }
+        dialog->deleteLater();
+        statusBar()->removeWidget(button);
+        button->deleteLater();
+        onCopyFinished(job);
+    });
+    m_jobs.append(job);
+    dialog->show();
+    job->start();
+    return job;
+}
+
+void Workspace::onCopyFinished(CopyJob *job)
+{
+    m_jobs.removeOne(job);
+    const CopyJob::Spec &spec = job->spec();
+    // Show the result in both panels where it changed something.
+    for (FilePanel *panel : {m_left, m_right}) {
+        const QString at = panel->model()->destination();
+        if ((!spec.remove && at == spec.dstDestination) ||
+            ((spec.move || spec.remove) && at == spec.srcDestination))
+            panel->refresh();
+    }
+    const QString verb = spec.move ? tr("Moved") : tr("Copied");
+    const QString title = spec.remove ? tr("Delete") : spec.move ? tr("Move") : tr("Copy");
+    switch (job->state()) {
+    case CopyJob::State::Finished: {
+        QString text = spec.remove ? tr("Deleted %n item(s)", nullptr, int(job->filesDone()))
+                                   : tr("%1 %n file(s)", nullptr, int(job->filesDone())).arg(verb);
+        if (job->skipped() > 0)
+            text += tr(", %n skipped", nullptr, int(job->skipped()));
+        if (job->errors() > 0)
+            text += spec.remove
+                        ? tr(", %n not deleted because of errors", nullptr, int(job->errors()))
+                        : tr(", %n not copied because of errors", nullptr, int(job->errors()));
+        statusBar()->showMessage(text, 10000);
+        break;
+    }
+    case CopyJob::State::Cancelled:
+        statusBar()->showMessage(tr("%1 cancelled").arg(title), 10000);
+        break;
+    case CopyJob::State::Failed: {
+        statusBar()->showMessage(job->errorString(), 10000);
+        if (!m_copyQuestions) {
+            auto *box = new QMessageBox(QMessageBox::Warning, title, job->errorString(),
+                                        QMessageBox::Ok, this);
+            box->setTextFormat(Qt::PlainText);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    job->deleteLater();
+}
+
+void Workspace::updatePrompt()
+{
+    QString location = m_lastPanel->model()->displayPath();
+    const QString home = QDir::homePath();
+    if (m_lastPanel->model()->destination().isEmpty() &&
+        (location == home || location.startsWith(home + u'/')))
+        location = u'~' + location.mid(home.size());
+    m_commandLine->setPrompt(location + QStringLiteral(" $ "));
+}
+
+Workspace::~Workspace()
+{
+    // Shells and panels release their server connections when they go.
+    // Delete them, then the connection manager, while the workspace is whole:
+    // Qt would delete the manager first, as it was created first.
+    disconnect(qApp, nullptr, this, nullptr);
+    for (TerminalSession *session : std::as_const(m_sessions)) {
+        session->disconnect(this);
+        delete session;
+    }
+    m_sessions.clear();
+    m_terminalSession = nullptr;
+    for (QThread *thread : std::as_const(m_trashThreads)) {
+        thread->disconnect(this);
+        thread->wait();
+        delete thread;
+    }
+    // Copies hold server connections too.
+    for (CopyJob *job : std::as_const(m_jobs)) {
+        job->disconnect(this);
+        delete job;
+    }
+    m_jobs.clear();
+    for (FilePanel *panel : {m_left, m_right}) {
+        panel->model()->disconnect(this);
+        panel->disconnect(this);
+        delete panel;
+    }
+    m_left = m_right = m_lastPanel = nullptr;
+    m_connections->setPromptHandler(nullptr);
+    delete m_connections;
+    m_connections = nullptr;
+}
+
+void Workspace::openEditor(bool edit)
+{
+    if (m_editorView)
+        return;
+    FilePanel *panel = m_lastPanel;
+    const QString name = panel->currentName();
+    if (name.isEmpty() ||
+        panel->view()->currentIndex().data(DirectoryModel::IsDirectoryRole).toBool())
+        return;
+    DirectoryModel *model = panel->model();
+    EditorView::File file;
+    file.connectionId = model->connectionId();
+    file.dir = model->path();
+    file.name = name;
+    // "user@host:" or "ssh://user@host:port", as the path bar shows it.
+    file.location = model->displayPath().chopped(model->path().size());
+
+    m_editorView = new EditorView(m_core, m_pages);
+    EditorView *view = m_editorView;
+    const QString destination = model->destination();
+    connect(view, &EditorView::closed, this, &Workspace::closeEditor);
+    connect(view, &EditorView::closeCancelled, this, [this] {
+        if (std::exchange(m_closeAfterEditor, false))
+            emit closeCancelled();
+    });
+    connect(view, &EditorView::failed, this, [this](const QString &message) {
+        closeEditor();
+        statusBar()->showMessage(message, 10000);
+        auto *box =
+            new QMessageBox(QMessageBox::Warning, tr("Open File"), message, QMessageBox::Ok, this);
+        box->setTextFormat(Qt::PlainText);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    });
+    connect(view, &EditorView::saved, this, [this, destination, folder = file.dir] {
+        for (FilePanel *p : {m_left, m_right}) {
+            if (p->model()->destination() == destination && p->model()->path() == folder)
+                p->refresh();
+        }
+    });
+    m_pages->addWidget(view);
+    m_pages->setCurrentWidget(view);
+    view->open(file, edit);
+    view->setFocus(Qt::OtherFocusReason);
+    emit editorChanged();
+}
+
+void Workspace::closeEditor()
+{
+    EditorView *view = m_editorView;
+    if (!view)
+        return;
+    m_editorView = nullptr;
+    m_pages->setCurrentIndex(0);
+    m_pages->removeWidget(view);
+    view->deleteLater();
+    giveFocus(m_lastPanel->view());
+    emit editorChanged();
+    if (m_closeAfterEditor) {
+        m_closeAfterEditor = false;
+        // Not from inside the editor's signal: the owner deletes this.
+        QTimer::singleShot(0, this, &Workspace::readyToClose);
+    }
+}
+
+bool Workspace::prepareClose()
+{
+    if (!m_editorView || !m_editorView->hasUnsavedChanges())
+        return true;
+    // The editor may be asking already.
+    if (!std::exchange(m_closeAfterEditor, true))
+        m_editorView->requestClose();
+    return false;
+}
+
+void Workspace::showConnectDialog()
+{
+    FilePanel *panel = m_lastPanel;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Connect to Server"));
+    auto *server = new QComboBox(&dialog);
+    server->setEditable(true);
+    server->setMinimumContentsLength(30);
+    server->lineEdit()->setPlaceholderText(tr("host, user@host, or user@host:port"));
+    m_connections->listHosts(&dialog, [server](const QStringList &hosts) {
+        const QString typed = server->currentText();
+        server->addItems(hosts);
+        server->setEditText(typed);
+    });
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Connect"));
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("Server:"), server);
+    form->addRow(new QLabel(tr("Hosts from ~/.ssh/config are listed. The panel opens the "
+                               "server's home folder."),
+                            &dialog));
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted || server->currentText().trimmed().isEmpty())
+        return;
+    panel->model()->openAt(server->currentText().trimmed(), {});
+    panel->view()->setFocus();
+}
+
+void Workspace::followTerminal(TerminalSession *session, const QString &path)
+{
+    // Only the terminal shown moves the active panel, and only if both are
+    // in the same place.
+    if (session != m_terminalSession ||
+        m_lastPanel->model()->destination() != session->destination())
+        return;
+    if (QDir::cleanPath(m_lastPanel->model()->path()) == QDir::cleanPath(path))
+        return;
+    m_followingTerminalTo = path;
+    m_lastPanel->model()->open(path);
+}
+
+void Workspace::onPanelFolderOpened(FilePanel *panel)
+{
+    const QString path = panel->model()->path();
+    if (!m_followingTerminalTo.isEmpty()) {
+        const bool fromTerminal = QDir::cleanPath(path) == QDir::cleanPath(m_followingTerminalTo);
+        m_followingTerminalTo.clear();
+        if (fromTerminal)
+            return;
+    }
+    if (panel != m_lastPanel)
+        return;
+    showTerminalFor(panel);
+    if (m_terminalSession->destination() == panel->model()->destination())
+        m_terminalSession->followPanel(path);
+}
+
+void Workspace::updateSyncStatus()
+{
+    bool canEnable = false;
+    switch (m_terminalSession->syncState()) {
+    case TerminalSession::SyncState::Off:
+        m_syncStatus->setText(m_terminalSession->isRunning()
+                                  ? tr("Panel sync: not available for this shell")
+                                  : QString());
+        break;
+    case TerminalSession::SyncState::Ready:
+        m_syncStatus->setText(tr("Panel sync: on"));
+        break;
+    case TerminalSession::SyncState::Waiting:
+        if (m_syncWaitTimer->isActive()) {
+            m_syncStatus->setText(tr("Panel sync: on"));
+        } else {
+            m_syncStatus->setText(tr("Panel sync: waiting for the shell prompt"));
+            canEnable = !m_terminalSession->integrationScript().isEmpty();
+        }
+        break;
+    }
+    m_syncStatus->setVisible(!m_syncStatus->text().isEmpty());
+    m_enableSync->setVisible(canEnable);
+
+    // After sudo -s or su: who runs the terminal's shell now.
+    const bool otherUser = m_terminalSession->isRunning() && m_terminalSession->isOtherUser();
+    QString who = tr("Terminal: %1").arg(m_terminalSession->user());
+    QString why;
+    if (otherUser && !m_terminalSession->hasLend()) {
+        // Only a root shell started with sudo -s, sudo -i, or su (with the
+        // hooks) lends its rights; see ADR-0014.
+        who += u' ' + tr("(panels: %1)").arg(m_terminalSession->baseUser());
+        why = m_terminalSession->isRoot()
+                  ? tr("The panels work as root only after sudo -s, sudo -i, sudo su, or su typed "
+                       "in DirHatch's terminal.")
+                  : tr("The panels work as another user only for root.");
+    }
+    m_shellUser->setText(otherUser ? who : QString());
+    m_shellUser->setToolTip(why);
+    m_shellUser->setStyleSheet(otherUser && m_terminalSession->isRoot()
+                                   ? QStringLiteral("QLabel { background: #c62828; color: white; "
+                                                    "font-weight: bold; padding: 1px 6px; }")
+                                   : QString());
+    m_shellUser->setVisible(otherUser);
+}
+
+void Workspace::updateCoreStatus()
+{
+    bool canRestart = false;
+    switch (m_core->state()) {
+    case CoreClient::State::Stopped:
+        m_coreStatus->setText(tr("Core stopped"));
+        break;
+    case CoreClient::State::Starting:
+        m_coreStatus->setText(tr("Starting core…"));
+        break;
+    case CoreClient::State::Ready:
+        m_coreStatus->setText(tr("Core %1 ready").arg(m_core->coreVersion()));
+        break;
+    case CoreClient::State::Unresponsive:
+        m_coreStatus->setText(tr("The core does not respond."));
+        canRestart = true;
+        break;
+    case CoreClient::State::Failed:
+        m_coreStatus->setText(m_core->errorString());
+        canRestart = true;
+        break;
+    }
+    m_restartCore->setVisible(canRestart);
+}
+
+} // namespace dirhatch

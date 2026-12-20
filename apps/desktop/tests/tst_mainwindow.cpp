@@ -13,25 +13,34 @@
 #include "syntax.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
+#include "workspace.h"
 
 #include <Scintilla.h>
 #include <ScintillaEditBase.h>
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolButton>
 
 using dirhatch::CommandLine;
 using dirhatch::CopyJob;
@@ -41,6 +50,7 @@ using dirhatch::EditorView;
 using dirhatch::FilePanel;
 using dirhatch::MainWindow;
 using dirhatch::TerminalSession;
+using dirhatch::Workspace;
 using namespace std::chrono_literals;
 
 namespace {
@@ -88,6 +98,18 @@ void answer(EditorView *editor, const QString &button)
     QFAIL(qPrintable(QStringLiteral("no button ") + button));
 }
 
+// The open windows other than except.
+QList<MainWindow *> otherWindows(const MainWindow *except)
+{
+    QList<MainWindow *> windows;
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<MainWindow *>(widget);
+        if (window && window != except && window->isVisible())
+            windows.append(window);
+    }
+    return windows;
+}
+
 } // namespace
 
 class TestMainWindow : public QObject
@@ -99,6 +121,7 @@ class TestMainWindow : public QObject
     // local shell is in m_dir and at its prompt.
     void openWindow(MainWindow &window, CoreClient &core)
     {
+        Workspace *tab = window.currentWorkspace();
         window.resize(1000, 700);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
@@ -106,22 +129,40 @@ class TestMainWindow : public QObject
         // Opened before that, the panel would be reloaded where it was.
         QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 15s);
 #ifndef Q_OS_WIN
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
 #endif
-        window.leftPanel()->view()->setFocus();
-        window.leftPanel()->model()->open(m_dir);
-        QTRY_COMPARE_WITH_TIMEOUT(canonical(window.leftPanel()->model()->path()), m_dir, 15s);
+        tab->leftPanel()->view()->setFocus();
+        tab->leftPanel()->model()->open(m_dir);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(tab->leftPanel()->model()->path()), m_dir, 15s);
 #ifndef Q_OS_WIN
-        QTRY_COMPARE_WITH_TIMEOUT(canonical(window.terminalSession()->directory()), m_dir, 15s);
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(tab->terminalSession()->directory()), m_dir, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
 #endif
+    }
+
+    // Answers the question that closing a tab or window shows next, after a
+    // moment: Enter closes, Esc keeps. m_closeQuestion gets its text.
+    void answerClose(bool close, bool dontAsk = false)
+    {
+        m_closeQuestion.clear();
+        QTimer::singleShot(200, this, [this, close, dontAsk] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            // Not the title: message boxes on macOS have none.
+            if (!box || !box->text().startsWith(QLatin1String("Close")))
+                return;
+            m_closeQuestion = box->text() + u' ' + box->informativeText();
+            if (dontAsk)
+                box->checkBox()->setChecked(true);
+            QTest::keyClick(box, close ? Qt::Key_Return : Qt::Key_Escape);
+        });
     }
 
     QTemporaryDir m_root;
     QString m_dir;
     int m_count = 0;
+    QString m_closeQuestion;
 
 private slots:
     void init()
@@ -206,39 +247,40 @@ private slots:
 #endif
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
-        QVERIFY(!window.terminalArea()->isVisible());
-        QVERIFY(window.commandLine()->isVisible());
-        FilePanel *panel = window.leftPanel();
+        QCOMPARE(tab->mode(), Workspace::Mode::Panels);
+        QVERIFY(!tab->terminalArea()->isVisible());
+        QVERIFY(tab->commandLine()->isVisible());
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s); // .. and 6 entries
 
         // Text goes to the command line; arrows still move in the panel.
         QTest::keyClicks(view, QStringLiteral("cd gamx"));
-        QCOMPARE(window.commandLine()->text(), QStringLiteral("cd gamx"));
+        QCOMPARE(tab->commandLine()->text(), QStringLiteral("cd gamx"));
         const int row = view->currentIndex().row();
         QTest::keyClick(view, Qt::Key_Down);
         QCOMPARE(view->currentIndex().row(), row + 1);
         QTest::keyClick(view, Qt::Key_Backspace);
         QTest::keyClick(view, Qt::Key_A);
-        QCOMPARE(window.commandLine()->text(), QStringLiteral("cd gama"));
+        QCOMPARE(tab->commandLine()->text(), QStringLiteral("cd gama"));
         QTest::keyClick(view, Qt::Key_Escape);
-        QVERIFY(window.commandLine()->text().isEmpty());
+        QVERIFY(tab->commandLine()->text().isEmpty());
 
         // Enter runs it in the hidden shell, and the panel follows `cd`.
         QTest::keyClicks(view, QStringLiteral("cd gamma && touch made-here"));
         QTest::keyClick(view, Qt::Key_Return);
-        QVERIFY(window.commandLine()->text().isEmpty());
+        QVERIFY(tab->commandLine()->text().isEmpty());
         QTRY_COMPARE_WITH_TIMEOUT(canonical(panel->model()->path()),
                                   m_dir + QStringLiteral("/gamma"), 15s);
         QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/gamma/made-here")));
-        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
-        QVERIFY(!window.terminalArea()->isVisible());
+        QCOMPARE(tab->mode(), Workspace::Mode::Panels);
+        QVERIFY(!tab->terminalArea()->isVisible());
 
         // With an empty line, Backspace does nothing; Home and Enter work in
         // the panel.
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->syncState(),
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->syncState(),
                                   TerminalSession::SyncState::Ready, 15s);
         QTest::keyClick(view, Qt::Key_Backspace);
         QTest::qWait(200);
@@ -255,12 +297,12 @@ private slots:
         QTest::keyClicks(panel->searchField(), QStringLiteral("two"));
         QTest::keyClick(panel->searchField(), Qt::Key_Return);
         QTest::keyClick(view, Qt::Key_Return, dirhatch::PhysicalControl);
-        QCOMPARE(window.commandLine()->text(), QStringLiteral("ls gamma 'two words' "));
+        QCOMPARE(tab->commandLine()->text(), QStringLiteral("ls gamma 'two words' "));
         QTest::keyClick(view, Qt::Key_Escape);
 
         // A command right after the panel changed the shell's folder waits
         // for that change instead of running in the old folder.
-        TerminalSession *session = window.terminalSession();
+        TerminalSession *session = tab->terminalSession();
         QTRY_COMPARE_WITH_TIMEOUT(session->syncState(), TerminalSession::SyncState::Ready, 15s);
         QVERIFY(session->followPanel(m_dir + QStringLiteral("/alpha")));
         QCOMPARE(session->runCommand(QStringLiteral("touch made-in-alpha")),
@@ -276,54 +318,56 @@ private slots:
 #endif
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        QTableView *view = window.leftPanel()->view();
+        QTableView *view = tab->leftPanel()->view();
         QTest::keyClicks(view, QStringLiteral("sleep 2"));
         QTest::keyClick(view, Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(window.mode(), MainWindow::Mode::Terminal, 5s);
-        QVERIFY(window.isTerminalFull());
-        QVERIFY(window.terminal()->hasFocus());
-        QTRY_COMPARE_WITH_TIMEOUT(window.mode(), MainWindow::Mode::Panels, 10s);
+        QTRY_COMPARE_WITH_TIMEOUT(tab->mode(), Workspace::Mode::Terminal, 5s);
+        QVERIFY(tab->isTerminalFull());
+        QVERIFY(tab->terminal()->hasFocus());
+        QTRY_COMPARE_WITH_TIMEOUT(tab->mode(), Workspace::Mode::Panels, 10s);
         QVERIFY(view->hasFocus());
 
         // A quick command keeps the terminal hidden.
         QTest::keyClicks(view, QStringLiteral("true"));
         QTest::keyClick(view, Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!window.terminalSession()->isCommandRunning(), 5s);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->terminalSession()->isCommandRunning(), 5s);
         QTest::qWait(1200);
-        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+        QCOMPARE(tab->mode(), Workspace::Mode::Panels);
     }
 
     void controlOSwitchesModes()
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        QTableView *view = window.leftPanel()->view();
+        QTableView *view = tab->leftPanel()->view();
 
         QTest::keyClick(view, Qt::Key_O, dirhatch::PhysicalControl);
-        QCOMPARE(window.mode(), MainWindow::Mode::Terminal);
-        QVERIFY(window.terminalArea()->isVisible());
-        QVERIFY(!window.commandLine()->isVisible());
-        QVERIFY(window.isTerminalFull());
-        QVERIFY(!window.leftPanel()->isVisible());
-        QVERIFY(window.terminal()->hasFocus());
+        QCOMPARE(tab->mode(), Workspace::Mode::Terminal);
+        QVERIFY(tab->terminalArea()->isVisible());
+        QVERIFY(!tab->commandLine()->isVisible());
+        QVERIFY(tab->isTerminalFull());
+        QVERIFY(!tab->leftPanel()->isVisible());
+        QVERIFY(tab->terminal()->hasFocus());
 
         // Ctrl+` to the panels shows them above the terminal.
-        QTest::keyClick(window.terminal(), Qt::Key_QuoteLeft, dirhatch::PhysicalControl);
-        QVERIFY(!window.isTerminalFull());
-        QVERIFY(window.leftPanel()->isVisible());
+        QTest::keyClick(tab->terminal(), Qt::Key_QuoteLeft, dirhatch::PhysicalControl);
+        QVERIFY(!tab->isTerminalFull());
+        QVERIFY(tab->leftPanel()->isVisible());
         QVERIFY(view->hasFocus());
         QTest::keyClick(view, Qt::Key_QuoteLeft, dirhatch::PhysicalControl);
-        QVERIFY(window.terminal()->hasFocus());
-        window.setTerminalFull(true);
-        QVERIFY(!window.leftPanel()->isVisible());
+        QVERIFY(tab->terminal()->hasFocus());
+        tab->setTerminalFull(true);
+        QVERIFY(!tab->leftPanel()->isVisible());
 
         // Ctrl+O in the terminal goes back to panels mode.
-        QTest::keyClick(window.terminal(), Qt::Key_O, dirhatch::PhysicalControl);
-        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
-        QVERIFY(!window.terminalArea()->isVisible());
-        QVERIFY(window.leftPanel()->isVisible());
+        QTest::keyClick(tab->terminal(), Qt::Key_O, dirhatch::PhysicalControl);
+        QCOMPARE(tab->mode(), Workspace::Mode::Panels);
+        QVERIFY(!tab->terminalArea()->isVisible());
+        QVERIFY(tab->leftPanel()->isVisible());
         QVERIFY(view->hasFocus());
     }
 
@@ -331,13 +375,14 @@ private slots:
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
 
-        for (const MainWindow::Mode mode : {MainWindow::Mode::Panels, MainWindow::Mode::Terminal}) {
-            window.setMode(mode);
+        for (const Workspace::Mode mode : {Workspace::Mode::Panels, Workspace::Mode::Terminal}) {
+            tab->setMode(mode);
             view->setFocus();
             QTest::keyClick(view, Qt::Key_End);
             QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
@@ -346,14 +391,14 @@ private slots:
         }
 
         // In panels mode, with text on the command line, they edit the line.
-        window.setMode(MainWindow::Mode::Panels);
+        tab->setMode(Workspace::Mode::Panels);
         QTest::keyClick(view, Qt::Key_Down);
         QTest::keyClicks(view, QStringLiteral("ls"));
         QTest::keyClick(view, Qt::Key_Home);
-        QCOMPARE(window.commandLine()->cursorPosition(), 0);
+        QCOMPARE(tab->commandLine()->cursorPosition(), 0);
         QCOMPARE(view->currentIndex().row(), 1);
         QTest::keyClick(view, Qt::Key_End);
-        QCOMPARE(window.commandLine()->cursorPosition(), 2);
+        QCOMPARE(tab->commandLine()->cursorPosition(), 2);
         QCOMPARE(view->currentIndex().row(), 1);
         QTest::keyClick(view, Qt::Key_Escape);
     }
@@ -362,8 +407,9 @@ private slots:
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         DirectoryModel *model = panel->model();
         QTRY_VERIFY_WITH_TIMEOUT(model->rowCount() == 7, 15s);
@@ -381,7 +427,7 @@ private slots:
         QTest::keyClick(view, Qt::Key_Insert);
         QTest::keyClick(view, Qt::Key_Space);
         QCOMPARE(view->currentIndex().row(), 3);
-        QVERIFY(window.commandLine()->text().isEmpty());
+        QVERIFY(tab->commandLine()->text().isEmpty());
         QTest::keyClick(view, Qt::Key_End);
         QTest::keyClick(view, Qt::Key_Up, Qt::ShiftModifier);
         QCOMPARE(view->currentIndex().row(), 5);
@@ -414,14 +460,15 @@ private slots:
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
         const QString target = m_dir + QStringLiteral("/target");
         QVERIFY(QDir().mkpath(target));
         QFile old(target + QStringLiteral("/notes.txt"));
         QVERIFY(old.open(QIODevice::WriteOnly) && old.write("old") == 3);
         old.close();
-        FilePanel *left = window.leftPanel();
-        FilePanel *right = window.rightPanel();
+        FilePanel *left = tab->leftPanel();
+        FilePanel *right = tab->rightPanel();
         right->model()->open(target);
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
         left->refresh();
@@ -445,11 +492,11 @@ private slots:
         QTest::keyClick(view, Qt::Key_F5);
         QCOMPARE(QDir::fromNativeSeparators(suggested), target);
         QVERIFY(!directShown);
-        QVERIFY(window.copyJobs().isEmpty());
+        QVERIFY(tab->copyJobs().isEmpty());
 
         // Copy two marked entries; notes.txt exists there.
         QList<dirhatch::ipc::CopyQuestion> asked;
-        window.setCopyQuestionHandler([&](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
+        tab->setCopyQuestionHandler([&](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
             asked.append(q);
             job->answer(q.questionId(), CopyJob::Action::Overwrite);
         });
@@ -457,11 +504,11 @@ private slots:
         QTest::keyClick(view, Qt::Key_Home);
         QTest::keyClick(view, Qt::Key_Down);
         QTest::keyClick(view, Qt::Key_Insert);
-        CopyJob *job = window.copy(false, QDir::toNativeSeparators(target));
+        CopyJob *job = tab->copy(false, QDir::toNativeSeparators(target));
         QVERIFY(job);
         // Local copies show no method.
         QVERIFY(dirhatch::CopyProgressDialog::method(job).isEmpty());
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QCOMPARE(asked.size(), 1);
         QCOMPARE(QDir::fromNativeSeparators(asked.first().dst()),
                  target + QStringLiteral("/notes.txt"));
@@ -477,8 +524,8 @@ private slots:
         QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
         QTest::keyClicks(left->searchField(), QStringLiteral("gam"));
         QTest::keyClick(left->searchField(), Qt::Key_Return);
-        QVERIFY(window.copy(true, QStringLiteral("target")));
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QVERIFY(tab->copy(true, QStringLiteral("target")));
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QVERIFY(QFileInfo(target + QStringLiteral("/gamma")).isDir());
         QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/gamma")));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 4, 15s);
@@ -488,7 +535,7 @@ private slots:
         QTest::keyClick(view, Qt::Key_S, dirhatch::PhysicalControl);
         QTest::keyClicks(left->searchField(), QStringLiteral("target"));
         QTest::keyClick(left->searchField(), Qt::Key_Return);
-        job = window.copy(false, QStringLiteral("target/inside"));
+        job = tab->copy(false, QStringLiteral("target/inside"));
         QVERIFY(job);
         // The window deletes the job when it is done.
         CopyJob::State state = CopyJob::State::Running;
@@ -506,8 +553,9 @@ private slots:
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
 
@@ -523,7 +571,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("made"), 15s);
 
         // An existing name is reported.
-        window.makeDir(QStringLiteral("made"));
+        tab->makeDir(QStringLiteral("made"));
         QMessageBox *box = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT((box = window.findChild<QMessageBox *>()) && box->isVisible(),
                                  15s);
@@ -562,7 +610,7 @@ private slots:
         answer(true, &asked);
         QTest::keyClick(view, Qt::Key_F8, Qt::ShiftModifier);
         QVERIFY2(asked.contains(QStringLiteral("cannot be undone")), qPrintable(asked));
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(m_dir + QStringLiteral("/made")), 15s);
         QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/notes.txt")));
         QTRY_COMPARE_WITH_TIMEOUT(panel->model()->rowCount(), 6, 15s);
@@ -575,7 +623,7 @@ private slots:
         qputenv("XDG_DATA_HOME", (m_dir + QStringLiteral("/data")).toLocal8Bit());
         QTest::keyClick(view, Qt::Key_Home);
         QTest::keyClick(view, Qt::Key_Down); // alpha
-        QSignalSpy trashed(&window, &MainWindow::trashFinished);
+        QSignalSpy trashed(tab, &Workspace::trashFinished);
         answer(true, &asked);
         QTest::keyClick(view, Qt::Key_F8);
         QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, 15s);
@@ -589,8 +637,9 @@ private slots:
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
         const auto names = [panel] {
@@ -635,23 +684,24 @@ private slots:
         // Only the case of a folder's name: renamed, not moved into itself
         // on a disk that ignores case.
         view->setCurrentIndex(panel->model()->index(names().indexOf(QStringLiteral("alpha")), 0));
-        QVERIFY(window.copyInPlace(true, QStringLiteral("ALPHA")));
+        QVERIFY(tab->copyInPlace(true, QStringLiteral("ALPHA")));
         QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("ALPHA"), 15s);
         QVERIFY(!names().contains(QStringLiteral("alpha")));
         QVERIFY(QDir(m_dir + QStringLiteral("/ALPHA")).isEmpty());
 
         // Not a new name in this folder.
         for (const char *bad : {"", "ALPHA", "..", ".", "a/b"})
-            QVERIFY2(!window.copyInPlace(false, QLatin1String(bad)), bad);
+            QVERIFY2(!tab->copyInPlace(false, QLatin1String(bad)), bad);
     }
 
     void altOAndAltIOpenInTheOtherPanel()
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *left = window.leftPanel();
-        FilePanel *right = window.rightPanel();
+        FilePanel *left = tab->leftPanel();
+        FilePanel *right = tab->rightPanel();
         QTableView *view = left->view();
         QTRY_VERIFY_WITH_TIMEOUT(left->model()->rowCount() == 7, 15s);
         int gamma = -1;
@@ -667,7 +717,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()),
                                   m_dir + QStringLiteral("/gamma"), 15s);
         QVERIFY(view->hasFocus());
-        QVERIFY(window.commandLine()->text().isEmpty());
+        QVERIFY(tab->commandLine()->text().isEmpty());
 
         // Alt+I: this panel's folder.
         QTest::keyClick(view, Qt::Key_I, Qt::AltModifier);
@@ -680,7 +730,7 @@ private slots:
         QApplication::sendEvent(view, &optionO);
         QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()),
                                   m_dir + QStringLiteral("/gamma"), 15s);
-        QVERIFY(window.commandLine()->text().isEmpty());
+        QVERIFY(tab->commandLine()->text().isEmpty());
         QTest::keyClick(view, Qt::Key_I, Qt::AltModifier);
         QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()), m_dir, 15s);
 #endif
@@ -701,8 +751,9 @@ private slots:
     {
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
 
@@ -710,7 +761,7 @@ private slots:
         QLineEdit *search = panel->searchField();
         QVERIFY(search->isVisible());
         QVERIFY(search->hasFocus());
-        QVERIFY(window.commandLine()->text().isEmpty());
+        QVERIFY(tab->commandLine()->text().isEmpty());
 
         // The first name that starts with the text, ignoring case (names
         // sort as .., alpha, bet2, Beta, ...).
@@ -763,8 +814,9 @@ private slots:
                                                                   6));
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         openWindow(window, core);
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 8, 15s);
         const auto select = [&](const QString &name) {
@@ -777,7 +829,7 @@ private slots:
         // F3 views: read-only, over the panels; F3 closes.
         select(QStringLiteral("notes.txt"));
         QTest::keyClick(view, Qt::Key_F3);
-        EditorView *editor = window.editorView();
+        EditorView *editor = tab->editorView();
         QVERIFY(editor);
         QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
         QCOMPARE(editor->text(), original);
@@ -787,12 +839,12 @@ private slots:
         QTest::keyClicks(editor->editor(), QStringLiteral("x"));
         QCOMPARE(editor->text(), original);
         QTest::keyClick(editor->editor(), Qt::Key_F3);
-        QVERIFY(!window.editorView());
+        QVERIFY(!tab->editorView());
         QTRY_VERIFY(view->hasFocus());
 
         // F4 edits; F2 saves and keeps the CRLF line endings.
         QTest::keyClick(view, Qt::Key_F4);
-        editor = window.editorView();
+        editor = tab->editorView();
         QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
         QVERIFY(editor->isEditing());
         editor->editor()->send(SCI_DOCUMENTEND);
@@ -820,18 +872,18 @@ private slots:
         QVERIFY(!window.close());
         answer(editor, QStringLiteral("Cancel"));
         QVERIFY(window.isVisible());
-        QCOMPARE(window.editorView(), editor);
+        QCOMPARE(tab->editorView(), editor);
         QTest::keyClick(editor->editor(), Qt::Key_Escape);
         answer(editor, QStringLiteral("Don't Save"));
-        QTRY_VERIFY_WITH_TIMEOUT(!window.editorView(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
         QCOMPARE(readFile(path), last);
 
         // F4 on a binary file asks first.
         select(QStringLiteral("data.bin"));
         QTest::keyClick(view, Qt::Key_F4);
-        editor = window.editorView();
+        editor = tab->editorView();
         answer(editor, QStringLiteral("Cancel"));
-        QTRY_VERIFY_WITH_TIMEOUT(!window.editorView(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
     }
 
     void terminalFollowsTheActivePanel()
@@ -847,32 +899,274 @@ private slots:
 
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
         window.resize(1000, 700);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         core.start();
-        TerminalSession *session = window.terminalSession();
+        TerminalSession *session = tab->terminalSession();
         QTRY_COMPARE_WITH_TIMEOUT(session->syncState(), TerminalSession::SyncState::Ready, 15s);
-        window.leftPanel()->view()->setFocus();
+        tab->leftPanel()->view()->setFocus();
 
         // A folder opened in the active (left) panel.
-        window.leftPanel()->model()->open(left);
+        tab->leftPanel()->model()->open(left);
         QTRY_COMPARE_WITH_TIMEOUT(canonical(session->directory()), left, 15s);
 
         // The inactive panel does not move the terminal...
-        window.rightPanel()->model()->open(right);
-        QTRY_COMPARE_WITH_TIMEOUT(window.rightPanel()->model()->state(),
+        tab->rightPanel()->model()->open(right);
+        QTRY_COMPARE_WITH_TIMEOUT(tab->rightPanel()->model()->state(),
                                   DirectoryModel::State::Loaded, 15s);
         QCOMPARE(canonical(session->directory()), left);
 
         // ...until it becomes the active one.
         QTRY_COMPARE_WITH_TIMEOUT(session->syncState(), TerminalSession::SyncState::Ready, 15s);
-        window.rightPanel()->view()->setFocus();
+        tab->rightPanel()->view()->setFocus();
         QTRY_COMPARE_WITH_TIMEOUT(canonical(session->directory()), right, 15s);
 
         QTRY_COMPARE_WITH_TIMEOUT(session->syncState(), TerminalSession::SyncState::Ready, 15s);
-        window.leftPanel()->view()->setFocus();
+        tab->leftPanel()->view()->setFocus();
         QTRY_COMPARE_WITH_TIMEOUT(canonical(session->directory()), left, 15s);
+    }
+
+    void newTabsAndWindows()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        openWindow(window, core);
+        QTabBar *bar = window.tabs()->tabBar();
+        const QString home = canonical(QDir::homePath());
+        const QString alpha = m_dir + QStringLiteral("/alpha");
+        QVERIFY(!bar->isVisible());
+
+        // Ctrl+T (Cmd+T on macOS): the home folder in both panels, in a new
+        // tab with its own shells and connections.
+        QTest::keyClick(tab->leftPanel()->view(), Qt::Key_T, Qt::ControlModifier);
+        QCOMPARE(window.workspaceCount(), 2);
+        Workspace *fresh = window.currentWorkspace();
+        QVERIFY(fresh != tab);
+        QVERIFY(bar->isVisible());
+        QTRY_COMPARE(QApplication::focusWidget(), fresh->leftPanel()->view());
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(fresh->leftPanel()->model()->path()), home, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(fresh->rightPanel()->model()->path()), home, 15s);
+        QCOMPARE(bar->tabText(1), fresh->title());
+        QVERIFY(fresh->terminalSession() != tab->terminalSession());
+        QVERIFY(fresh->connections() != tab->connections());
+
+        // A tab that is not shown does not take the keyboard (here: it goes
+        // to terminal mode, as for a long command); it gets it when shown.
+        tab->setMode(Workspace::Mode::Terminal);
+        QCOMPARE(QApplication::focusWidget(), fresh->leftPanel()->view());
+        window.tabs()->setCurrentWidget(tab);
+        QTRY_COMPARE(QApplication::focusWidget(), static_cast<QWidget *>(tab->terminal()));
+        tab->setMode(Workspace::Mode::Panels);
+
+        // Ctrl+Shift+T: the same folders and active panel, in a new tab next
+        // to this one. Its shell starts in the active panel's folder.
+        tab->rightPanel()->model()->open(alpha);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(tab->rightPanel()->model()->path()), alpha, 15s);
+        tab->rightPanel()->view()->setFocus();
+        QTRY_COMPARE(bar->tabText(0), QStringLiteral("alpha"));
+        QTest::keyClick(tab->rightPanel()->view(), Qt::Key_T,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(window.workspaceCount(), 3);
+        QCOMPARE(window.tabs()->currentIndex(), 1);
+        Workspace *copy = window.currentWorkspace();
+        QCOMPARE(copy->activePanel(), copy->rightPanel());
+        QTRY_COMPARE(QApplication::focusWidget(), copy->rightPanel()->view());
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(copy->leftPanel()->model()->path()), m_dir, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(copy->rightPanel()->model()->path()), alpha, 15s);
+#ifndef Q_OS_WIN
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(copy->terminalSession()->directory()), alpha, 15s);
+#endif
+
+        // Ctrl+Shift+N: this window's tabs again, in a new window.
+        QTest::keyClick(copy->rightPanel()->view(), Qt::Key_N,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QList<MainWindow *> others = otherWindows(&window);
+        QCOMPARE(others.size(), 1);
+        QPointer<MainWindow> copied = others.first();
+        QVERIFY(copied->testAttribute(Qt::WA_DeleteOnClose));
+        QCOMPARE(copied->workspaceCount(), 3);
+        QCOMPARE(copied->tabs()->currentIndex(), 1);
+        QCOMPARE(copied->currentWorkspace()->activePanel(),
+                 copied->currentWorkspace()->rightPanel());
+        for (int i = 0; i < 3; ++i) {
+            const Workspace::Locations want = window.workspace(i)->locations();
+            const Workspace *got = copied->workspace(i);
+            QTRY_COMPARE_WITH_TIMEOUT(canonical(got->leftPanel()->model()->path()),
+                                      canonical(want.leftPath), 15s);
+            QTRY_COMPARE_WITH_TIMEOUT(canonical(got->rightPanel()->model()->path()),
+                                      canonical(want.rightPath), 15s);
+        }
+
+        // Ctrl+N (Cmd+N): a new window with the home folder.
+        QVERIFY(QTest::qWaitForWindowActive(copied));
+        QTest::keyClick(copied->currentWorkspace()->rightPanel()->view(), Qt::Key_N,
+                        Qt::ControlModifier);
+        others = otherWindows(&window);
+        others.removeOne(copied);
+        QCOMPARE(others.size(), 1);
+        QPointer<MainWindow> other = others.first();
+        QCOMPARE(other->workspaceCount(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            canonical(other->currentWorkspace()->leftPanel()->model()->path()), home, 15s);
+
+        // close() from code asks nothing; the new windows delete themselves.
+        other->close();
+        copied->close();
+        QTRY_VERIFY(!other && !copied);
+    }
+
+    void closingTabsAndWindowsAsksFirst()
+    {
+        MainWindow::setAsksBeforeClosing(true);
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        openWindow(window, core);
+        QTableView *view = window.newTab()->leftPanel()->view();
+        QTRY_COMPARE(QApplication::focusWidget(), view);
+
+        // Ctrl+W (Cmd+W on macOS) asks; Esc keeps the tab.
+        answerClose(false);
+        QTest::keyClick(view, Qt::Key_W, Qt::ControlModifier);
+        QVERIFY2(m_closeQuestion.startsWith(QLatin1String("Close the tab")),
+                 qPrintable(m_closeQuestion));
+        QCOMPARE(window.workspaceCount(), 2);
+        // Shortcuts need the active window. The offscreen platform does not
+        // activate it again after a dialog, as desktops do.
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+
+        // Enter closes it. After "Don't ask again", tabs close at once.
+        answerClose(true, true);
+        QTest::keyClick(view, Qt::Key_W, Qt::ControlModifier);
+        QVERIFY(!m_closeQuestion.isEmpty());
+        QCOMPARE(window.workspaceCount(), 1);
+        QVERIFY(!MainWindow::asksBeforeClosing());
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        QTRY_COMPARE(QApplication::focusWidget(), tab->leftPanel()->view());
+        window.newTab();
+        answerClose(false);
+        window.closeTab(1);
+        QCOMPARE(window.workspaceCount(), 1);
+        QTest::qWait(300);
+        QVERIFY(m_closeQuestion.isEmpty());
+
+        // The File menu turns the question on again.
+        QAction *ask = nullptr;
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->text() == QLatin1String("Ask Before Closing Tabs and Windows"))
+                ask = action;
+        }
+        QVERIFY(ask);
+        auto *file = qobject_cast<QMenu *>(ask->parent());
+        QVERIFY(file);
+        emit file->aboutToShow();
+        QVERIFY(!ask->isChecked());
+        ask->trigger();
+        QVERIFY(MainWindow::asksBeforeClosing());
+
+        // Ctrl+Shift+W asks about the window, and so does its close button
+        // (a close event from the system).
+        answerClose(false);
+        QTest::keyClick(tab->leftPanel()->view(), Qt::Key_W,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY2(m_closeQuestion.startsWith(QLatin1String("Close this window")),
+                 qPrintable(m_closeQuestion));
+        QVERIFY(window.isVisible());
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        answerClose(false);
+        QCloseEvent fromTitleBar;
+        QSpontaneKeyEvent::setSpontaneous(&fromTitleBar);
+        QApplication::instance()->notify(&window, &fromTitleBar);
+        QVERIFY(!m_closeQuestion.isEmpty());
+        QVERIFY(!fromTitleBar.isAccepted());
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+
+        // Closing the last tab closes the window, after one question.
+        answerClose(true);
+        QTest::keyClick(tab->leftPanel()->view(), Qt::Key_W, Qt::ControlModifier);
+        QVERIFY(m_closeQuestion.startsWith(QLatin1String("Close the tab")));
+        QVERIFY(!window.isVisible());
+        QSettings().remove(QStringLiteral("window/askBeforeClosing"));
+    }
+
+    void closingATabAsksTheEditorFirst()
+    {
+        MainWindow::setAsksBeforeClosing(false);
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *first = window.currentWorkspace();
+        openWindow(window, core);
+        Workspace *tab = window.newTabWithCurrentPanels();
+        FilePanel *panel = tab->leftPanel();
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(panel->model()->path()), m_dir, 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+        QTRY_COMPARE(QApplication::focusWidget(), panel->view());
+        QTest::keyClick(panel->view(), Qt::Key_End);
+        QCOMPARE(currentName(panel), QStringLiteral("notes.txt"));
+        QTest::keyClick(panel->view(), Qt::Key_F4);
+        EditorView *editor = tab->editorView();
+        QVERIFY(editor);
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        QTest::keyClicks(editor->editor(), QStringLiteral("unsaved"));
+
+        // Unsaved changes: the editor asks first, and Cancel keeps the tab.
+        window.closeTab(1);
+        answer(editor, QStringLiteral("Cancel"));
+        QTRY_VERIFY(!editor->findChild<QMessageBox *>());
+        QCOMPARE(window.workspaceCount(), 2);
+        QCOMPARE(tab->editorView(), editor);
+
+        // Don't Save closes the tab; the window stays.
+        window.closeTab(1);
+        answer(editor, QStringLiteral("Don't Save"));
+        QTRY_COMPARE(window.workspaceCount(), 1);
+        QCOMPARE(window.currentWorkspace(), first);
+        QVERIFY(window.isVisible());
+        QVERIFY(readFile(m_dir + QStringLiteral("/notes.txt")).isEmpty());
+        QSettings().remove(QStringLiteral("window/askBeforeClosing"));
+    }
+
+    void tabBarScrollsWithButtonsAtBothEnds()
+    {
+        // The core does not run: the tabs stay empty.
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        window.resize(600, 400);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTabBar *bar = window.tabs()->tabBar();
+        auto *left = bar->findChild<QToolButton *>(QStringLiteral("ScrollLeftButton"));
+        auto *right = bar->findChild<QToolButton *>(QStringLiteral("ScrollRightButton"));
+        QVERIFY(left && right);
+        window.newTab();
+        QVERIFY(bar->isVisible());
+        QVERIFY(!left->isVisible() && !right->isVisible());
+
+        while (window.workspaceCount() < 20)
+            window.newTab();
+        QTRY_VERIFY(left->isVisible() && right->isVisible());
+        // < at the left end, > at the right end, the tabs between them.
+        QCOMPARE(left->x(), 0);
+        QCOMPARE(right->geometry().right(), bar->width() - 1);
+        QRect shown = bar->tabRect(bar->currentIndex());
+        QVERIFY(shown.left() > left->geometry().right());
+        QVERIFY(shown.right() < right->x());
+        // The new tab is the last one: only < scrolls.
+        QVERIFY(left->isEnabled());
+        QVERIFY(!right->isEnabled());
+        for (int i = 0; i < 40 && left->isEnabled(); ++i)
+            left->click();
+        QVERIFY(!left->isEnabled());
+        QVERIFY(right->isEnabled());
+        shown = bar->tabRect(0);
+        QVERIFY(shown.left() > left->geometry().right());
     }
 };
 

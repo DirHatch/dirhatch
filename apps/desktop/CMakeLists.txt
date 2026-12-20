@@ -50,7 +50,9 @@ qt_add_library(dirhatch_desktop STATIC
     src/terminalsession.cpp
     src/terminalsession.h
     src/terminalwidget.cpp
-    src/terminalwidget.h)
+    src/terminalwidget.h
+    src/workspace.cpp
+    src/workspace.h)
 target_include_directories(dirhatch_desktop PUBLIC
     src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
