@@ -1168,6 +1168,134 @@ private slots:
         shown = bar->tabRect(0);
         QVERIFY(shown.left() > left->geometry().right());
     }
+
+    void switchesTabsWithKeys()
+    {
+        // The core does not run: the tabs stay empty.
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        window.resize(800, 500);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        window.newTab();
+        window.newTab();
+        QCOMPARE(window.tabs()->currentIndex(), 2);
+        const auto press = [](Qt::Key key, Qt::KeyboardModifiers modifiers) {
+            QTest::keyClick(QApplication::focusWidget(), key, modifiers);
+        };
+
+        // Cmd+Shift+] and [ (Ctrl+Shift on Windows and Linux) go round.
+        press(Qt::Key_BracketRight, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(window.tabs()->currentIndex(), 0);
+        press(Qt::Key_BracketLeft, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(window.tabs()->currentIndex(), 2);
+        press(Qt::Key_BracketLeft, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(window.tabs()->currentIndex(), 1);
+#ifndef Q_OS_MACOS
+        press(Qt::Key_Tab, Qt::ControlModifier);
+        QCOMPARE(window.tabs()->currentIndex(), 2);
+        press(Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(window.tabs()->currentIndex(), 1);
+#endif
+        QCOMPARE(QApplication::focusWidget(), window.currentWorkspace()->leftPanel()->view());
+    }
+
+    void movesTabsBetweenWindows()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        openWindow(window, core);
+        TerminalSession *session = tab->terminalSession();
+        QAction *moveToNewWindow = nullptr;
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->text() == QLatin1String("&Move Tab to New Window"))
+                moveToNewWindow = action;
+        }
+        QVERIFY(moveToNewWindow);
+        QVERIFY(!moveToNewWindow->isEnabled());
+        Workspace *home = window.newTab();
+        QVERIFY(moveToNewWindow->isEnabled());
+
+        // Move Tab to New Window: the same tab, with its folders and shell.
+        window.tabs()->setCurrentWidget(tab);
+        moveToNewWindow->trigger();
+        QList<MainWindow *> others = otherWindows(&window);
+        QCOMPARE(others.size(), 1);
+        QPointer<MainWindow> other = others.first();
+        QVERIFY(other->testAttribute(Qt::WA_DeleteOnClose));
+        QCOMPARE(other->currentWorkspace(), tab);
+        QCOMPARE(window.workspaceCount(), 1);
+        QCOMPARE(window.currentWorkspace(), home);
+        QVERIFY(!moveToNewWindow->isEnabled());
+        QCOMPARE(tab->terminalSession(), session);
+        QVERIFY(session->isRunning());
+        QCOMPARE(canonical(tab->leftPanel()->model()->path()), m_dir);
+        QCOMPARE(other->tabs()->tabText(0), QFileInfo(m_dir).fileName());
+
+        // Side by side on the offscreen screen (800x600).
+        window.setGeometry(10, 40, 360, 300);
+        other->setGeometry(420, 40, 360, 300);
+        Workspace *third = other->newTab();
+        QTabBar *bar = other->tabs()->tabBar();
+        QVERIFY(bar->isVisible());
+        const auto drag = [](QTabBar *from, int index, const QPoint &to, bool cancel = false) {
+            QTest::mousePress(from, Qt::LeftButton, {}, from->tabRect(index).center());
+            QTest::mouseMove(from, from->mapFromGlobal(to));
+            if (cancel)
+                QTest::keyClick(from, Qt::Key_Escape);
+            QTest::mouseRelease(from, Qt::LeftButton, {}, from->mapFromGlobal(to));
+        };
+
+        // Dragged out of the tab bar onto another window: it moves there.
+        drag(bar, 0, window.mapToGlobal(window.rect().center()));
+        QCOMPARE(window.workspaceCount(), 2);
+        QCOMPARE(window.currentWorkspace(), tab);
+        QCOMPARE(other->workspaceCount(), 1);
+        QCOMPARE(other->currentWorkspace(), third);
+        QCOMPARE(tab->terminalSession(), session);
+
+        // Esc cancels the drag.
+        bar = window.tabs()->tabBar();
+        drag(bar, 1, QPoint(200, 500), true);
+        QCOMPARE(window.workspaceCount(), 2);
+        QVERIFY(otherWindows(&window).contains(other));
+        QCOMPARE(otherWindows(&window).size(), 1);
+
+        // During a drag shortcuts do nothing, and a window that takes the
+        // focus (as a dialog does) cancels the drag.
+        MainWindow::setAsksBeforeClosing(true);
+        answerClose(false);
+        QTest::mousePress(bar, Qt::LeftButton, {}, bar->tabRect(1).center());
+        QTest::mouseMove(bar, bar->mapFromGlobal(QPoint(200, 500)));
+        QTest::keyClick(bar, Qt::Key_W, Qt::ControlModifier);
+        QTest::qWait(300);
+        QVERIFY2(m_closeQuestion.isEmpty(), qPrintable(m_closeQuestion));
+        other->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(other));
+        QTest::mouseRelease(bar, Qt::LeftButton, {}, bar->mapFromGlobal(QPoint(200, 500)));
+        QCOMPARE(window.workspaceCount(), 2);
+        QCOMPARE(otherWindows(&window).size(), 1);
+        QSettings().remove(QStringLiteral("window/askBeforeClosing"));
+
+        // Outside all windows: a new window there.
+        drag(bar, 1, QPoint(200, 500));
+        QCOMPARE(window.workspaceCount(), 1);
+        others = otherWindows(&window);
+        others.removeOne(other);
+        QCOMPARE(others.size(), 1);
+        QPointer<MainWindow> dropped = others.first();
+        QCOMPARE(dropped->currentWorkspace(), tab);
+        QVERIFY(dropped->frameGeometry().contains(QPoint(200, 500)));
+
+        // The last tab of a window moves out: the window closes.
+        dropped->moveTab(tab, other, 0);
+        QCOMPARE(other->workspaceCount(), 2);
+        QCOMPARE(other->workspace(0), tab);
+        QTRY_VERIFY(!dropped);
+        other->close();
+        QTRY_VERIFY(!other);
+    }
 };
 
 QTEST_MAIN(TestMainWindow)

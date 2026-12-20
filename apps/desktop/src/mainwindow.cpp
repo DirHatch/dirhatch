@@ -10,9 +10,11 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QFontMetrics>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QPointer>
+#include <QMouseEvent>
 #include <QProxyStyle>
 #include <QPushButton>
 #include <QSettings>
@@ -22,6 +24,8 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
+
+#include <utility>
 
 namespace dirhatch {
 
@@ -69,6 +73,26 @@ MainWindow::MainWindow(CoreClient *core, const QList<Workspace::Locations> &tabs
     : m_core(core)
     , m_tabs(new QTabWidget(this))
 {
+    setUp();
+    for (const Workspace::Locations &start : tabs)
+        addWorkspace(start, -1);
+    if (tabs.isEmpty())
+        addWorkspace({}, -1);
+    m_tabs->setCurrentIndex(qBound(0, current, m_tabs->count() - 1));
+    onCurrentChanged();
+}
+
+MainWindow::MainWindow(CoreClient *core, Workspace *tab)
+    : m_core(core)
+    , m_tabs(new QTabWidget(this))
+{
+    setUp();
+    insertWorkspace(tab, -1);
+    onCurrentChanged();
+}
+
+void MainWindow::setUp()
+{
     setWindowTitle(tr("DirHatch"));
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
@@ -85,22 +109,24 @@ MainWindow::MainWindow(CoreClient *core, const QList<Workspace::Locations> &tabs
     auto *style = new TabBarStyle(QStyleFactory::create(QApplication::style()->name()));
     style->setParent(this);
     bar->setStyle(style);
+    bar->installEventFilter(this);
     setCentralWidget(m_tabs);
     createMenus();
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
     connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::onCurrentChanged);
-    for (const Workspace::Locations &start : tabs)
-        addWorkspace(start, -1);
-    if (tabs.isEmpty())
-        addWorkspace({}, -1);
-    m_tabs->setCurrentIndex(qBound(0, current, m_tabs->count() - 1));
-    onCurrentChanged();
+    // A dialog that opens, or another app, ends dragging a tab out: the
+    // mouse release would not reach the tab bar.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *focus) {
+        if (m_dragOut && focus != windowHandle())
+            finishTabDrag({}, true);
+    });
 }
 
 MainWindow::~MainWindow()
 {
     // The tabs are deleted after this part of the window: no more signals.
+    disconnect(qApp, nullptr, this, nullptr);
     m_tabs->disconnect(this);
     for (int i = 0; i < m_tabs->count(); ++i)
         workspace(i)->disconnect(this);
@@ -136,6 +162,28 @@ void MainWindow::createMenus()
     QAction *copyTab = file->addAction(tr("New Tab with Current Panels"));
     copyTab->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_T);
     connect(copyTab, &QAction::triggered, this, &MainWindow::newTabWithCurrentPanels);
+    file->addSeparator();
+
+    // Cmd+Shift+[ and ] on macOS, as in other apps. One sequence for each
+    // key: if two sequences of an action matched the same keys, Qt would
+    // find them ambiguous and do nothing.
+    QAction *previous = file->addAction(tr("Show &Previous Tab"));
+    QAction *next = file->addAction(tr("Show Ne&xt Tab"));
+    QList<QKeySequence> previousKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketLeft)};
+    QList<QKeySequence> nextKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketRight)};
+#ifndef Q_OS_MACOS
+    // Not Ctrl+Shift+Backtab: on Windows, Shift+Tab does not give that.
+    previousKeys.append(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
+    nextKeys.append(QKeySequence(Qt::CTRL | Qt::Key_Tab));
+#endif
+    previous->setShortcuts(previousKeys);
+    next->setShortcuts(nextKeys);
+    connect(previous, &QAction::triggered, this, &MainWindow::showPreviousTab);
+    connect(next, &QAction::triggered, this, &MainWindow::showNextTab);
+    QAction *moveToNewWindow = file->addAction(tr("&Move Tab to New Window"));
+    connect(moveToNewWindow, &QAction::triggered, this,
+            [this] { moveTabToNewWindow(currentWorkspace()); });
+    m_tabActions = {previous, next, moveToNewWindow};
     file->addSeparator();
 
     QAction *connectAction = file->addAction(tr("&Connect to Server…"));
@@ -185,6 +233,12 @@ void MainWindow::createMenus()
 Workspace *MainWindow::addWorkspace(const Workspace::Locations &start, int index)
 {
     auto *workspace = new Workspace(m_core, start);
+    insertWorkspace(workspace, index);
+    return workspace;
+}
+
+void MainWindow::insertWorkspace(Workspace *workspace, int index)
+{
     connect(workspace, &Workspace::titleChanged, this, [this, workspace] { updateTab(workspace); });
     connect(workspace, &Workspace::editorChanged, this, [this, workspace] {
         if (workspace == currentWorkspace())
@@ -199,7 +253,14 @@ Workspace *MainWindow::addWorkspace(const Workspace::Locations &start, int index
     connect(workspace, &Workspace::closeCancelled, this, [this] { m_closing = false; });
     m_tabs->insertTab(index, workspace, QString());
     updateTab(workspace);
-    return workspace;
+    updateActions();
+}
+
+void MainWindow::takeWorkspace(Workspace *workspace)
+{
+    workspace->disconnect(this);
+    m_tabs->removeTab(m_tabs->indexOf(workspace));
+    updateActions();
 }
 
 void MainWindow::removeWorkspace(Workspace *workspace)
@@ -208,8 +269,7 @@ void MainWindow::removeWorkspace(Workspace *workspace)
         close();
         return;
     }
-    workspace->disconnect(this);
-    m_tabs->removeTab(m_tabs->indexOf(workspace));
+    takeWorkspace(workspace);
     workspace->deleteLater();
 }
 
@@ -243,7 +303,11 @@ MainWindow *MainWindow::newWindowWithCurrentTabs()
 
 MainWindow *MainWindow::openWindow(const QList<Workspace::Locations> &tabs, int current)
 {
-    auto *window = new MainWindow(m_core, tabs, current);
+    return showNewWindow(new MainWindow(m_core, tabs, current));
+}
+
+MainWindow *MainWindow::showNewWindow(MainWindow *window)
+{
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->resize(size());
     window->move(pos() + QPoint(30, 30));
@@ -272,6 +336,171 @@ void MainWindow::closeWindow()
 {
     if (confirmClose(nullptr))
         close();
+}
+
+void MainWindow::showPreviousTab()
+{
+    showTab(-1);
+}
+
+void MainWindow::showNextTab()
+{
+    showTab(1);
+}
+
+void MainWindow::showTab(int step)
+{
+    const int count = m_tabs->count();
+    if (count > 1)
+        m_tabs->setCurrentIndex((m_tabs->currentIndex() + step + count) % count);
+}
+
+MainWindow *MainWindow::moveTabToNewWindow(Workspace *tab)
+{
+    if (m_tabs->count() < 2 || m_tabs->indexOf(tab) < 0)
+        return nullptr;
+    takeWorkspace(tab);
+    return showNewWindow(new MainWindow(m_core, tab));
+}
+
+void MainWindow::moveTab(Workspace *tab, MainWindow *target, int index)
+{
+    if (!target || target == this || m_tabs->indexOf(tab) < 0)
+        return;
+    takeWorkspace(tab);
+    target->insertWorkspace(tab, index);
+    target->m_tabs->setCurrentWidget(tab);
+    target->raise();
+    target->activateWindow();
+    if (m_tabs->count() == 0)
+        close();
+}
+
+void MainWindow::dropTab(Workspace *tab, const QPoint &globalPos)
+{
+    QWidget *under = QApplication::topLevelAt(globalPos);
+    if (!under) {
+        // Outside the app's windows: the new window's tab bar is there.
+        if (MainWindow *window = moveTabToNewWindow(tab))
+            window->move(globalPos - QPoint(window->width() / 4, 10));
+        return;
+    }
+    auto *target = qobject_cast<MainWindow *>(under);
+    if (!target || target == this)
+        return;
+    QTabBar *bar = target->m_tabs->tabBar();
+    const QPoint at = bar->mapFromGlobal(globalPos);
+    int index = bar->isVisible() && bar->rect().contains(at) ? bar->tabAt(at) : -1;
+    if (index >= 0 && at.x() > bar->tabRect(index).center().x())
+        ++index;
+    moveTab(tab, target, index);
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_tabs->tabBar() && !m_endingBarDrag) {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseMove:
+        case QEvent::MouseButtonRelease:
+            if (dragTab(static_cast<QMouseEvent *>(event)))
+                return true;
+            break;
+        case QEvent::ShortcutOverride:
+            // No shortcuts while a tab is dragged out: their dialogs would
+            // keep the mouse release from the tab bar.
+            if (m_dragOut) {
+                event->accept();
+                return true;
+            }
+            break;
+        case QEvent::KeyPress:
+            // The tab bar has the keyboard while a tab is dragged out.
+            if (m_dragOut) {
+                if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape)
+                    finishTabDrag({}, true);
+                return true;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+bool MainWindow::dragTab(QMouseEvent *event)
+{
+    QTabBar *bar = m_tabs->tabBar();
+    const QPoint pos = event->position().toPoint();
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+        if (m_dragOut)
+            finishTabDrag({}, true);
+        m_draggedTab = event->button() == Qt::LeftButton ? workspace(bar->tabAt(pos)) : nullptr;
+        return false;
+    case QEvent::MouseMove:
+        if (!(event->buttons() & Qt::LeftButton)) {
+            // The release went elsewhere.
+            if (m_dragOut)
+                finishTabDrag({}, true);
+            return false;
+        }
+        if (!m_draggedTab)
+            return false;
+        if (!m_dragOut) {
+            // The tab leaves the bar once the mouse is a bar's height away.
+            const int margin = bar->height();
+            if (bar->rect().adjusted(-margin, -margin, margin, margin).contains(pos))
+                return false;
+            m_dragOut = true;
+            // QTabBar stops moving the tab within the bar.
+            QMouseEvent release(QEvent::MouseButtonRelease, event->position(),
+                                event->globalPosition(), Qt::LeftButton, Qt::NoButton,
+                                event->modifiers());
+            m_endingBarDrag = true;
+            QCoreApplication::sendEvent(bar, &release);
+            m_endingBarDrag = false;
+            m_dragPreview = std::make_unique<QLabel>();
+            m_dragPreview->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
+            m_dragPreview->setAttribute(Qt::WA_TransparentForMouseEvents);
+            m_dragPreview->setAttribute(Qt::WA_ShowWithoutActivating);
+            m_dragPreview->setTextFormat(Qt::PlainText);
+            m_dragPreview->setText(m_draggedTab->title());
+            m_dragPreview->setFrameShape(QFrame::StyledPanel);
+            m_dragPreview->setAutoFillBackground(true);
+            m_dragPreview->setMargin(6);
+            m_dragPreview->setWindowOpacity(0.9);
+            m_dragPreview->adjustSize();
+            m_dragPreview->show();
+            // For Esc.
+            bar->grabKeyboard();
+        }
+        m_dragPreview->move(event->globalPosition().toPoint() -
+                            QPoint(m_dragPreview->width() / 2, m_dragPreview->height() / 2));
+        return true;
+    case QEvent::MouseButtonRelease:
+        if (!m_dragOut) {
+            m_draggedTab = nullptr;
+            return false;
+        }
+        if (event->button() == Qt::LeftButton)
+            finishTabDrag(event->globalPosition().toPoint(), false);
+        return true;
+    default:
+        return false;
+    }
+}
+
+void MainWindow::finishTabDrag(const QPoint &globalPos, bool cancelled)
+{
+    const QPointer<Workspace> tab = std::exchange(m_draggedTab, nullptr);
+    m_dragOut = false;
+    // Before dropping: the preview is a window under the mouse too.
+    m_dragPreview.reset();
+    m_tabs->tabBar()->releaseKeyboard();
+    if (!cancelled && tab)
+        dropTab(tab, globalPos);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -373,6 +602,8 @@ void MainWindow::updateActions()
     const bool editing = workspace && workspace->editorView();
     for (QAction *action : std::as_const(m_panelActions))
         action->setEnabled(!editing);
+    for (QAction *action : std::as_const(m_tabActions))
+        action->setEnabled(m_tabs->count() > 1);
 }
 
 } // namespace dirhatch

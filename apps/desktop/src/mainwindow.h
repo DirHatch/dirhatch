@@ -6,9 +6,14 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
+
+#include <memory>
 
 class QAction;
 class QCloseEvent;
+class QLabel;
+class QMouseEvent;
 class QTabWidget;
 
 namespace dirhatch {
@@ -24,10 +29,17 @@ class CoreClient;
 // the home folder in both panels. New Window with Current Tabs
 // (Ctrl+Shift+N) opens this window's tabs again in a new window, and New
 // Tab with Current Panels (Ctrl+Shift+T) this tab's folders in a new tab,
-// on servers too. Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask
-// first, unless the user chose "Don't ask again"; the menu item Ask Before
-// Closing Tabs and Windows turns the question on again. Closing the last
-// tab closes the window.
+// on servers too. Show Previous Tab and Show Next Tab: Cmd+Shift+[ and
+// Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab
+// elsewhere. Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask first,
+// unless the user chose "Don't ask again"; the menu item Ask Before Closing
+// Tabs and Windows turns the question on again. Closing the last tab closes
+// the window.
+//
+// A tab moves to another window with everything in it (shells,
+// connections, copies, the editor): drag it out of the tab bar onto
+// another window, or outside all windows for a new one (Esc cancels), or
+// use Move Tab to New Window.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -52,6 +64,18 @@ public:
     // These ask first (see asksBeforeClosing()).
     void closeTab(int index);
     void closeWindow();
+    // They go round: after the last tab comes the first.
+    void showPreviousTab();
+    void showNextTab();
+    // Returns nullptr if tab is the only one here.
+    MainWindow *moveTabToNewWindow(Workspace *tab);
+    // Moves tab to target at index (-1: at the end) and shows it there. A
+    // window without tabs closes.
+    void moveTab(Workspace *tab, MainWindow *target, int index = -1);
+    // Where a tab dragged out of the tab bar lands: another window (at the
+    // tab under globalPos, if over its tab bar), or a new window outside
+    // all windows.
+    void dropTab(Workspace *tab, const QPoint &globalPos);
 
     // Whether closing a tab or window asks first. A setting, true by default.
     static bool asksBeforeClosing();
@@ -62,12 +86,26 @@ protected:
     // by code (after the menu asked, or when the app quits) does not. An
     // editor with unsaved changes asks to save them first.
     void closeEvent(QCloseEvent *event) override;
+    // Drags tabs out of the tab bar.
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    // Opens with tab, taken from another window.
+    MainWindow(CoreClient *core, Workspace *tab);
+    void setUp();
     void createMenus();
     Workspace *addWorkspace(const Workspace::Locations &start, int index);
+    void insertWorkspace(Workspace *workspace, int index);
+    // Removes workspace from the tabs without deleting it.
+    void takeWorkspace(Workspace *workspace);
     void removeWorkspace(Workspace *workspace);
     MainWindow *openWindow(const QList<Workspace::Locations> &tabs, int current);
+    // Shows a window opened from this one, next to it.
+    MainWindow *showNewWindow(MainWindow *window);
+    void showTab(int step);
+    bool dragTab(QMouseEvent *event);
+    // Ends dragging a tab out; drops it at globalPos unless cancelled.
+    void finishTabDrag(const QPoint &globalPos, bool cancelled);
     void updateTab(Workspace *workspace);
     void onCurrentChanged();
     void updateActions();
@@ -80,8 +118,19 @@ private:
     QTabWidget *m_tabs;
     // They act on the active panel: off while the viewer or editor covers it.
     QList<QAction *> m_panelActions;
+    // Off with one tab.
+    QList<QAction *> m_tabActions;
     // The window closes once the editors with unsaved changes have closed.
     bool m_closing = false;
+
+    // A tab being dragged with the mouse: QTabBar moves it within the bar,
+    // this window takes over once it leaves the bar.
+    QPointer<Workspace> m_draggedTab;
+    bool m_dragOut = false;
+    // Set while QTabBar ends its own drag.
+    bool m_endingBarDrag = false;
+    // Follows the mouse while a tab is dragged out.
+    std::unique_ptr<QLabel> m_dragPreview;
 };
 
 } // namespace dirhatch
