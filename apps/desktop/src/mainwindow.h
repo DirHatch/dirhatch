@@ -29,17 +29,17 @@ class CoreClient;
 // the home folder in both panels. New Window with Current Tabs
 // (Ctrl+Shift+N) opens this window's tabs again in a new window, and New
 // Tab with Current Panels (Ctrl+Shift+T) this tab's folders in a new tab,
-// on servers too. Show Previous Tab and Show Next Tab: Cmd+Shift+[ and
-// Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab
-// elsewhere. Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask first,
-// unless the user chose "Don't ask again"; the menu item Ask Before Closing
-// Tabs and Windows turns the question on again. Closing the last tab closes
-// the window.
+// on servers too. Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask
+// first, unless the user chose "Don't ask again"; the menu item Ask Before
+// Closing Tabs and Windows turns the question on again. Closing the last
+// tab closes the window.
 //
-// A tab moves to another window with everything in it (shells,
-// connections, copies, the editor): drag it out of the tab bar onto
-// another window, or outside all windows for a new one (Esc cancels), or
-// use Move Tab to New Window.
+// Window menu: Show Previous Tab and Show Next Tab (Cmd+Shift+[ and
+// Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab
+// elsewhere), and Move Tab to New Window. A tab moves to another window
+// with everything in it (shells, connections, copies, the editor): with
+// that command, or by dragging it out of the tab bar onto another window,
+// or outside all windows for a new one (Esc cancels).
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -56,7 +56,8 @@ public:
     int workspaceCount() const;
     QTabWidget *tabs() const { return m_tabs; }
 
-    // The File menu's commands. New windows delete themselves when closed.
+    // The File and Window menus' commands. New windows delete themselves
+    // when closed.
     Workspace *newTab();
     Workspace *newTabWithCurrentPanels();
     MainWindow *newWindow();

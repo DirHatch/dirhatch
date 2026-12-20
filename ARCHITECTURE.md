@@ -76,20 +76,20 @@ All windows share one core.
   opens the window's tabs again, and New Tab with Current Panels
   (Ctrl+Shift+T) the current tab's folders, on servers too (each tab
   connects on its own). A tab's shell starts in its active panel's folder.
-- Show Previous Tab and Show Next Tab go round: Cmd+Shift+[ and Cmd+Shift+]
-  on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab, elsewhere.
-  Each action has one key sequence per key: Qt finds two sequences that match
-  the same keys ambiguous and runs neither (on macOS, Cmd+Shift+] also
-  matches Cmd+}). Ctrl+Shift+Tab, not Ctrl+Shift+Backtab, because Windows
-  reports Shift+Tab as Tab.
+- Window menu: Show Previous Tab and Show Next Tab go round: Cmd+Shift+[ and
+  Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab,
+  elsewhere. Each action has one key sequence per key: Qt finds two
+  sequences that match the same keys ambiguous and runs neither (on macOS,
+  Cmd+Shift+] also matches Cmd+}). Ctrl+Shift+Tab, not Ctrl+Shift+Backtab,
+  because Windows reports Shift+Tab as Tab.
 - A tab moves to another window as it is: the `Workspace` widget changes its
   parent, so its shells, connections, copies, and editor keep running.
   Dragging a tab out of the tab bar (a bar's height away) takes it from
   `QTabBar`, which only moves tabs within the bar: dropped on another window
   it goes there (at the tab under the mouse, if over that tab bar), dropped
-  outside all windows it opens in a new window there, and Esc cancels. Move
-  Tab to New Window does the same from the menu. A window whose last tab
-  moves away closes.
+  outside all windows it opens in a new window there, and Esc cancels.
+  Window → Move Tab to New Window does the same from the menu. A window whose
+  last tab moves away closes.
 - Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask first. So does the
   window's close button; quitting the app does not. "Don't ask again" in the
   question turns it off (setting `window/askBeforeClosing`), and the File

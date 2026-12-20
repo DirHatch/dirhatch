@@ -164,28 +164,6 @@ void MainWindow::createMenus()
     connect(copyTab, &QAction::triggered, this, &MainWindow::newTabWithCurrentPanels);
     file->addSeparator();
 
-    // Cmd+Shift+[ and ] on macOS, as in other apps. One sequence for each
-    // key: if two sequences of an action matched the same keys, Qt would
-    // find them ambiguous and do nothing.
-    QAction *previous = file->addAction(tr("Show &Previous Tab"));
-    QAction *next = file->addAction(tr("Show Ne&xt Tab"));
-    QList<QKeySequence> previousKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketLeft)};
-    QList<QKeySequence> nextKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketRight)};
-#ifndef Q_OS_MACOS
-    // Not Ctrl+Shift+Backtab: on Windows, Shift+Tab does not give that.
-    previousKeys.append(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
-    nextKeys.append(QKeySequence(Qt::CTRL | Qt::Key_Tab));
-#endif
-    previous->setShortcuts(previousKeys);
-    next->setShortcuts(nextKeys);
-    connect(previous, &QAction::triggered, this, &MainWindow::showPreviousTab);
-    connect(next, &QAction::triggered, this, &MainWindow::showNextTab);
-    QAction *moveToNewWindow = file->addAction(tr("&Move Tab to New Window"));
-    connect(moveToNewWindow, &QAction::triggered, this,
-            [this] { moveTabToNewWindow(currentWorkspace()); });
-    m_tabActions = {previous, next, moveToNewWindow};
-    file->addSeparator();
-
     QAction *connectAction = file->addAction(tr("&Connect to Server…"));
     connectAction->setShortcut(Qt::CTRL | Qt::Key_K);
     connect(connectAction, &QAction::triggered, this,
@@ -228,6 +206,29 @@ void MainWindow::createMenus()
     QAction *closeWindowAction = file->addAction(tr("Close &Window"));
     closeWindowAction->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_W);
     connect(closeWindowAction, &QAction::triggered, this, &MainWindow::closeWindow);
+
+    QMenu *window = menuBar()->addMenu(tr("&Window"));
+    // Cmd+Shift+[ and ] on macOS, as in other apps. One sequence for each
+    // key: if two sequences of an action matched the same keys, Qt would
+    // find them ambiguous and do nothing.
+    QAction *previous = window->addAction(tr("Show &Previous Tab"));
+    QAction *next = window->addAction(tr("Show Ne&xt Tab"));
+    QList<QKeySequence> previousKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketLeft)};
+    QList<QKeySequence> nextKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketRight)};
+#ifndef Q_OS_MACOS
+    // Not Ctrl+Shift+Backtab: on Windows, Shift+Tab does not give that.
+    previousKeys.append(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
+    nextKeys.append(QKeySequence(Qt::CTRL | Qt::Key_Tab));
+#endif
+    previous->setShortcuts(previousKeys);
+    next->setShortcuts(nextKeys);
+    connect(previous, &QAction::triggered, this, &MainWindow::showPreviousTab);
+    connect(next, &QAction::triggered, this, &MainWindow::showNextTab);
+    window->addSeparator();
+    QAction *moveToNewWindow = window->addAction(tr("&Move Tab to New Window"));
+    connect(moveToNewWindow, &QAction::triggered, this,
+            [this] { moveTabToNewWindow(currentWorkspace()); });
+    m_tabActions = {previous, next, moveToNewWindow};
 }
 
 Workspace *MainWindow::addWorkspace(const Workspace::Locations &start, int index)

@@ -1213,6 +1213,8 @@ private slots:
                 moveToNewWindow = action;
         }
         QVERIFY(moveToNewWindow);
+        QCOMPARE(qobject_cast<QMenu *>(moveToNewWindow->parent())->title(),
+                 QStringLiteral("&Window"));
         QVERIFY(!moveToNewWindow->isEnabled());
         Workspace *home = window.newTab();
         QVERIFY(moveToNewWindow->isEnabled());
