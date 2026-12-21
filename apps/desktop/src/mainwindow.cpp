@@ -582,12 +582,30 @@ void MainWindow::updateTab(Workspace *workspace)
     const int index = m_tabs->indexOf(workspace);
     if (index < 0)
         return;
-    const QFontMetrics metrics(m_tabs->tabBar()->font());
+    QTabBar *bar = m_tabs->tabBar();
+    const QFontMetrics metrics(bar->font());
+    // Cut in the middle: user@host at the start, the folder at the end.
     QString title =
-        metrics.elidedText(workspace->title(), Qt::ElideRight, metrics.averageCharWidth() * 30);
+        metrics.elidedText(workspace->title(), Qt::ElideMiddle, metrics.averageCharWidth() * 30);
     // A tab's text uses & for keyboard shortcuts.
     m_tabs->setTabText(index, title.replace(u'&', QStringLiteral("&&")));
     m_tabs->setTabToolTip(index, workspace->description());
+    // Root in red, as in the status bar; lighter on a dark theme.
+    QColor color;
+    if (workspace->runsAsRoot())
+        color = palette().color(QPalette::Window).lightness() < 128 ? QColor(0xef, 0x53, 0x50)
+                                                                    : QColor(0xc6, 0x28, 0x28);
+    bar->setTabTextColor(index, color);
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    // A light or dark theme: the red of root tabs.
+    if (event->type() == QEvent::PaletteChange) {
+        for (int i = 0; i < m_tabs->count(); ++i)
+            updateTab(workspace(i));
+    }
 }
 
 void MainWindow::onCurrentChanged()

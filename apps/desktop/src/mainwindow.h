@@ -89,6 +89,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     // Drags tabs out of the tab bar.
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     // Opens with tab, taken from another window.

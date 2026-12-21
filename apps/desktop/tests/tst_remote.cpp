@@ -17,6 +17,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -331,6 +332,8 @@ private slots:
         tab->rightPanel()->view()->setFocus();
         QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QStringLiteral("test"),
                                   15s);
+        // The tab names the server's user and host, without the port.
+        QCOMPARE(tab->title(), QStringLiteral("alice@test:") + QFileInfo(root).fileName());
         TerminalSession *remote = tab->terminalSession();
         QTRY_VERIFY_WITH_TIMEOUT(screenText(*remote->widget()->screen()).contains(u'$') ||
                                      screenText(*remote->widget()->screen()).contains(u'%') ||

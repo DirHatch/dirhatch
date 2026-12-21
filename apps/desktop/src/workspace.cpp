@@ -45,6 +45,22 @@
 
 namespace dirhatch {
 
+namespace {
+
+// The user DirHatch runs as.
+QString localUser()
+{
+    static const QString name = [] {
+        QString user = qEnvironmentVariable("USER");
+        if (user.isEmpty())
+            user = qEnvironmentVariable("USERNAME");
+        return user.isEmpty() ? QDir::home().dirName() : user;
+    }();
+    return name;
+}
+
+} // namespace
+
 Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     : QWidget(parent)
     , m_core(core)
@@ -260,13 +276,47 @@ QString Workspace::title() const
     const QString path = model->path();
     if (path.isEmpty())
         return tr("New Tab");
-    QString name = path.section(u'/', -1, -1, QString::SectionSkipEmpty);
-    if (name.isEmpty())
-        name = model->isLocal() ? QDir::toNativeSeparators(path) : path;
-    // A server: its host, as in host:path.
-    if (!model->isLocal())
-        name = model->destination().section(u'@', -1) + u':' + name;
-    return name;
+    QString folder = path.section(u'/', -1, -1, QString::SectionSkipEmpty);
+    if (folder.isEmpty())
+        folder = model->isLocal() ? QDir::toNativeSeparators(path) : path;
+    QString host = QStringLiteral("local");
+    if (!model->isLocal()) {
+        // The name the user typed or the ~/.ssh/config alias, without the
+        // port: host:2222:folder would be unclear.
+        host = model->label().section(u'@', -1);
+        if (host.isEmpty())
+            host = model->destination().section(u'@', -1);
+        host = host.startsWith(u'[') ? host.section(u']', 0, 0) + u']' : host.section(u':', 0, 0);
+    }
+    const QString user = this->user();
+    return (user.isEmpty() ? QString() : user + u'@') + host + u':' + folder;
+}
+
+bool Workspace::runsAsRoot() const
+{
+    bool root = false;
+    user(&root);
+    return root;
+}
+
+QString Workspace::user(bool *root) const
+{
+    const DirectoryModel *model = m_lastPanel->model();
+    const TerminalSession *session = m_terminalSession;
+    QString user;
+    bool isRoot = false;
+    if (session->destination() == model->destination() && session->isRunning() &&
+        session->isOtherUser()) {
+        // After sudo -s or su in the terminal.
+        user = session->user();
+        isRoot = session->isRoot();
+    } else {
+        user = model->isLocal() ? localUser() : model->label().section(u'@', 0, -2);
+        isRoot = user == QLatin1String("root");
+    }
+    if (root)
+        *root = isRoot;
+    return user;
 }
 
 QString Workspace::description() const
@@ -336,8 +386,10 @@ TerminalSession *Workspace::sessionFor(const QString &destination)
             setMode(Mode::Panels);
     });
     connect(session, &TerminalSession::userChanged, this, [this, session] {
-        if (session == m_terminalSession)
-            updateSyncStatus();
+        if (session != m_terminalSession)
+            return;
+        updateSyncStatus();
+        emit titleChanged();
     });
     connect(session, &TerminalSession::lendMessage, this, [this, session](const QString &message) {
         if (session == m_terminalSession)
@@ -366,6 +418,7 @@ void Workspace::showTerminalFor(FilePanel *panel)
             session->widget()->setFocus();
         m_syncWaitTimer->stop();
         updateSyncStatus();
+        emit titleChanged();
     }
     // Start each shell the first time it is shown; a shell the user exited
     // is started again with Enter.

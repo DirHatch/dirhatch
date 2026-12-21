@@ -966,7 +966,8 @@ private slots:
         tab->rightPanel()->model()->open(alpha);
         QTRY_COMPARE_WITH_TIMEOUT(canonical(tab->rightPanel()->model()->path()), alpha, 15s);
         tab->rightPanel()->view()->setFocus();
-        QTRY_COMPARE(bar->tabText(0), QStringLiteral("alpha"));
+        QTRY_VERIFY2(bar->tabText(0).endsWith(QLatin1String("@local:alpha")),
+                     qPrintable(bar->tabText(0)));
         QTest::keyClick(tab->rightPanel()->view(), Qt::Key_T,
                         Qt::ControlModifier | Qt::ShiftModifier);
         QCOMPARE(window.workspaceCount(), 3);
@@ -1233,7 +1234,7 @@ private slots:
         QCOMPARE(tab->terminalSession(), session);
         QVERIFY(session->isRunning());
         QCOMPARE(canonical(tab->leftPanel()->model()->path()), m_dir);
-        QCOMPARE(other->tabs()->tabText(0), QFileInfo(m_dir).fileName());
+        QCOMPARE(other->tabs()->tabText(0), tab->title());
 
         // Side by side on the offscreen screen (800x600).
         window.setGeometry(10, 40, 360, 300);
@@ -1297,6 +1298,37 @@ private slots:
         QTRY_VERIFY(!dropped);
         other->close();
         QTRY_VERIFY(!other);
+    }
+
+    void tabTitleShowsTheUser()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The hooks support zsh and bash");
+#endif
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        openWindow(window, core);
+        if (tab->runsAsRoot())
+            QSKIP("Must run as a normal user");
+        QTabBar *bar = window.tabs()->tabBar();
+        const QString hostAndFolder = QStringLiteral("@local:") + QFileInfo(m_dir).fileName();
+        QVERIFY2(tab->title().endsWith(hostAndFolder), qPrintable(tab->title()));
+        QVERIFY(!bar->tabTextColor(0).isValid());
+
+        // A shell as root, as after sudo -s, reports its user through the
+        // hooks (faked here: root mode needs a real root shell).
+        QCOMPARE(tab->terminalSession()->runCommand(
+                     QStringLiteral("printf '\\033]6973;user;0;root;999999\\007'; sleep 2")),
+                 TerminalSession::RunResult::Started);
+        QTRY_COMPARE_WITH_TIMEOUT(tab->title(), QStringLiteral("root") + hostAndFolder, 15s);
+        QCOMPARE(bar->tabText(0), tab->title());
+        QVERIFY(bar->tabTextColor(0).isValid());
+
+        // Back at the first shell's prompt: the user DirHatch runs as.
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->runsAsRoot(), 15s);
+        QVERIFY2(tab->title().endsWith(hostAndFolder), qPrintable(tab->title()));
+        QVERIFY(!bar->tabTextColor(0).isValid());
     }
 };
 

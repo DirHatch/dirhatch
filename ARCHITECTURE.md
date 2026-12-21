@@ -65,8 +65,13 @@ root mode, so a root shell in one tab never gives root rights to another.
 All windows share one core.
 
 - The tab bar sits above the panels and shows from two tabs on. A tab shows
-  the active panel's folder (`host:folder` on a server); its tooltip shows
-  both panels' locations. Tabs can be moved with the mouse.
+  `user@host:folder` for the active panel, like a shell prompt: the host is
+  `local` for this computer, or the server's name as typed or its
+  `~/.ssh/config` alias (without the port). The user is the one DirHatch
+  logs in as, or the terminal's after `sudo -s`, `sudo -i`, or `su` there
+  (the hooks report it; see [Root mode](#root-mode-sudo--s-in-the-terminal)).
+  Root tabs have red text. Long titles are cut in the middle. The tooltip
+  shows both panels' locations. Tabs can be moved with the mouse.
 - When the tabs do not fit, buttons at the left and right ends of the tab bar
   scroll it. Qt styles put both buttons at the right end; a proxy style on
   the tab bar moves the left one (`TabBarStyle` in `mainwindow.cpp`), and

@@ -96,8 +96,13 @@ public:
 
     // Where the panels are now, to open the same folders in a new tab.
     Locations locations() const;
-    // A short name for the tab: the active panel's folder.
+    // A short name for the tab, like a shell prompt: user@host:folder for
+    // the active panel. The host is "local" for this computer. The user is
+    // the terminal's after sudo -s or su there, else the one DirHatch logs
+    // in as.
     QString title() const;
+    // The user in title() is root.
+    bool runsAsRoot() const;
     // Both panels' locations, as their path bars show them.
     QString description() const;
 
@@ -198,6 +203,8 @@ private:
     void onCoreReady();
     void updateSyncStatus();
     void closeEditor();
+    // The user for title(); root tells whether it is root.
+    QString user(bool *root = nullptr) const;
     // Gives widget the keyboard focus now, or when this tab is shown.
     void giveFocus(QWidget *widget, Qt::FocusReason reason = Qt::OtherFocusReason);
 

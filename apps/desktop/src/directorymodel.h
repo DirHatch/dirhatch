@@ -69,6 +69,9 @@ public:
     // The path as shown to the user: user@host:/path for a server
     // (ssh://user@host:port/path if the port is not 22).
     QString displayPath() const;
+    // The connection's user@host (with :port if not 22), root's in root
+    // mode. Empty for the local disk outside root mode.
+    QString label() const { return m_label; }
     // Last local folder shown, for going back from a server.
     QString lastLocalPath() const { return m_lastLocalPath; }
     State state() const { return m_state; }
