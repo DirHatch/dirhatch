@@ -2,200 +2,137 @@
 
 #pragma once
 
-#include <QHash>
-#include <QMainWindow>
-#include <QSet>
+#include "workspace.h"
 
-#include "copyjob.h"
+#include <QList>
+#include <QMainWindow>
+#include <QPointer>
 
 #include <memory>
 
+class QAction;
 class QCloseEvent;
-class QKeyEvent;
-class QSplitter;
-class QThread;
-class QStackedWidget;
-class QTimer;
-class QToolButton;
-
 class QLabel;
-class QMenu;
-class QPushButton;
+class QMouseEvent;
+class QTabWidget;
 
 namespace dirhatch {
 
-class CommandLine;
 class CoreClient;
-class ConnectionManager;
-class DialogPromptHandler;
-class EditorView;
-class FilePanel;
-class TerminalSession;
-class TerminalWidget;
 
-// The window has two modes; Ctrl+O switches between them (Control+O on
-// macOS).
+// A window with tabs. Each tab is a Workspace: two panels with their
+// terminals, independent of the other tabs and windows. The tab bar sits
+// above the panels and shows from two tabs on; when the tabs do not fit,
+// buttons at its left and right ends scroll it.
 //
-// Panels mode: the terminal is hidden and a command line sits under the
-// panels. Arrows, Tab, and Enter on an empty line work in the panels (Home
-// and End too, while the line is empty); Backspace only edits the line;
-// typed text goes to the command line, and Enter runs it in the hidden shell of
-// the active panel's location. If the command still runs after a second
-// (an editor, a password prompt), the terminal opens until it is done.
-// Ctrl+Enter adds the name under the cursor to the line.
+// File menu: New Window (Ctrl+N, Cmd+N on macOS) and New Tab (Ctrl+T) open
+// the home folder in both panels. New Window with Current Tabs
+// (Ctrl+Shift+N) opens this window's tabs again in a new window, and New
+// Tab with Current Panels (Ctrl+Shift+T) this tab's folders in a new tab,
+// on servers too. Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask
+// first, unless the user chose "Don't ask again"; the menu item Ask Before
+// Closing Tabs and Windows turns the question on again. Closing the last
+// tab closes the window.
 //
-// Terminal mode: the terminal is shown under the panels or, with the button
-// in its corner, in the whole window. Ctrl+` moves between the panels and
-// the terminal.
-//
-// F5 copies and F6 moves the marked entries (or the one under the cursor)
-// from the active panel to the other one, after asking for the destination.
-// Shift+F5 copies and Shift+F6 renames the entry under the cursor in the
-// same folder, after asking for the new name.
-// Alt+O (Option+O on macOS) opens the folder under the cursor in the other
-// panel; Alt+I opens the active panel's folder there. The keyboard stays
-// in the active panel.
-// F3 views and F4 edits the file under the cursor in the built-in viewer
-// and editor, which cover the panels until closed (ADR-0015).
-// F7 creates a folder. F8 deletes after asking: local entries go to the
-// Trash, Shift+F8 deletes them for good; servers have no trash.
-// Each copy has a progress window; its Background button hides it, and a
-// button in the status bar shows it again.
-//
-// A plain `ssh host` in the local shell opens the server in the active
-// panel, and the terminal shows DirHatch's shell there. `exit` in a
-// server's shell takes the active panel back to the local disk.
+// Window menu: Show Previous Tab and Show Next Tab (Cmd+Shift+[ and
+// Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab
+// elsewhere), and Move Tab to New Window. A tab moves to another window
+// with everything in it (shells, connections, copies, the editor): with
+// that command, or by dragging it out of the tab bar onto another window,
+// or outside all windows for a new one (Esc cancels).
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
 public:
-    enum class Mode { Panels, Terminal };
-    explicit MainWindow(CoreClient *core, QWidget *parent = nullptr);
+    // Opens these tabs and shows the one at current. No tabs: one tab with
+    // the home folder in both panels.
+    explicit MainWindow(CoreClient *core, const QList<Workspace::Locations> &tabs = {},
+                        int current = 0);
     ~MainWindow() override;
 
-    FilePanel *leftPanel() const { return m_left; }
-    FilePanel *rightPanel() const { return m_right; }
-    // The terminal shown now: the one for the active panel's location.
-    TerminalWidget *terminal() const;
-    TerminalSession *terminalSession() const { return m_terminalSession; }
-    ConnectionManager *connections() const { return m_connections; }
-    CommandLine *commandLine() const { return m_commandLine; }
+    Workspace *currentWorkspace() const;
+    Workspace *workspace(int index) const;
+    int workspaceCount() const;
+    QTabWidget *tabs() const { return m_tabs; }
 
-    Mode mode() const { return m_mode; }
-    void setMode(Mode mode);
-    // Terminal mode: true if the terminal fills the window.
-    bool isTerminalFull() const { return m_terminalFull || m_autoShown; }
-    void setTerminalFull(bool full);
-    QWidget *terminalArea() const { return m_terminalArea; }
+    // The File and Window menus' commands. New windows delete themselves
+    // when closed.
+    Workspace *newTab();
+    Workspace *newTabWithCurrentPanels();
+    MainWindow *newWindow();
+    MainWindow *newWindowWithCurrentTabs();
+    // These ask first (see asksBeforeClosing()).
+    void closeTab(int index);
+    void closeWindow();
+    // They go round: after the last tab comes the first.
+    void showPreviousTab();
+    void showNextTab();
+    // Returns nullptr if tab is the only one here.
+    MainWindow *moveTabToNewWindow(Workspace *tab);
+    // Moves tab to target at index (-1: at the end) and shows it there. A
+    // window without tabs closes.
+    void moveTab(Workspace *tab, MainWindow *target, int index = -1);
+    // Where a tab dragged out of the tab bar lands: another window (at the
+    // tab under globalPos, if over its tab bar), or a new window outside
+    // all windows.
+    void dropTab(Workspace *tab, const QPoint &globalPos);
 
-    // Copies (or moves) the active panel's selection to dest, as typed in
-    // the copy dialog: a folder, user@host:/path, or a new name. Returns
-    // nullptr if dest is not valid.
-    // With direct, both sides must be servers: see CopyJob::Spec::direct.
-    CopyJob *copy(bool move, const QString &dest, bool direct = false);
-    const QList<CopyJob *> &copyJobs() const { return m_jobs; }
-    // Creates a folder in the active panel: a name, a/b/c, or a full path.
-    void makeDir(const QString &name);
-    // Copies (or renames) the entry under the cursor of the active panel to
-    // newName in the same folder. Returns nullptr if newName is not a plain
-    // new name (empty, a path, "." or "..", or the same name).
-    CopyJob *copyInPlace(bool move, const QString &newName);
-    // Opens panel's folder in the other panel, or with underCursor the
-    // folder under panel's cursor (a file: panel's folder).
-    void openInOtherPanel(FilePanel *panel, bool underCursor);
-    // Opens the file under the active panel's cursor in the viewer (or the
-    // editor). Does nothing for a folder or "..".
-    void openEditor(bool edit);
-    // The open viewer or editor, or nullptr.
-    EditorView *editorView() const { return m_editorView; }
-    // Answers copy questions instead of the dialogs (for tests).
-    void setCopyQuestionHandler(CopyJob::QuestionHandler handler)
-    {
-        m_copyQuestions = std::move(handler);
-    }
-
-signals:
-    // Moving entries to the Trash (F8 on the local disk) has finished.
-    void trashFinished();
+    // Whether closing a tab or window asks first. A setting, true by default.
+    static bool asksBeforeClosing();
+    static void setAsksBeforeClosing(bool ask);
 
 protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-    // Asks the editor to save unsaved changes first.
+    // The title bar's close button asks like Close Window; close() called
+    // by code (after the menu asked, or when the app quits) does not. An
+    // editor with unsaved changes asks to save them first.
     void closeEvent(QCloseEvent *event) override;
+    // Drags tabs out of the tab bar.
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
-    void applyLayout();
-    void toggleMode();
-    bool handleCommandLineKey(QKeyEvent *event);
-    void runCommandLine();
-    void updatePrompt();
-    void openServer(const QString &destination);
-    void startCopy(bool move);
-    void startCopyInPlace(bool move);
-    // Splits a location typed in a dialog like FilePanel::parseLocation, but
-    // a panel's location as shown (user@host:port) gives that panel's
-    // destination, so its connection is shared.
-    bool parseTypedLocation(const QString &text, QString *destination, QString *path) const;
-    void startMakeDir();
-    void startDelete(bool permanent);
-    void moveToTrash(FilePanel *panel, const QStringList &names);
-    CopyJob *startJob(const CopyJob::Spec &spec);
-    void onCopyFinished(CopyJob *job);
-    void onShellExited(TerminalSession *session);
-    void updateCoreStatus();
-    void toggleTerminalFocus();
-    void followTerminal(TerminalSession *session, const QString &path);
-    TerminalSession *sessionFor(const QString &destination);
-    void showTerminalFor(FilePanel *panel);
-    void onPanelFolderOpened(FilePanel *panel);
-    void updateSyncStatus();
+    // Opens with tab, taken from another window.
+    MainWindow(CoreClient *core, Workspace *tab);
+    void setUp();
     void createMenus();
-    void showConnectDialog();
-    void closeEditor();
+    Workspace *addWorkspace(const Workspace::Locations &start, int index);
+    void insertWorkspace(Workspace *workspace, int index);
+    // Removes workspace from the tabs without deleting it.
+    void takeWorkspace(Workspace *workspace);
+    void removeWorkspace(Workspace *workspace);
+    MainWindow *openWindow(const QList<Workspace::Locations> &tabs, int current);
+    // Shows a window opened from this one, next to it.
+    MainWindow *showNewWindow(MainWindow *window);
+    void showTab(int step);
+    bool dragTab(QMouseEvent *event);
+    // Ends dragging a tab out; drops it at globalPos unless cancelled.
+    void finishTabDrag(const QPoint &globalPos, bool cancelled);
+    void updateTab(Workspace *workspace);
+    void onCurrentChanged();
+    void updateActions();
+    // Asks whether to close tab, or the window if tab is nullptr. False if
+    // the user says no, or if tab or this window closed meanwhile: then the
+    // caller must not touch them.
+    bool confirmClose(Workspace *tab);
 
     CoreClient *m_core;
-    ConnectionManager *m_connections;
-    // Page 0: panels, terminal, and command line. Page 1: the editor.
-    QStackedWidget *m_pages;
-    EditorView *m_editorView = nullptr;
-    // The window closes once the editor has closed.
-    bool m_closeAfterEditor = false;
-    QMenu *m_panelMenu = nullptr;
-    std::unique_ptr<DialogPromptHandler> m_promptHandler;
-    FilePanel *m_left;
-    FilePanel *m_right;
-    // One terminal per location (key: destination, empty for the local
-    // disk). Each keeps its shell running while another is shown.
-    QStackedWidget *m_terminals;
-    QWidget *m_terminalArea;
-    QToolButton *m_fullButton;
-    QSplitter *m_panelsArea;
-    CommandLine *m_commandLine;
-    Mode m_mode = Mode::Panels;
-    bool m_terminalFull = true;
-    // Terminal mode because a command from the command line runs long; it
-    // goes back to panels mode when the command is done.
-    bool m_autoShown = false;
-    QTimer *m_runTimer;
-    QList<CopyJob *> m_jobs;
-    QList<QThread *> m_trashThreads;
-    CopyJob::QuestionHandler m_copyQuestions;
-    // The panel opening a server for `ssh` in the terminal.
-    FilePanel *m_serverPanel = nullptr;
-    QHash<QString, TerminalSession *> m_sessions;
-    QSet<TerminalSession *> m_startedSessions;
-    TerminalSession *m_terminalSession = nullptr; // the one shown
-    FilePanel *m_lastPanel;
-    QLabel *m_coreStatus;
-    QPushButton *m_restartCore;
-    QLabel *m_syncStatus;
-    // The user of the shown terminal's shell, after sudo -s or su.
-    QLabel *m_shellUser = nullptr;
-    QPushButton *m_enableSync;
-    QTimer *m_syncWaitTimer;
-    // Folder a panel is opening because the terminal changed to it.
-    QString m_followingTerminalTo;
+    QTabWidget *m_tabs;
+    // They act on the active panel: off while the viewer or editor covers it.
+    QList<QAction *> m_panelActions;
+    // Off with one tab.
+    QList<QAction *> m_tabActions;
+    // The window closes once the editors with unsaved changes have closed.
+    bool m_closing = false;
+
+    // A tab being dragged with the mouse: QTabBar moves it within the bar,
+    // this window takes over once it leaves the bar.
+    QPointer<Workspace> m_draggedTab;
+    bool m_dragOut = false;
+    // Set while QTabBar ends its own drag.
+    bool m_endingBarDrag = false;
+    // Follows the mouse while a tab is dragged out.
+    std::unique_ptr<QLabel> m_dragPreview;
 };
 
 } // namespace dirhatch

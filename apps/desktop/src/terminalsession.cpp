@@ -113,6 +113,7 @@ void TerminalSession::start(const QString &folder)
     m_shellHost.clear();
     m_runningCommand = false;
     m_followPending = false;
+    m_followAtPrompt.clear();
     m_promptSeen = false;
     m_queuedCommand.clear();
     resetShells();
@@ -212,9 +213,12 @@ void TerminalSession::onEvent(const ipc::Event &event)
         if (!m_pendingInput.isEmpty())
             sendInput(std::exchange(m_pendingInput, {}));
         // Without hooks there will be no prompt mark to wait for.
-        if (!m_queuedCommand.isEmpty() && m_integrationScript.isEmpty()) {
-            sendInput(std::exchange(m_queuedCommand, {}));
-            finishCommand();
+        if (m_integrationScript.isEmpty()) {
+            m_followAtPrompt.clear();
+            if (!m_queuedCommand.isEmpty()) {
+                sendInput(std::exchange(m_queuedCommand, {}));
+                finishCommand();
+            }
         }
     }
 }
@@ -231,6 +235,7 @@ void TerminalSession::onFinished(const ipc::Response &response)
     m_call = nullptr;
     m_started = false;
     m_followPending = false;
+    m_followAtPrompt.clear();
     m_atPrompt = false;
     const QString code = response.hasError() ? response.error().code() : QString();
     if (code == QLatin1String("connection_lost") || code == QLatin1String("not_connected")) {
@@ -272,6 +277,9 @@ void TerminalSession::onPromptReady(const QString &options)
     m_followPending = false;
     m_promptSeen = true;
     setAtPrompt(true);
+    // A command queued meanwhile runs at the next prompt, in that folder.
+    if (!m_followAtPrompt.isEmpty() && followPanel(std::exchange(m_followAtPrompt, {})))
+        return;
     if (!m_queuedCommand.isEmpty()) {
         sendInput(std::exchange(m_queuedCommand, {}));
         setAtPrompt(false);
@@ -345,13 +353,18 @@ void TerminalSession::onDirectoryReported(const QString &host, const QString &pa
 {
     if (!isOwnHost(host))
         return;
-    // Server paths are not on this computer: compare them as text.
-    const bool same = m_destination.isEmpty()
-                          ? samePath(path, m_directory)
-                          : QDir::cleanPath(path) == QDir::cleanPath(m_directory);
-    if (same)
+    const bool first = m_directory.isEmpty();
+    if (isSameFolder(path, m_directory))
         return;
     m_directory = path;
+    if (!m_followAtPrompt.isEmpty()) {
+        // Where the shell starts: the panel has moved on since, and the
+        // shell follows it at the first prompt.
+        if (first)
+            return;
+        // The shell went somewhere else on its own: the panel follows it.
+        m_followAtPrompt.clear();
+    }
     emit directoryChanged(path);
 }
 
@@ -370,12 +383,31 @@ void TerminalSession::onPromptStarted(const QString &options)
     }
 }
 
+bool TerminalSession::isSameFolder(const QString &a, const QString &b) const
+{
+    // Server paths are not on this computer: compare them as text.
+    return m_destination.isEmpty() ? samePath(a, b) : QDir::cleanPath(a) == QDir::cleanPath(b);
+}
+
+QString TerminalSession::startFolder() const
+{
+    return m_folder.isEmpty() && m_destination.isEmpty() ? QDir::homePath() : m_folder;
+}
+
 bool TerminalSession::followPanel(const QString &path)
 {
-    if (!m_call || !m_started || !m_atPrompt || path.isEmpty())
+    if (!isRunning() || path.isEmpty())
         return false;
-    if (m_destination.isEmpty() ? samePath(path, m_directory)
-                                : QDir::cleanPath(path) == QDir::cleanPath(m_directory))
+    // Still starting (a shell without hooks never has a prompt to wait for).
+    if (!m_started || (!m_promptSeen && !m_integrationScript.isEmpty())) {
+        if (isSameFolder(path, startFolder())) {
+            m_followAtPrompt.clear();
+            return false;
+        }
+        m_followAtPrompt = path;
+        return true;
+    }
+    if (!m_call || !m_atPrompt || isSameFolder(path, m_directory))
         return false;
     if (m_hiddenCd) {
         // zsh: a hidden key; the shell changes folder and redraws its prompt.

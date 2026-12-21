@@ -9,7 +9,7 @@ class QKeyEvent;
 namespace dirhatch {
 
 // The one-line command line under the panels (panels mode). It never takes
-// the keyboard focus: the panel keeps it, and MainWindow passes the keys
+// the keyboard focus: the panel keeps it, and Workspace passes the keys
 // meant for the line to handleKey(). It draws its own cursor, so the cursor
 // shows although the panel has the focus.
 class CommandLine : public QWidget

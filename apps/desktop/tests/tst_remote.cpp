@@ -10,12 +10,14 @@
 #include "mainwindow.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
+#include "workspace.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -39,6 +41,7 @@ using dirhatch::PromptHandler;
 using dirhatch::TerminalScreen;
 using dirhatch::TerminalSession;
 using dirhatch::TerminalWidget;
+using dirhatch::Workspace;
 using namespace std::chrono_literals;
 
 namespace {
@@ -312,33 +315,36 @@ private slots:
         QSKIP("The test server runs POSIX shells");
 #endif
         MainWindow window(&m_core);
+        Workspace *tab = window.currentWorkspace();
         ScriptedPrompts prompts;
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
-        window.connections()->setPromptHandler(&prompts);
+        tab->connections()->setPromptHandler(&prompts);
         window.resize(1000, 700);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         const QString root = QDir(m_root.path()).canonicalPath();
 
-        window.leftPanel()->model()->openAt({}, root);
-        window.rightPanel()->model()->openAt(QStringLiteral("test"), root);
-        QTRY_COMPARE_WITH_TIMEOUT(window.rightPanel()->model()->state(),
+        tab->leftPanel()->model()->openAt({}, root);
+        tab->rightPanel()->model()->openAt(QStringLiteral("test"), root);
+        QTRY_COMPARE_WITH_TIMEOUT(tab->rightPanel()->model()->state(),
                                   DirectoryModel::State::Loaded, 15s);
 
-        window.rightPanel()->view()->setFocus();
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QStringLiteral("test"),
+        tab->rightPanel()->view()->setFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QStringLiteral("test"),
                                   15s);
-        TerminalSession *remote = window.terminalSession();
+        // The tab names the server's user and host, without the port.
+        QCOMPARE(tab->title(), QStringLiteral("alice@test:") + QFileInfo(root).fileName());
+        TerminalSession *remote = tab->terminalSession();
         QTRY_VERIFY_WITH_TIMEOUT(screenText(*remote->widget()->screen()).contains(u'$') ||
                                      screenText(*remote->widget()->screen()).contains(u'%') ||
                                      screenText(*remote->widget()->screen()).contains(u'#'),
                                  15s);
 
-        window.leftPanel()->view()->setFocus();
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QString(), 15s);
+        tab->leftPanel()->view()->setFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QString(), 15s);
         // The server's shell keeps running in the background.
         QVERIFY(remote->isRunning());
-        QVERIFY(window.terminal() != remote->widget());
+        QVERIFY(tab->terminal() != remote->widget());
     }
 
     void terminalGoesBackWhenThePanelGoesLocal()
@@ -347,28 +353,29 @@ private slots:
         QSKIP("The test server runs POSIX shells");
 #endif
         MainWindow window(&m_core);
+        Workspace *tab = window.currentWorkspace();
         ScriptedPrompts prompts;
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
-        window.connections()->setPromptHandler(&prompts);
+        tab->connections()->setPromptHandler(&prompts);
         window.resize(1000, 700);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         const QString root = QDir(m_root.path()).canonicalPath();
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         panel->view()->setFocus();
         panel->model()->openAt({}, root);
         QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
 
         // Like Cmd+K: the active panel connects; the terminal follows.
         panel->model()->openAt(QStringLiteral("test"), {});
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QStringLiteral("test"),
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QStringLiteral("test"),
                                   15s);
-        TerminalSession *remote = window.terminalSession();
+        TerminalSession *remote = tab->terminalSession();
         if (remote->syncState() != TerminalSession::SyncState::Off) {
             QTRY_COMPARE_WITH_TIMEOUT(remote->syncState(), TerminalSession::SyncState::Ready, 15s);
             // cd in the server's terminal moves the panel.
-            window.setMode(MainWindow::Mode::Terminal);
+            tab->setMode(Workspace::Mode::Terminal);
             type(*remote->widget()->screen(), QStringLiteral("cd sub"));
             // The test server is this computer: /var and /private/var on macOS
             // are the same folder.
@@ -382,8 +389,8 @@ private slots:
         panel->view()->setFocus();
         QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QString(), 15s);
         QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
-        QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(), QString(), 15s);
-        QVERIFY(window.terminal() != remote->widget());
+        QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QString(), 15s);
+        QVERIFY(tab->terminal() != remote->widget());
     }
 
     void sshInTheTerminalOpensTheServer()
@@ -392,19 +399,20 @@ private slots:
         QSKIP("Uses the zsh and bash hooks");
 #endif
         MainWindow window(&m_core);
+        Workspace *tab = window.currentWorkspace();
         ScriptedPrompts prompts;
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret", "secret"};
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
-        window.connections()->setPromptHandler(&prompts);
+        tab->connections()->setPromptHandler(&prompts);
         window.resize(1000, 700);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         const QString root = QDir(m_root.path()).canonicalPath();
-        FilePanel *panel = window.leftPanel();
+        FilePanel *panel = tab->leftPanel();
         QTableView *view = panel->view();
         view->setFocus();
         panel->model()->openAt({}, root);
-        TerminalSession *local = window.terminalSession();
+        TerminalSession *local = tab->terminalSession();
         QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(local->directory(), root, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
@@ -414,9 +422,9 @@ private slots:
             QTest::keyClicks(view, QStringLiteral("ssh test"));
             QTest::keyClick(view, Qt::Key_Return);
             QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QStringLiteral("test"), 15s);
-            QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession()->destination(),
-                                      QStringLiteral("test"), 15s);
-            TerminalSession *remote = window.terminalSession();
+            QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QStringLiteral("test"),
+                                      15s);
+            TerminalSession *remote = tab->terminalSession();
             QTRY_VERIFY_WITH_TIMEOUT(remote->syncState() == TerminalSession::SyncState::Ready ||
                                          screenText(*remote->widget()->screen()).contains(u'$'),
                                      15s);
@@ -425,12 +433,12 @@ private slots:
             QTest::keyClicks(view, QStringLiteral("exit"));
             QTest::keyClick(view, Qt::Key_Return);
             QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QString(), 15s);
-            QTRY_COMPARE_WITH_TIMEOUT(window.terminalSession(), local, 15s);
+            QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession(), local, 15s);
             QCOMPARE(panel->model()->path(), root);
             QVERIFY(!remote->isRunning());
             QTRY_COMPARE_WITH_TIMEOUT(local->syncState(), TerminalSession::SyncState::Ready, 15s);
         }
-        QCOMPARE(window.mode(), MainWindow::Mode::Panels);
+        QCOMPARE(tab->mode(), Workspace::Mode::Panels);
     }
 
     void copiesToAndFromTheServer()
@@ -439,11 +447,12 @@ private slots:
         QSKIP("Server paths are this computer's paths in the test");
 #endif
         MainWindow window(&m_core);
+        Workspace *tab = window.currentWorkspace();
         ScriptedPrompts prompts;
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret", "secret"};
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
-        window.connections()->setPromptHandler(&prompts);
-        window.setCopyQuestionHandler([](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
+        tab->connections()->setPromptHandler(&prompts);
+        tab->setCopyQuestionHandler([](CopyJob *job, const dirhatch::ipc::CopyQuestion &q) {
             job->answer(q.questionId(), CopyJob::Action::Cancel);
         });
         window.resize(1000, 700);
@@ -455,8 +464,8 @@ private slots:
         QVERIFY(QDir().mkpath(local) && QDir().mkpath(server));
         writeFile(local + QStringLiteral("/up.txt"), QByteArray(300000, 'u'));
 
-        FilePanel *left = window.leftPanel();
-        FilePanel *right = window.rightPanel();
+        FilePanel *left = tab->leftPanel();
+        FilePanel *right = tab->rightPanel();
         left->view()->setFocus();
         left->model()->openAt({}, local);
         right->model()->openAt(QStringLiteral("test"), server);
@@ -466,15 +475,15 @@ private slots:
 
         // Upload to the server panel's folder, as shown in its path bar.
         QTest::keyClick(left->view(), Qt::Key_End);
-        QVERIFY(window.copy(false, right->model()->displayPath()));
+        QVERIFY(tab->copy(false, right->model()->displayPath()));
         // The method is shown: here SFTP.
         auto *progress = window.findChild<dirhatch::CopyProgressDialog *>();
         QVERIFY(progress);
         QVERIFY2(progress->windowTitle().endsWith(QStringLiteral("SFTP")),
                  qPrintable(progress->windowTitle()));
-        QVERIFY(dirhatch::CopyProgressDialog::summary(window.copyJobs().first())
+        QVERIFY(dirhatch::CopyProgressDialog::summary(tab->copyJobs().first())
                     .endsWith(QStringLiteral("(SFTP)")));
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QCOMPARE(readFile(server + QStringLiteral("/up.txt")), QByteArray(300000, 'u'));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
         // The panel's connection was used: no new login.
@@ -487,8 +496,8 @@ private slots:
         right->view()->setFocus();
         QTRY_VERIFY_WITH_TIMEOUT(right->view()->hasFocus(), 5s);
         QTest::keyClick(right->view(), Qt::Key_End);
-        QVERIFY(window.copy(true, local + QStringLiteral("/down.txt")));
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QVERIFY(tab->copy(true, local + QStringLiteral("/down.txt")));
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QCOMPARE(readFile(local + QStringLiteral("/down.txt")), QByteArray(300000, 'u'));
         QVERIFY(!QFileInfo::exists(server + QStringLiteral("/up.txt")));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
@@ -500,12 +509,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
         QTest::keyClick(right->view(), Qt::Key_End);
         CopyJob *same =
-            window.copy(false, right->model()->displayPath() + QStringLiteral("/same (2).txt"));
+            tab->copy(false, right->model()->displayPath() + QStringLiteral("/same (2).txt"));
         QVERIFY(same);
         bool onServer = false;
         connect(same, &CopyJob::progressChanged, this,
                 [&onServer, same] { onServer = onServer || same->progress().onServer; });
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QVERIFY(onServer);
         QCOMPARE(readFile(server + QStringLiteral("/same (2).txt")), QByteArray(300000, 's'));
         QVERIFY(QFile::remove(server + QStringLiteral("/same.txt")) &&
@@ -550,8 +559,8 @@ private slots:
             dialog->accept();
         });
         QTest::keyClick(right->view(), Qt::Key_F5);
-        QCOMPARE(window.copyJobs().size(), 1);
-        CopyJob *job = window.copyJobs().first();
+        QCOMPARE(tab->copyJobs().size(), 1);
+        CopyJob *job = tab->copyJobs().first();
         QVERIFY(job->spec().direct);
         QVERIFY(QSettings().value(QStringLiteral("copy/direct")).toBool());
         QSettings().remove(QStringLiteral("copy/direct"));
@@ -576,7 +585,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
 
         // New folder and delete on the server: no trash there.
-        window.makeDir(QStringLiteral("on/server"));
+        tab->makeDir(QStringLiteral("on/server"));
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(server + QStringLiteral("/on/server")).isDir(), 15s);
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(right->currentName(), QStringLiteral("on"), 15s);
@@ -589,7 +598,7 @@ private slots:
         });
         QTest::keyClick(right->view(), Qt::Key_F8);
         QVERIFY2(asked.contains(QStringLiteral("no trash")), qPrintable(asked));
-        QTRY_VERIFY_WITH_TIMEOUT(window.copyJobs().isEmpty(), 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QVERIFY(!QFileInfo::exists(server + QStringLiteral("/on")));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
     }

@@ -113,6 +113,62 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!session.isCommandRunning(), 15s);
     }
 
+    void followsThePanelFromTheFirstPrompt()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Panel sync supports zsh and bash");
+#endif
+        QTemporaryDir root;
+        const QString base = canonical(root.path());
+        const QString sub = QDir(base).filePath(QStringLiteral("opened later"));
+        QVERIFY(QDir().mkpath(sub));
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&m_core, &widget);
+        QSignalSpy changed(&session, &TerminalSession::directoryChanged);
+
+        // The panel moves on while the shell starts: the shell goes there at
+        // its first prompt.
+        session.start(base);
+        QVERIFY(session.followPanel(sub));
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(session.directory()), sub, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(session.syncState(), TerminalSession::SyncState::Ready, 15s);
+        // The folder it started in is not reported: the panel would go back.
+        for (const QList<QVariant> &args : std::as_const(changed))
+            QCOMPARE(canonical(args.first().toString()), sub);
+    }
+
+    void shellWithoutHooksStillMovesThePanel()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Uses /bin/sh");
+#endif
+        // sh gets no hooks: no prompt marks, so nothing waits for them.
+        const QByteArray shell = qgetenv("SHELL");
+        qputenv("SHELL", "/bin/sh");
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        core.start();
+        qputenv("SHELL", shell);
+        QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 10s);
+        QTemporaryDir root;
+        const QString base = canonical(root.path());
+        const QString sub = QDir(base).filePath(QStringLiteral("sub"));
+        const QString other = QDir(base).filePath(QStringLiteral("other"));
+        QVERIFY(QDir().mkpath(sub) && QDir().mkpath(other));
+        TerminalWidget widget;
+        widget.resize(800, 400);
+        TerminalSession session(&core, &widget);
+        QSignalSpy changed(&session, &TerminalSession::directoryChanged);
+
+        // The panel moves while the shell starts; then the shell reports a
+        // folder itself (OSC 7, as fish does).
+        session.start(base);
+        QVERIFY(session.followPanel(other));
+        type(*widget.screen(), "cd sub; printf '\\033]7;file://localhost%s\\007' \"$PWD\"\r");
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 15s);
+        QCOMPARE(canonical(changed.first().first().toString()), sub);
+    }
+
     void followsFoldersBothWays()
     {
 #ifdef Q_OS_WIN

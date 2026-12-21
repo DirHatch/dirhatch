@@ -56,6 +56,56 @@ DirHatch runs as two processes:
 - Requests that were running when the core stopped end with the error code
   `core_lost`: their result is unknown. After a restart both panels reload.
 
+## Windows and tabs
+
+A window (`MainWindow`) has tabs. Each tab is a `Workspace`: two file panels,
+their terminals, the command line, and a status bar. Tabs are independent:
+each has its own `ConnectionManager` (SSH connections), shells, copies, and
+root mode, so a root shell in one tab never gives root rights to another.
+All windows share one core.
+
+- The tab bar sits above the panels and shows from two tabs on. A tab shows
+  `user@host:folder` for the active panel, like a shell prompt: the host is
+  `local` for this computer, or the server's name as typed or its
+  `~/.ssh/config` alias (without the port). The user is the one DirHatch
+  logs in as, or the terminal's after `sudo -s`, `sudo -i`, or `su` there
+  (the hooks report it; see [Root mode](#root-mode-sudo--s-in-the-terminal)).
+  Root tabs have red text. Long titles are cut in the middle. The tooltip
+  shows both panels' locations. Tabs can be moved with the mouse.
+- When the tabs do not fit, buttons at the left and right ends of the tab bar
+  scroll it. Qt styles put both buttons at the right end; a proxy style on
+  the tab bar moves the left one (`TabBarStyle` in `mainwindow.cpp`), and
+  `QTabBar` itself shows the tabs between them.
+- File menu: New Window (Ctrl+N; Cmd+N on macOS) and New Tab (Ctrl+T) open
+  the home folder in both panels. New Window with Current Tabs (Ctrl+Shift+N)
+  opens the window's tabs again, and New Tab with Current Panels
+  (Ctrl+Shift+T) the current tab's folders, on servers too (each tab
+  connects on its own). A tab's shell starts in its active panel's folder.
+- Window menu: Show Previous Tab and Show Next Tab go round: Cmd+Shift+[ and
+  Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab,
+  elsewhere. Each action has one key sequence per key: Qt finds two
+  sequences that match the same keys ambiguous and runs neither (on macOS,
+  Cmd+Shift+] also matches Cmd+}). Ctrl+Shift+Tab, not Ctrl+Shift+Backtab,
+  because Windows reports Shift+Tab as Tab.
+- A tab moves to another window as it is: the `Workspace` widget changes its
+  parent, so its shells, connections, copies, and editor keep running.
+  Dragging a tab out of the tab bar (a bar's height away) takes it from
+  `QTabBar`, which only moves tabs within the bar: dropped on another window
+  it goes there (at the tab under the mouse, if over that tab bar), dropped
+  outside all windows it opens in a new window there, and Esc cancels.
+  Window → Move Tab to New Window does the same from the menu. A window whose
+  last tab moves away closes.
+- Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask first. So does the
+  window's close button; quitting the app does not. "Don't ask again" in the
+  question turns it off (setting `window/askBeforeClosing`), and the File
+  menu item Ask Before Closing Tabs and Windows turns it on again. Closing
+  the last tab closes the window. An editor with unsaved changes asks to save
+  them before its tab or window closes.
+- A tab that is not shown never takes the keyboard focus (Qt would give it
+  to a hidden widget); the widget gets it when the tab is shown.
+- On Windows and Linux, the terminal gets Ctrl keys first (Ctrl+W deletes a
+  word in the shell); use these commands from the panels or the menu there.
+
 ## File panels
 
 - Each panel shows one folder through a `DirectoryModel`. The model sends a
@@ -78,7 +128,7 @@ DirHatch runs as two processes:
 - Alt+O (Option+O on macOS) opens the folder under the cursor in the other
   panel (`..`: the parent; a file: this folder), and Alt+I opens this
   panel's folder there, on the same server too. The keyboard stays in the
-  active panel. `MainWindow` takes these keys before the command line,
+  active panel. `Workspace` takes these keys before the command line,
   because Option+O types "ø" on macOS. `isAltLetter()` in `keys.h` also
   matches the physical key on macOS and Windows, so they work with other
   keyboard layouts.
@@ -89,7 +139,7 @@ away while loading. Run it from a release build.
 
 ## Window modes
 
-Ctrl+O switches between two modes (`MainWindow`):
+Ctrl+O switches a tab between two modes (`Workspace`):
 
 - **Panels mode** (the default): the terminal is hidden and a command line
   (`CommandLine`) sits under the panels. The panel keeps the keyboard focus;
@@ -448,7 +498,10 @@ the terminal follows the active panel, also when you switch panels.
   panel becomes active (Tab or a click), and the shell
   waits at an empty prompt (after a prompt end mark, before the user typed
   anything), `TerminalSession` changes the shell's folder. While a command
-  runs, nothing is sent.
+  runs, nothing is sent. While the shell is still starting, it changes to
+  the panel's folder at its first prompt, and the folder it started in is
+  not sent to the panel: the panel moved on since (for example in a new
+  tab, opened while a slow shell starts).
   - zsh: the hook announces `dirhatch=zle` in its prompt start mark. DirHatch
     then sends a hidden key (`ESC [5001~`, the folder percent-encoded, BEL).
     A zsh widget changes the folder and redraws the prompt; no command

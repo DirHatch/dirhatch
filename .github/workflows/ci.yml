@@ -130,6 +130,9 @@ jobs:
         run: ctest --preset "${{ matrix.preset }}" --output-on-failure
         env:
           QT_QPA_PLATFORM: offscreen
+          # Without a console (as here), Qt Test on Windows writes its
+          # results to the debugger log instead of the CI log.
+          QT_FORCE_STDERR_LOGGING: "1"
 
   pr-title:
     name: PR title
