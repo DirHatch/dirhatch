@@ -165,6 +165,14 @@ class TestMainWindow : public QObject
     QString m_closeQuestion;
 
 private slots:
+    void initTestCase()
+    {
+        // Keep the user's DirHatch settings out of the tests. Without an
+        // organization name, QSettings cannot write on Windows.
+        QCoreApplication::setOrganizationName(QStringLiteral("DirHatch-tests"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_mainwindow"));
+    }
+
     void init()
     {
         m_dir = canonical(m_root.path()) + QStringLiteral("/w") + QString::number(++m_count);
@@ -1100,6 +1108,8 @@ private slots:
     void closingATabAsksTheEditorFirst()
     {
         MainWindow::setAsksBeforeClosing(false);
+        // Else a close question would wait for an answer.
+        QVERIFY(!MainWindow::asksBeforeClosing());
         CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
         MainWindow window(&core);
         Workspace *first = window.currentWorkspace();
