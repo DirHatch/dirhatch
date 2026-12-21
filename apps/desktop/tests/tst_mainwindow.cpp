@@ -960,6 +960,12 @@ private slots:
         QCOMPARE(bar->tabText(1), fresh->title());
         QVERIFY(fresh->terminalSession() != tab->terminalSession());
         QVERIFY(fresh->connections() != tab->connections());
+        // A disk's top folder has no name: the title shows "/" or "C:\".
+        fresh->leftPanel()->model()->open(QDir::rootPath());
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            fresh->title().endsWith(QStringLiteral("@local:") +
+                                    QDir::toNativeSeparators(QDir::rootPath())),
+            qPrintable(fresh->title()), 15s);
 
         // A tab that is not shown does not take the keyboard (here: it goes
         // to terminal mode, as for a long command); it gets it when shown.

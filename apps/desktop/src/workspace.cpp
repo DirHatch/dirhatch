@@ -276,9 +276,17 @@ QString Workspace::title() const
     const QString path = model->path();
     if (path.isEmpty())
         return tr("New Tab");
-    QString folder = path.section(u'/', -1, -1, QString::SectionSkipEmpty);
-    if (folder.isEmpty())
-        folder = model->isLocal() ? QDir::toNativeSeparators(path) : path;
+    QString folder;
+    if (model->isLocal()) {
+        // Windows paths come with backslashes.
+        const QString clean = QDir::fromNativeSeparators(path);
+        folder = QDir(clean).isRoot() ? QDir::toNativeSeparators(clean)
+                                      : clean.section(u'/', -1, -1, QString::SectionSkipEmpty);
+    } else {
+        folder = path.section(u'/', -1, -1, QString::SectionSkipEmpty);
+        if (folder.isEmpty())
+            folder = path;
+    }
     QString host = QStringLiteral("local");
     if (!model->isLocal()) {
         // The name the user typed or the ~/.ssh/config alias, without the
