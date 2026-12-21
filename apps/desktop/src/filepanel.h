@@ -2,11 +2,13 @@
 
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 class QLabel;
 class QMouseEvent;
 class QLineEdit;
+class QMessageBox;
 class QTableView;
 
 namespace dirhatch {
@@ -90,6 +92,7 @@ private:
     void setActive(bool active);
     void updatePath();
     void updateStatus();
+    void showError();
     void ensureCurrentRow();
     void endQuickSearch();
     // Toggles the mark of the current entry and moves the cursor by step.
@@ -106,6 +109,7 @@ private:
     QTableView *m_view;
     QLineEdit *m_searchEdit;
     QLabel *m_statusLabel;
+    QPointer<QMessageBox> m_errorBox;
 };
 
 } // namespace dirhatch

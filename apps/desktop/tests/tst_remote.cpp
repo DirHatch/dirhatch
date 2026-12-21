@@ -259,13 +259,23 @@ private slots:
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
         ConnectionManager connections(&m_core);
         connections.setPromptHandler(&prompts);
-        DirectoryModel model(&m_core, &connections);
+        FilePanel panel(&m_core, &connections);
+        const QSize hint = panel.sizeHint();
+        const QSize minimum = panel.minimumSizeHint();
+        DirectoryModel &model = *panel.model();
         model.openAt(QStringLiteral("test"), {});
         QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
+        writeFile(path, saved);
         QVERIFY2(model.errorString().contains(QStringLiteral("ssh-keygen -R")),
                  qPrintable(model.errorString()));
         QVERIFY(prompts.asked.isEmpty());
-        writeFile(path, saved);
+        // The long error is shown in a box and does not make the panel wider.
+        QCOMPARE(panel.sizeHint().width(), hint.width());
+        QCOMPARE(panel.minimumSizeHint().width(), minimum.width());
+        auto *box = panel.findChild<QMessageBox *>();
+        QVERIFY(box);
+        QCOMPARE(box->informativeText(), model.errorString());
+        box->close();
     }
 
     void runsTerminalOnServer()
