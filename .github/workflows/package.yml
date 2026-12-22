@@ -5,22 +5,13 @@
 # and keeps them as workflow artifacts (download them from the run's page;
 # GitHub asks you to sign in). These builds are not signed and are not
 # releases. The release workflow will call this one with release: true.
+#
+# Runs only when started by hand (Actions > Packages > Run workflow, or
+# `gh workflow run package.yml --ref <branch>`): hosted macOS runners are
+# often not available, and packages are not needed for every change.
 name: Packages
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - .github/workflows/package.yml
-      - packaging/**
-      - CMakeLists.txt
-      - CMakePresets.json
-      - apps/desktop/CMakeLists.txt
-      - apps/desktop/icons/**
-      - core/CMakeLists.txt
-      - third_party/CMakeLists.txt
-      - version.txt
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -39,7 +30,7 @@ concurrency:
 env:
   QT_VERSION: "6.12.1"
   WIX_VERSION: "7.0.1"
-  RETENTION_DAYS: ${{ github.event_name == 'push' && 30 || 7 }}
+  RETENTION_DAYS: 14
 
 jobs:
   linux:

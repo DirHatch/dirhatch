@@ -81,10 +81,11 @@ and Intel; needs a universal Qt, such as the one from the Qt installer).
 
 ### Installers
 
-The scripts in `packaging/` build the installers. CI runs the same scripts
-(`.github/workflows/package.yml`), so you can download the installers of
-any build on `main`, or of a pull request that changes packaging, from the
-run's page on GitHub (you must be signed in). These builds are not signed.
+The scripts in `packaging/` build the installers. The Packages workflow
+(`.github/workflows/package.yml`) runs the same scripts on CI when a
+maintainer starts it by hand (Actions > Packages > Run workflow, for any
+branch). Download the installers from the run's page on GitHub (you must be
+signed in); they are kept for 14 days. These builds are not signed.
 
 | System | Command (from the repository root) | Result in |
 |---|---|---|
