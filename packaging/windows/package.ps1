@@ -25,6 +25,8 @@ $Wix = if ($env:WIX) { $env:WIX }
        else { 'C:\tools\wix\wix.exe' }
 $Version = (Get-Content version.txt -TotalCount 1).Trim()
 $NameVersion = if ($env:PACKAGE_VERSION) { $env:PACKAGE_VERSION } else { $Version }
+# MSI versions are numbers only: 0.2.0-alpha.1 installs as 0.2.0.
+$MsiVersion = ($Version -split '[-+]', 2)[0]
 
 function Invoke-Native {
     param([string]$Exe, [string[]]$Arguments)
@@ -70,7 +72,7 @@ Compress-Archive -Path $App -DestinationPath (Join-Path $Out "DirHatch-$NameVers
 # a year, then the Open Source Maintenance Fee applies:
 # https://docs.firegiant.com/wix/osmf/
 Invoke-Native $Wix @('build', '-acceptEula', 'wix7', '-arch', 'x64',
-    '-d', "Version=$Version", '-d', "AppDir=$App",
+    '-d', "Version=$MsiVersion", '-d', "AppDir=$App",
     '-d', "Icon=$(Join-Path $Root 'apps\desktop\icons\dirhatch.ico')",
     '-o', (Join-Path $Out "DirHatch-$NameVersion-windows-x64.msi"),
     (Join-Path $PSScriptRoot 'DirHatch.wxs'))

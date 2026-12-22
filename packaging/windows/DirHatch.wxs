@@ -8,7 +8,11 @@
   <!-- Never change the UpgradeCode: Windows uses it to find older versions. -->
   <Package Name="DirHatch" Manufacturer="Diverse Digital Solution Inc" Version="$(var.Version)"
            UpgradeCode="A35D7D58-2429-4EA4-8935-41443D3534D0" Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of DirHatch is already installed." />
+    <!-- Pre-releases have the version without their suffix (0.2.0-alpha.1,
+         0.2.0-alpha.2, and 0.2.0 are all 0.2.0), so the same version must
+         replace the installed one too. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of DirHatch is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="dirhatch.ico" SourceFile="$(var.Icon)" />
