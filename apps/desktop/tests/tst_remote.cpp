@@ -23,6 +23,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -240,20 +241,17 @@ private slots:
                  qPrintable(model.errorString()));
     }
 
-    void refusesChangedHostKey()
+    void asksAboutChangedHostKey()
     {
         const QString path = m_home.filePath(QStringLiteral(".ssh/known_hosts"));
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QByteArray saved = file.readAll();
-        file.close();
+        const QByteArray saved = readFile(path);
         // Another (valid) ed25519 key for the same server.
-        writeFile(
-            path,
-            QStringLiteral("[127.0.0.1]:%1 ssh-ed25519 "
-                           "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n")
-                .arg(m_port)
-                .toUtf8());
+        const QByteArray fakeKey =
+            "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        const QString host = QStringLiteral("[127.0.0.1]:%1").arg(m_port);
+        const QByteArray changed = host.toUtf8() + " ssh-ed25519 " + fakeKey + "\n";
+        writeFile(path, changed);
+        const auto restore = qScopeGuard([&] { writeFile(path, saved); });
 
         ScriptedPrompts prompts;
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
@@ -265,10 +263,10 @@ private slots:
         DirectoryModel &model = *panel.model();
         model.openAt(QStringLiteral("test"), {});
         QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Failed, 15s);
-        writeFile(path, saved);
+        QCOMPARE(readFile(path), changed);
         QVERIFY2(model.errorString().contains(QStringLiteral("ssh-keygen -R")),
                  qPrintable(model.errorString()));
-        QVERIFY(prompts.asked.isEmpty());
+        QCOMPARE(prompts.asked, QList{dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY_CHANGED});
         // The long error is shown in a box and does not make the panel wider.
         QCOMPARE(panel.sizeHint().width(), hint.width());
         QCOMPARE(panel.minimumSizeHint().width(), minimum.width());
@@ -276,6 +274,16 @@ private slots:
         QVERIFY(box);
         QCOMPARE(box->informativeText(), model.errorString());
         box->close();
+
+        // Replacing the key removes the old one and connects.
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY_CHANGED] = {"yes"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        model.openAt(QStringLiteral("test"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Loaded, 15s);
+        QCOMPARE(readFile(path + QStringLiteral(".old")), changed);
+        const QByteArray replaced = readFile(path);
+        QVERIFY2(!replaced.contains(fakeKey) && replaced.contains(host.toUtf8()),
+                 replaced.constData());
     }
 
     void runsTerminalOnServer()

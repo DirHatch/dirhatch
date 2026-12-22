@@ -240,13 +240,19 @@ message ConnectPrompt {
     KIND_PASSWORD = 1;
     KIND_PASSPHRASE = 2;
     KIND_KEYBOARD_INTERACTIVE = 3;
-    // Trust a new host key: answer "yes" to accept. A changed key is never
-    // asked about; the connection fails with "host_key_changed".
+    // Trust a new host key: answer "yes" to accept.
     KIND_HOST_KEY = 4;
     // Forward the local SSH agent to this server (its ForwardAgent is not
     // in the config, and an agent is running): answer "yes" or "no". Asked
     // after logging in; cancelling means "no".
     KIND_FORWARD_AGENT = 5;
+    // The server's key differs from its keys in the user's known_hosts:
+    // answer "yes" to remove the old keys (the file is kept as
+    // "known_hosts.old") and trust the new key. Any other answer, or
+    // cancelling, fails with "host_key_changed". Not asked when
+    // StrictHostKeyChecking is yes or an old key is in a file DirHatch does
+    // not change (the global known_hosts).
+    KIND_HOST_KEY_CHANGED = 6;
   }
 
   uint32 prompt_id = 1;
@@ -518,6 +524,10 @@ message FileWriteRequest {
   string expect_file_id = 9;
   // Save even in a folder that fails with "unsafe_folder".
   bool allow_unsafe_folder = 10;
+  // Create a new file at path, with mode 0644 (less with the umask). It
+  // fails with "exists" if something is there, also a link. expect_* and
+  // overwrite are not used.
+  bool create = 11;
 }
 
 // FileWriteNeed asks for the next part of the text.

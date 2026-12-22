@@ -171,6 +171,44 @@ func TestSaveRefusesChangedFile(t *testing.T) {
 	}
 }
 
+func TestSaveCreatesOnlyNewFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "new.txt")
+	opts := SaveOptions{Create: true, Encoding: "windows-1251"}
+
+	// A failed create leaves no file.
+	if _, err := save(path, "😀", opts); code(err) != CodeUnsupportedChar {
+		t.Fatalf("error %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("left files behind: %v", entries)
+	}
+	if _, err := save(path, "Привіт", opts); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "\xcf\xf0\xe8\xe2\xb3\xf2" {
+		t.Fatalf("file %q", got)
+	}
+
+	// Something is there now: it is kept.
+	if _, err := save(path, "other", opts); code(err) != CodeExists {
+		t.Fatalf("existing file: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(dir, "link.txt")
+		os.Symlink(filepath.Join(dir, "missing.txt"), link)
+		if _, err := save(link, "other", opts); code(err) != CodeExists {
+			t.Fatalf("link: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "missing.txt")); err == nil {
+			t.Fatal("created the file the link leads to")
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != "\xcf\xf0\xe8\xe2\xb3\xf2" {
+		t.Fatalf("file %q", got)
+	}
+}
+
 func TestSaveKeepsOldFileOnUnsupportedCharacter(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")

@@ -18,8 +18,8 @@ namespace dirhatch {
 class CoreCall;
 class CoreClient;
 
-// The built-in viewer (F3) and editor (F4), on Scintilla (ADR-0015). It
-// covers the panels; Esc or F10 closes it.
+// The built-in viewer (F3) and editor (F4, and Shift+F4 for a new file), on
+// Scintilla (ADR-0015). It covers the panels; Esc or F10 closes it.
 //
 // The core reads the file (local, on a server, or as root) and sends it as
 // UTF-8; the view never touches the disk. Saving sends the text back, and
@@ -55,12 +55,15 @@ public:
     ~EditorView() override;
 
     // Starts reading the file. encoding: a WHATWG label, or "" to detect it.
-    void open(const File &file, bool edit, const QString &encoding = {});
+    // With create, a missing file opens empty, and the first save creates it.
+    void open(const File &file, bool edit, const QString &encoding = {}, bool create = false);
 
     const File &file() const { return m_file; }
     bool isEditing() const { return m_editing; }
     bool isLoaded() const { return m_loaded; }
     bool isSaving() const { return m_saving; }
+    // The file does not exist yet: open() created it in the editor only.
+    bool isNew() const { return m_new; }
     bool isModified() const;
     // Closing now would lose changes: they are not saved, or being saved.
     bool hasUnsavedChanges() const { return m_saving || (m_editing && m_loaded && isModified()); }
@@ -105,6 +108,7 @@ private:
              std::function<void(Answer)> done);
     void read(bool allowBinary);
     void onReadFinished(const QString &errorCode, const QString &errorMessage, bool allowBinary);
+    void startNewFile();
     void finishLoading();
     void startSave(bool overwrite);
     void sendNextPart(quint64 writeId);
@@ -137,6 +141,9 @@ private:
     bool m_loaded = false;
     bool m_saving = false;
     bool m_closeAfterSave = false;
+    // open() with create: a missing file starts empty.
+    bool m_create = false;
+    bool m_new = false;
     // Where to go back to after reading the file again.
     qint64 m_restoreLine = -1;
     qint64 m_restoreFirstLine = 0;

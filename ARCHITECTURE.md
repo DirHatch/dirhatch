@@ -360,6 +360,13 @@ component) and Lexilla (its syntax-color lexers), both in `third_party/`. The
 view (`EditorView`) covers the panels; Esc or F10 closes it. It works the
 same for local files, files on a server, and root panels.
 
+- Shift+F4 asks for a file name in the panel's folder and edits it. If the
+  file does not exist (`file_read` fails with `not_found`), the editor
+  starts empty in UTF-8, and nothing is written until the first save
+  (F2 saves an empty file). That save sends `file_write` with `create`:
+  the core creates the file exclusively (0644, less with the umask) and
+  fails with `exists` if something is there, also a link; the app then
+  asks before saving with `overwrite`.
 - This is the only place where file contents pass through the app. The
   core reads and writes the file; the app never opens it itself.
 - `file_read` (connection, folder, name; the core joins them): the core
@@ -415,11 +422,16 @@ client (`core/internal/remote`) and reads folders over SFTP.
   it, so the user is not asked for keys that do not matter.
 - Host keys are checked against `known_hosts`, like OpenSSH. A new key is
   shown to the user (or accepted, depending on `StrictHostKeyChecking`) and
-  added to `known_hosts`. A changed or revoked key always stops the
-  connection; there is no way to connect anyway.
+  added to `known_hosts`. A revoked key always stops the connection. A
+  changed key also stops it, but the user is asked whether to replace the
+  key (for a reinstalled server): "Replace Key" removes the old keys of the
+  host from the user's `known_hosts`, like `ssh-keygen -R` (the old file is
+  kept as `known_hosts.old`), and trusts the new key. There is no such
+  question with `StrictHostKeyChecking yes`, or when an old key is in the
+  global `known_hosts` or is a `@cert-authority` line.
 - `connect` runs until the connection is open. When the core needs a
-  password, a passphrase, or a decision about a new host key, it sends a
-  `connect_prompt` event, and the app answers with `connect_answer`. Answers
+  password, a passphrase, or a decision about a new or changed host key, it
+  sends a `connect_prompt` event, and the app answers with `connect_answer`. Answers
   are never logged or stored. The response is a connection ID that
   `list_dir` uses; 0 means the local disk.
 - Keepalives detect a dead connection; listing then fails with

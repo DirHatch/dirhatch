@@ -42,7 +42,11 @@ These promises are part of the design
 
 - **Passwords and passphrases** are never written to disk or to logs.
 - **Host keys** are checked against your `known_hosts`. If a server's key has
-  changed, DirHatch does not connect, and there is no way to connect anyway.
+  changed, DirHatch does not connect with the new key as it is. It shows the
+  old and new fingerprints and asks whether to replace the key; the default
+  answer is no. Only "Replace Key" removes the old key from your
+  `known_hosts` (the old file is kept as `known_hosts.old`). With
+  `StrictHostKeyChecking yes` there is no question, and no way to connect.
 - **SSH agent forwarding** is only used if your `~/.ssh/config` or you allow
   it for that server. Copying directly between two servers also forwards the
   agent to the source server, for that copy only. Root on a server can use a

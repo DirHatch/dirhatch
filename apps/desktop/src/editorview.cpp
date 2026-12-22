@@ -10,6 +10,7 @@
 #include <ScintillaEditBase.h>
 
 #include <QCheckBox>
+#include <QDir>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -211,13 +212,15 @@ void EditorView::changeEvent(QEvent *event)
     QWidget::changeEvent(event);
 }
 
-void EditorView::open(const File &file, bool edit, const QString &encoding)
+void EditorView::open(const File &file, bool edit, const QString &encoding, bool create)
 {
     if (m_call)
         m_call->cancel();
     m_file = file;
     m_editing = edit;
     m_encoding = encoding;
+    m_create = create;
+    m_new = false;
     m_loaded = false;
     m_editor->send(SCI_SETREADONLY, 0);
     m_editor->send(SCI_CLEARALL);
@@ -275,6 +278,10 @@ void EditorView::onReadFinished(const QString &code, const QString &message, boo
         finishLoading();
         return;
     }
+    if (code == QLatin1String("not_found") && m_create) {
+        startNewFile();
+        return;
+    }
     if (code == QLatin1String("binary") && !allowBinary) {
         ask(tr("“%1” looks like a binary file. Editing it can damage it. Open it anyway?")
                 .arg(m_file.name),
@@ -304,6 +311,25 @@ void EditorView::onReadFinished(const QString &code, const QString &message, boo
     else
         text = tr("Could not read “%1”: %2").arg(m_file.name, message);
     emit failed(text);
+}
+
+void EditorView::startNewFile()
+{
+    m_new = true;
+    // The core joins local paths with the system's separators; server and
+    // root panel paths always use "/".
+    m_path = m_file.connectionId == 0
+                 ? QDir::toNativeSeparators(QDir(m_file.dir).filePath(m_file.name))
+                 : m_file.dir + (m_file.dir.endsWith(u'/') ? QString() : QStringLiteral("/")) +
+                       m_file.name;
+    m_size = 0;
+    m_modifiedMs = 0;
+    m_fileId.clear();
+    if (m_encoding.isEmpty())
+        m_encoding = QStringLiteral("utf-8");
+    m_bom = false;
+    m_binary = false;
+    finishLoading();
 }
 
 void EditorView::finishLoading()
@@ -395,6 +421,13 @@ void EditorView::reopen(const QString &encoding)
 {
     if (!m_loaded || m_saving)
         return;
+    // Nothing to read yet: the encoding is for the first save.
+    if (m_new) {
+        m_encoding = encoding;
+        m_bom = false;
+        updateStatus();
+        return;
+    }
     auto go = [this, encoding] {
         m_restoreLine = m_editor->send(SCI_LINEFROMPOSITION, m_editor->send(SCI_GETCURRENTPOS));
         m_restoreFirstLine = m_editor->send(SCI_GETFIRSTVISIBLELINE);
@@ -436,6 +469,7 @@ void EditorView::startSave(bool overwrite)
     write.setExpectModifiedUnixMs(m_modifiedMs);
     write.setExpectFileId(m_fileId);
     write.setOverwrite(overwrite);
+    write.setCreate(m_new && !overwrite);
     write.setAllowUnsafeFolder(m_unsafeFolderOk);
     ipc::Request request;
     request.setFileWrite(write);
@@ -486,6 +520,7 @@ void EditorView::onSaveFinished(bool ok, const QString &code, const QString &mes
     m_saveText.clear();
     m_editor->send(SCI_SETREADONLY, 0);
     if (ok) {
+        m_new = false;
         m_editor->send(SCI_SETSAVEPOINT);
         updateHeader();
         emit saved();
@@ -500,6 +535,18 @@ void EditorView::onSaveFinished(bool ok, const QString &code, const QString &mes
         emit closeCancelled();
     if (code == QLatin1String("changed")) {
         ask(tr("“%1” was changed or deleted since it was opened. Save your text over it anyway?")
+                .arg(m_file.name),
+            tr("Overwrite"), {}, [this, closeAfterSave](Answer answer) {
+                if (answer == Answer::Yes) {
+                    m_closeAfterSave = closeAfterSave;
+                    startSave(true);
+                }
+            });
+        return;
+    }
+    if (code == QLatin1String("exists")) {
+        ask(tr("“%1” was created by someone else since the editor opened. Save your text over "
+               "it anyway?")
                 .arg(m_file.name),
             tr("Overwrite"), {}, [this, closeAfterSave](Answer answer) {
                 if (answer == Answer::Yes) {
@@ -733,6 +780,8 @@ void EditorView::updateHeader()
         state = tr("Saving…");
     else if (m_editing && isModified())
         state = tr("Modified");
+    else if (m_new)
+        state = tr("New file");
     QString text = (m_editing ? tr("Edit: %1") : tr("View: %1")).arg(where);
     if (!state.isEmpty())
         text += QStringLiteral("  —  ") + state;

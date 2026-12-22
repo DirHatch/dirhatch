@@ -894,6 +894,80 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
     }
 
+    void shiftF4EditsNewFiles()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        openWindow(window, core);
+        FilePanel *panel = tab->leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+        const QString path = m_dir + QStringLiteral("/new.py");
+
+        // Shift+F4 asks for a name; a missing file opens empty in the editor.
+        // Closing it unchanged creates nothing.
+        QTimer::singleShot(200, this, [] {
+            if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                dialog->setTextValue(QStringLiteral("new.py"));
+                dialog->accept();
+            }
+        });
+        QTest::keyClick(view, Qt::Key_F4, Qt::ShiftModifier);
+        EditorView *editor = tab->editorView();
+        QVERIFY(editor);
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        QVERIFY(editor->isNew() && editor->isEditing());
+        QCOMPARE(editor->text(), QByteArray());
+        QCOMPARE(editor->language(), QStringLiteral("Python"));
+        QTest::keyClick(editor->editor(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
+        QVERIFY(!QFileInfo::exists(path));
+
+        // Saving creates it, and the cursor goes to it.
+        QVERIFY(tab->editNewFile(QStringLiteral("new.py")));
+        editor = tab->editorView();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        QTest::keyClicks(editor->editor(), QStringLiteral("print(1)"));
+        QSignalSpy saved(editor, &EditorView::saved);
+        QTest::keyClick(editor->editor(), Qt::Key_F2);
+        QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 15s);
+        QCOMPARE(readFile(path), QByteArray("print(1)"));
+        QVERIFY(!editor->isNew());
+        QTest::keyClick(editor->editor(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("new.py"), 15s);
+
+        // An existing file opens as it is.
+        QVERIFY(tab->editNewFile(QStringLiteral("new.py")));
+        editor = tab->editorView();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        QVERIFY(!editor->isNew());
+        QCOMPARE(editor->text(), QByteArray("print(1)"));
+        QTest::keyClick(editor->editor(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
+
+        // Created by someone else meanwhile: saving asks first.
+        const QString other = m_dir + QStringLiteral("/other.txt");
+        QVERIFY(tab->editNewFile(QStringLiteral("other.txt")));
+        editor = tab->editorView();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->isLoaded(), 15s);
+        writeFile(other, "theirs");
+        QTest::keyClicks(editor->editor(), QStringLiteral("mine"));
+        QSignalSpy savedOther(editor, &EditorView::saved);
+        QTest::keyClick(editor->editor(), Qt::Key_F2);
+        answer(editor, QStringLiteral("Overwrite"));
+        QTRY_COMPARE_WITH_TIMEOUT(savedOther.count(), 1, 15s);
+        QCOMPARE(readFile(other), QByteArray("mine"));
+        QTest::keyClick(editor->editor(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->editorView(), 15s);
+
+        // Only plain names.
+        for (const char *name : {"sub/x.txt", ".", ".."})
+            QVERIFY(!tab->editNewFile(QLatin1String(name)));
+        QVERIFY(!tab->editorView());
+    }
+
     void terminalFollowsTheActivePanel()
     {
 #ifdef Q_OS_WIN

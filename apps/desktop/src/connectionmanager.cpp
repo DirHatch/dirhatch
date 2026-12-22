@@ -82,6 +82,26 @@ void DialogPromptHandler::ask(const ipc::ConnectPrompt &prompt,
                                                  : std::nullopt);
             return;
         }
+        if (prompt.kind() == ipc::ConnectPrompt::Kind::KIND_HOST_KEY_CHANGED) {
+            QMessageBox box(
+                QMessageBox::Warning, QObject::tr("Server key changed"),
+                QObject::tr("%1\n\nSomeone may be pretending to be %2, or the server was "
+                            "reinstalled. Replace the key only if you know that the server got a "
+                            "new key, and the new fingerprint above is the server's.\n\n"
+                            "Remove the old key from known_hosts and trust the new key?")
+                    .arg(prompt.message(), prompt.host()),
+                QMessageBox::NoButton, parent);
+            box.setTextFormat(Qt::PlainText);
+            QPushButton *replace =
+                box.addButton(QObject::tr("Replace Key"), QMessageBox::DestructiveRole);
+            QPushButton *cancel = box.addButton(QMessageBox::Cancel);
+            box.setDefaultButton(cancel);
+            box.setEscapeButton(cancel);
+            box.exec();
+            reply(box.clickedButton() == replace ? std::optional<QString>(QStringLiteral("yes"))
+                                                 : std::nullopt);
+            return;
+        }
         QString title;
         switch (prompt.kind()) {
         case ipc::ConnectPrompt::Kind::KIND_PASSWORD:
@@ -348,8 +368,9 @@ QString ConnectionManager::errorText(const QString &code, const QString &message
         return tr("Could not sign in: %1").arg(message);
     if (code == QLatin1String("host_key_changed"))
         return tr("The server's key has changed, so DirHatch did not connect: someone may be "
-                  "pretending to be the server. If the server was reinstalled, remove the old key "
-                  "with \"ssh-keygen -R <host>\" and try again. Details: %1")
+                  "pretending to be the server. If the server was reinstalled, connect again and "
+                  "replace the key, or remove the old key with \"ssh-keygen -R <host>\". "
+                  "Details: %1")
             .arg(message);
     if (code == QLatin1String("host_key_revoked"))
         return tr("The server's key is revoked, so DirHatch did not connect.");

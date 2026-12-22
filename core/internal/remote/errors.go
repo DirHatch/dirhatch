@@ -43,6 +43,10 @@ const (
 	// PromptForwardAgent asks whether to forward the local SSH agent to a
 	// server whose ForwardAgent is not set in the config: answer "yes".
 	PromptForwardAgent
+	// PromptHostKeyChanged asks to replace the known keys of a server whose
+	// key has changed: answer "yes" to remove the old keys from known_hosts
+	// and trust the new one.
+	PromptHostKeyChanged
 )
 
 // Prompt is a question for the user.

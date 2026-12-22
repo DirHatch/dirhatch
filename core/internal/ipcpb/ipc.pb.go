@@ -143,13 +143,19 @@ const (
 	ConnectPrompt_KIND_PASSWORD             ConnectPrompt_Kind = 1
 	ConnectPrompt_KIND_PASSPHRASE           ConnectPrompt_Kind = 2
 	ConnectPrompt_KIND_KEYBOARD_INTERACTIVE ConnectPrompt_Kind = 3
-	// Trust a new host key: answer "yes" to accept. A changed key is never
-	// asked about; the connection fails with "host_key_changed".
+	// Trust a new host key: answer "yes" to accept.
 	ConnectPrompt_KIND_HOST_KEY ConnectPrompt_Kind = 4
 	// Forward the local SSH agent to this server (its ForwardAgent is not
 	// in the config, and an agent is running): answer "yes" or "no". Asked
 	// after logging in; cancelling means "no".
 	ConnectPrompt_KIND_FORWARD_AGENT ConnectPrompt_Kind = 5
+	// The server's key differs from its keys in the user's known_hosts:
+	// answer "yes" to remove the old keys (the file is kept as
+	// "known_hosts.old") and trust the new key. Any other answer, or
+	// cancelling, fails with "host_key_changed". Not asked when
+	// StrictHostKeyChecking is yes or an old key is in a file DirHatch does
+	// not change (the global known_hosts).
+	ConnectPrompt_KIND_HOST_KEY_CHANGED ConnectPrompt_Kind = 6
 )
 
 // Enum value maps for ConnectPrompt_Kind.
@@ -161,6 +167,7 @@ var (
 		3: "KIND_KEYBOARD_INTERACTIVE",
 		4: "KIND_HOST_KEY",
 		5: "KIND_FORWARD_AGENT",
+		6: "KIND_HOST_KEY_CHANGED",
 	}
 	ConnectPrompt_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED":          0,
@@ -169,6 +176,7 @@ var (
 		"KIND_KEYBOARD_INTERACTIVE": 3,
 		"KIND_HOST_KEY":             4,
 		"KIND_FORWARD_AGENT":        5,
+		"KIND_HOST_KEY_CHANGED":     6,
 	}
 )
 
@@ -3585,8 +3593,12 @@ type FileWriteRequest struct {
 	ExpectFileId string `protobuf:"bytes,9,opt,name=expect_file_id,json=expectFileId,proto3" json:"expect_file_id,omitempty"`
 	// Save even in a folder that fails with "unsafe_folder".
 	AllowUnsafeFolder bool `protobuf:"varint,10,opt,name=allow_unsafe_folder,json=allowUnsafeFolder,proto3" json:"allow_unsafe_folder,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Create a new file at path, with mode 0644 (less with the umask). It
+	// fails with "exists" if something is there, also a link. expect_* and
+	// overwrite are not used.
+	Create        bool `protobuf:"varint,11,opt,name=create,proto3" json:"create,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FileWriteRequest) Reset() {
@@ -3685,6 +3697,13 @@ func (x *FileWriteRequest) GetExpectFileId() string {
 func (x *FileWriteRequest) GetAllowUnsafeFolder() bool {
 	if x != nil {
 		return x.AllowUnsafeFolder
+	}
+	return false
+}
+
+func (x *FileWriteRequest) GetCreate() bool {
+	if x != nil {
+		return x.Create
 	}
 	return false
 }
@@ -4065,7 +4084,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\fForwardAgent\x12\x1d\n" +
 	"\x19FORWARD_AGENT_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11FORWARD_AGENT_YES\x10\x01\x12\x14\n" +
-	"\x10FORWARD_AGENT_NO\x10\x02\"\xf2\x02\n" +
+	"\x10FORWARD_AGENT_NO\x10\x02\"\x8d\x03\n" +
 	"\rConnectPrompt\x12\x1b\n" +
 	"\tprompt_id\x18\x01 \x01(\rR\bpromptId\x124\n" +
 	"\x04kind\x18\x02 \x01(\x0e2 .dirhatch.ipc.ConnectPrompt.KindR\x04kind\x12\x12\n" +
@@ -4073,14 +4092,15 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\amessage\x18\x04 \x01(\tR\amessage\x12\x12\n" +
 	"\x04echo\x18\x05 \x01(\bR\x04echo\x12\x19\n" +
 	"\bkey_type\x18\x06 \x01(\tR\akeyType\x12 \n" +
-	"\vfingerprint\x18\a \x01(\tR\vfingerprint\"\x8e\x01\n" +
+	"\vfingerprint\x18\a \x01(\tR\vfingerprint\"\xa9\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rKIND_PASSWORD\x10\x01\x12\x13\n" +
 	"\x0fKIND_PASSPHRASE\x10\x02\x12\x1d\n" +
 	"\x19KIND_KEYBOARD_INTERACTIVE\x10\x03\x12\x11\n" +
 	"\rKIND_HOST_KEY\x10\x04\x12\x16\n" +
-	"\x12KIND_FORWARD_AGENT\x10\x05\"\x82\x01\n" +
+	"\x12KIND_FORWARD_AGENT\x10\x05\x12\x19\n" +
+	"\x15KIND_HOST_KEY_CHANGED\x10\x06\"\x82\x01\n" +
 	"\x14ConnectAnswerRequest\x12\x1d\n" +
 	"\n" +
 	"connect_id\x18\x01 \x01(\x04R\tconnectId\x12\x1b\n" +
@@ -4189,7 +4209,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x06binary\x18\x06 \x01(\bR\x06binary\x12\x17\n" +
 	"\afile_id\x18\a \x01(\tR\x06fileId\"\"\n" +
 	"\fFileReadPage\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"\xd9\x02\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\xf1\x02\n" +
 	"\x10FileWriteRequest\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
@@ -4202,7 +4222,8 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\toverwrite\x18\b \x01(\bR\toverwrite\x12$\n" +
 	"\x0eexpect_file_id\x18\t \x01(\tR\fexpectFileId\x12.\n" +
 	"\x13allow_unsafe_folder\x18\n" +
-	" \x01(\bR\x11allowUnsafeFolder\"\x0f\n" +
+	" \x01(\bR\x11allowUnsafeFolder\x12\x16\n" +
+	"\x06create\x18\v \x01(\bR\x06create\"\x0f\n" +
 	"\rFileWriteNeed\"E\n" +
 	"\x14FileWriteDataRequest\x12\x19\n" +
 	"\bwrite_id\x18\x01 \x01(\x04R\awriteId\x12\x12\n" +

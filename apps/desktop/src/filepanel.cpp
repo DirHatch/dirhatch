@@ -222,6 +222,10 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 emit viewRequested(key->key() == Qt::Key_F4);
                 return true;
             }
+            if (key->key() == Qt::Key_F4 && plainMods == Qt::ShiftModifier) {
+                emit newFileRequested();
+                return true;
+            }
             if ((key->key() == Qt::Key_F5 || key->key() == Qt::Key_F6) &&
                 plainMods == Qt::NoModifier) {
                 emit copyRequested(key->key() == Qt::Key_F6);

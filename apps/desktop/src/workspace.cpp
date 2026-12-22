@@ -166,6 +166,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
         connect(panel, &FilePanel::makeDirRequested, this, &Workspace::startMakeDir);
         connect(panel, &FilePanel::deleteRequested, this, &Workspace::startDelete);
         connect(panel, &FilePanel::viewRequested, this, &Workspace::openEditor);
+        connect(panel, &FilePanel::newFileRequested, this, &Workspace::startNewFile);
     }
     connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
             qOverload<>(&QWidget::setFocus));
@@ -1020,6 +1021,47 @@ void Workspace::openEditor(bool edit)
     if (name.isEmpty() ||
         panel->view()->currentIndex().data(DirectoryModel::IsDirectoryRole).toBool())
         return;
+    openFile(name, edit, false);
+}
+
+void Workspace::startNewFile()
+{
+    if (m_editorView || m_lastPanel->model()->state() != DirectoryModel::State::Loaded)
+        return;
+    bool ok = false;
+    const QString name =
+        QInputDialog::getText(this, tr("New File"), tr("Name:"), QLineEdit::Normal, {}, &ok)
+            .trimmed();
+    if (!ok || name.isEmpty() || editNewFile(name))
+        return;
+    auto *box = new QMessageBox(QMessageBox::Warning, tr("New File"),
+                                tr("“%1” is not a file name. To create a file in another "
+                                   "folder, open that folder first.")
+                                    .arg(name),
+                                QMessageBox::Ok, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+}
+
+bool Workspace::editNewFile(const QString &name)
+{
+    DirectoryModel *model = m_lastPanel->model();
+#ifdef Q_OS_WIN
+    const bool badChar = name.contains(u'/') || (model->isLocal() && name.contains(u'\\'));
+#else
+    const bool badChar = name.contains(u'/');
+#endif
+    if (name.isEmpty() || badChar || name == QLatin1String(".") || name == QLatin1String(".."))
+        return false;
+    if (!m_editorView && model->state() == DirectoryModel::State::Loaded)
+        openFile(name, true, true);
+    return true;
+}
+
+void Workspace::openFile(const QString &name, bool edit, bool create)
+{
+    FilePanel *panel = m_lastPanel;
     DirectoryModel *model = panel->model();
     EditorView::File file;
     file.connectionId = model->connectionId();
@@ -1045,15 +1087,20 @@ void Workspace::openEditor(bool edit)
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->open();
     });
-    connect(view, &EditorView::saved, this, [this, destination, folder = file.dir] {
+    connect(view, &EditorView::saved, this, [this, panel, destination, folder = file.dir, name] {
         for (FilePanel *p : {m_left, m_right}) {
-            if (p->model()->destination() == destination && p->model()->path() == folder)
+            if (p->model()->destination() != destination || p->model()->path() != folder)
+                continue;
+            // The cursor goes to the file, which may be new.
+            if (p == panel)
+                p->model()->open(folder, {}, name);
+            else
                 p->refresh();
         }
     });
     m_pages->addWidget(view);
     m_pages->setCurrentWidget(view);
-    view->open(file, edit);
+    view->open(file, edit, {}, create);
     view->setFocus(Qt::OtherFocusReason);
     emit editorChanged();
 }
