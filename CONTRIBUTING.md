@@ -97,6 +97,31 @@ Build Linux packages on Ubuntu 22.04: packages built on a newer system do
 not run on older ones. The comments at the top of each script list its
 settings.
 
+### Releases
+
+The version is in `version.txt`. To make a release, a maintainer:
+
+1. Sets the new version in `version.txt` (for example `0.2.0-alpha.1`) in a
+   pull request and merges it.
+2. Tags the merged commit on `main` and pushes the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag -a v0.2.0-alpha.1 -m "DirHatch 0.2.0-alpha.1"
+   git push origin v0.2.0-alpha.1
+   ```
+
+3. The Release workflow (`.github/workflows/release.yml`) checks that the
+   tag matches `version.txt`, builds and tests the installers, adds
+   `SHA256SUMS` and GitHub attestations, and creates a draft GitHub Release.
+   Versions with a suffix (`-alpha.1`, `-beta.1`, `-rc.1`) are marked as
+   pre-releases.
+4. The maintainer edits the release notes and publishes the draft.
+
+Anyone can check that a file was built by our CI from this repository:
+`gh attestation verify <file> -R DirHatch/dirhatch`. The files are not
+signed yet.
+
 ### Changing the protobuf schema
 
 After editing a file in `proto/`, regenerate and commit the Go code:

@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: MPL-2.0
+
+# Builds a release when a maintainer pushes a version tag:
+#
+#   git tag -a v0.2.0-alpha.1 -m "DirHatch 0.2.0-alpha.1"
+#   git push origin v0.2.0-alpha.1
+#
+# The tag must match version.txt and point to a commit on main (or on a
+# release/X.Y branch). The Packages workflow builds and tests the
+# installers; this one adds SHA256SUMS and GitHub attestations and creates
+# a draft GitHub Release with them. A maintainer edits the notes and
+# publishes the draft. Versions with a suffix (-alpha.1, -beta.1, -rc.1)
+# are pre-releases. The files are not signed yet (ADR-0012).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: version
+        name: Tag, version.txt, and branch
+        run: |
+          v="$(head -n 1 version.txt)"
+          if [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match version.txt ($v)."
+            exit 1
+          fi
+          if ! grep -qE '^ *origin/(main|release/.+)$' <<< "$(git branch -r --contains HEAD)"; then
+            echo "::error::$GITHUB_REF_NAME is not on main or a release/X.Y branch."
+            exit 1
+          fi
+          case "$v" in *-*) pre=true ;; *) pre=false ;; esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
+  packages:
+    name: Packages
+    needs: check
+    uses: ./.github/workflows/package.yml
+    with:
+      release: true
+
+  publish:
+    name: Draft release
+    needs: [check, packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dirhatch-${{ needs.check.outputs.version }}-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          flags=(--draft --verify-tag --generate-notes --title "DirHatch $VERSION")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" "${flags[@]}" dist/*
