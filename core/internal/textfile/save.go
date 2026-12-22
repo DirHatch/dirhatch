@@ -170,7 +170,7 @@ func create(ctx context.Context, fsys vfs.FS, path string, enc encoding.Encoding
 		return nil, err
 	}
 	if err != nil {
-		fsys.Remove(path)
+		_ = fsys.Remove(path)
 		return nil, err
 	}
 	info, err := fsys.Lstat(path)
