@@ -701,6 +701,7 @@ keeps running in the background while the other location is shown.
 | `third_party/` | Copies of small libraries with their licenses (libvterm, Scintilla, Lexilla) |
 | `proto/` | Protobuf schemas shared by C++ and Go |
 | `scripts/` | Helper scripts used by CI |
+| `packaging/` | Scripts and files that build the installers for each system (also used by CI) |
 | `version.txt` | Product version, the only place it is stored |
 
 ## Build

@@ -79,6 +79,23 @@ build/release/apps/desktop/tests/bench_terminal
 Other presets: `release`, and `macos-universal` (one app for Apple Silicon
 and Intel; needs a universal Qt, such as the one from the Qt installer).
 
+### Installers
+
+The scripts in `packaging/` build the installers. CI runs the same scripts
+(`.github/workflows/package.yml`), so you can download the installers of
+any build on `main`, or of a pull request that changes packaging, from the
+run's page on GitHub (you must be signed in). These builds are not signed.
+
+| System | Command (from the repository root) | Result in |
+|---|---|---|
+| macOS | `packaging/macos/package.sh` (set `PRESET=macos-universal` with a universal Qt) | `build/macos/out/`: `.dmg` |
+| Linux | `packaging/linux/setup.sh` once, then `packaging/linux/package.sh` | `build/linux/out/`: AppImage, `.deb`, `.rpm`, `.tar.gz` |
+| Windows | `packaging\windows\setup.ps1` once (administrator), then `packaging\windows\package.ps1` | `build\windows\out\`: `.msi`, `.zip` |
+
+Build Linux packages on Ubuntu 22.04: packages built on a newer system do
+not run on older ones. The comments at the top of each script list its
+settings.
+
 ### Changing the protobuf schema
 
 After editing a file in `proto/`, regenerate and commit the Go code:

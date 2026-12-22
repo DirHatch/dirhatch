@@ -1,0 +1,34 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  MSI installer, built by package.ps1 with WiX v7. Per-machine install to
+  Program Files\DirHatch with a Start menu shortcut; a new version replaces
+  the old one. Variables: Version (numbers only), AppDir, Icon.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Never change the UpgradeCode: Windows uses it to find older versions. -->
+  <Package Name="DirHatch" Manufacturer="Diverse Digital Solution Inc" Version="$(var.Version)"
+           UpgradeCode="A35D7D58-2429-4EA4-8935-41443D3534D0" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of DirHatch is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="dirhatch.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="dirhatch.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://dirhatch.io" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="DirHatch" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="DirHatchExe" Source="$(var.AppDir)\dirhatch.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Name="DirHatch" Directory="ProgramMenuFolder"
+                    WorkingDirectory="INSTALLFOLDER" Icon="dirhatch.ico" Advertise="yes" />
+        </File>
+      </Component>
+      <Files Directory="INSTALLFOLDER" Include="$(var.AppDir)\**">
+        <Exclude Files="$(var.AppDir)\dirhatch.exe" />
+      </Files>
+    </Feature>
+  </Package>
+</Wix>
