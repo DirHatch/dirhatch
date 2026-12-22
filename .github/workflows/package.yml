@@ -4,7 +4,8 @@
 # installs them on clean systems, checks that the app and its core start,
 # and keeps them as workflow artifacts (download them from the run's page;
 # GitHub asks you to sign in). These builds are not signed and are not
-# releases. The release workflow will call this one with release: true.
+# releases. The Release workflow (release.yml) calls this one with
+# release: true.
 #
 # Runs only when started by hand (Actions > Packages > Run workflow, or
 # `gh workflow run package.yml --ref <branch>`): hosted macOS runners are
