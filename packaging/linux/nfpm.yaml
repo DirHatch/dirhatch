@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# .deb and .rpm packages, built by package.sh from the repository root (the
+# src paths are relative to it). Qt is bundled in /opt/dirhatch. Libraries
+# that are not bundled are dependencies; the .rpm lists them by library
+# name, so one .rpm works on Fedora, RHEL, and openSUSE.
+name: dirhatch
+arch: amd64
+platform: linux
+version: ${DIRHATCH_VERSION}
+release: 1
+section: utils
+priority: optional
+maintainer: "Diverse Digital Solution Inc <support@dirhatch.io>"
+vendor: "Diverse Digital Solution Inc"
+homepage: "https://dirhatch.io"
+license: "MPL-2.0"
+description: |
+  Dual-pane file manager for local folders and SSH servers.
+  Two file panels, SFTP, copies between servers, a built-in terminal,
+  and a viewer and editor. Qt is bundled in /opt/dirhatch.
+depends:
+  - libc6 (>= 2.34)
+  - libstdc++6
+  - libgcc-s1
+  - libgl1
+  - libegl1
+  - libopengl0
+  - libglx0
+  - libx11-6
+  - libx11-xcb1
+  - libxcb1
+  - libfontconfig1
+  - libfreetype6
+  - libgpg-error0
+  - libwayland-client0
+  - zlib1g
+overrides:
+  rpm:
+    depends:
+      - "libc.so.6()(64bit)"
+      - "libc.so.6(GLIBC_2.34)(64bit)"
+      - "libm.so.6()(64bit)"
+      - "libdl.so.2()(64bit)"
+      - "libpthread.so.0()(64bit)"
+      - "libstdc++.so.6()(64bit)"
+      - "libgcc_s.so.1()(64bit)"
+      - "libGL.so.1()(64bit)"
+      - "libEGL.so.1()(64bit)"
+      - "libOpenGL.so.0()(64bit)"
+      - "libGLX.so.0()(64bit)"
+      - "libX11.so.6()(64bit)"
+      - "libX11-xcb.so.1()(64bit)"
+      - "libxcb.so.1()(64bit)"
+      - "libfontconfig.so.1()(64bit)"
+      - "libfreetype.so.6()(64bit)"
+      - "libgpg-error.so.0()(64bit)"
+      - "libwayland-client.so.0()(64bit)"
+      - "libz.so.1()(64bit)"
+contents:
+  - src: ./build/linux/AppDir/usr/
+    dst: /opt/dirhatch/
+    type: tree
+  - src: /opt/dirhatch/bin/dirhatch
+    dst: /usr/bin/dirhatch
+    type: symlink
+  - src: ./packaging/linux/io.dirhatch.DirHatch.desktop
+    dst: /usr/share/applications/io.dirhatch.DirHatch.desktop
+  - src: ./apps/desktop/icons/hicolor/scalable/apps/dirhatch.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/dirhatch.svg
+  - src: ./apps/desktop/icons/hicolor/16x16/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/16x16/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/22x22/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/22x22/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/24x24/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/24x24/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/32x32/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/32x32/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/48x48/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/48x48/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/64x64/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/64x64/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/128x128/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/128x128/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/256x256/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/256x256/apps/dirhatch.png
+  - src: ./apps/desktop/icons/hicolor/512x512/apps/dirhatch.png
+    dst: /usr/share/icons/hicolor/512x512/apps/dirhatch.png
+  - src: ./LICENSE
+    dst: /usr/share/doc/dirhatch/copyright
+  - src: ./THIRD_PARTY.md
+    dst: /usr/share/doc/dirhatch/THIRD_PARTY.md

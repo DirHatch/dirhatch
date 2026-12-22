@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QTableView>
@@ -43,6 +44,8 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     m_statusLabel->setContentsMargins(6, 2, 6, 2);
     // It shows errors from servers.
     m_statusLabel->setTextFormat(Qt::PlainText);
+    // Long text must not make the panel wider.
+    m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_userBadge->setObjectName(QStringLiteral("userBadge"));
     m_userBadge->setStyleSheet(QStringLiteral(
         "QLabel { background: #c62828; color: white; font-weight: bold; padding: 1px 6px; }"));
@@ -105,6 +108,10 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     connect(m_model, &DirectoryModel::marksChanged, this, &FilePanel::updateStatus);
     connect(m_view, &QTableView::doubleClicked, this, &FilePanel::activateCurrent);
     connect(m_model, &DirectoryModel::stateChanged, this, &FilePanel::updateStatus);
+    connect(m_model, &DirectoryModel::stateChanged, this, [this] {
+        if (m_model->state() == DirectoryModel::State::Failed)
+            showError();
+    });
     connect(m_model, &DirectoryModel::rowsInserted, this, &FilePanel::updateStatus);
     connect(m_model, &DirectoryModel::rowsInserted, this, &FilePanel::ensureCurrentRow);
     connect(m_model, &DirectoryModel::folderOpened, this, [this] {
@@ -213,6 +220,10 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             if ((key->key() == Qt::Key_F3 || key->key() == Qt::Key_F4) &&
                 plainMods == Qt::NoModifier) {
                 emit viewRequested(key->key() == Qt::Key_F4);
+                return true;
+            }
+            if (key->key() == Qt::Key_F4 && plainMods == Qt::ShiftModifier) {
+                emit newFileRequested();
                 return true;
             }
             if ((key->key() == Qt::Key_F5 || key->key() == Qt::Key_F6) &&
@@ -445,6 +456,7 @@ void FilePanel::updatePath()
 void FilePanel::updateStatus()
 {
     const int count = m_model->entryCount();
+    m_statusLabel->setToolTip({});
     switch (m_model->state()) {
     case DirectoryModel::State::Empty:
         m_statusLabel->clear();
@@ -466,9 +478,23 @@ void FilePanel::updateStatus()
         }
         break;
     case DirectoryModel::State::Failed:
-        m_statusLabel->setText(m_model->errorString());
+        m_statusLabel->setText(tr("Could not open this location"));
+        m_statusLabel->setToolTip(m_model->errorString());
         break;
     }
+}
+
+void FilePanel::showError()
+{
+    // One box per panel: a new error replaces the text of an open box.
+    if (!m_errorBox) {
+        m_errorBox = new QMessageBox(QMessageBox::Warning, tr("Could not open this location"),
+                                     tr("Could not open this location."), QMessageBox::Ok, this);
+        m_errorBox->setTextFormat(Qt::PlainText);
+        m_errorBox->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_errorBox->setInformativeText(m_model->errorString());
+    m_errorBox->open();
 }
 
 void FilePanel::ensureCurrentRow()

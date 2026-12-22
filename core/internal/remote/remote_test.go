@@ -192,17 +192,75 @@ func TestHostKeyRules(t *testing.T) {
 			t.Fatalf("err %v, known_hosts %q", err, e.knownHosts(t))
 		}
 	})
-	t.Run("changed key is blocked", func(t *testing.T) {
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	otherSigner, _ := ssh.NewSignerFromKey(other)
+	otherLine := func(marker string) string {
+		return marker + knownhosts.Line([]string{knownhosts.Normalize(server.Addr)}, otherSigner.PublicKey()) + "\n"
+	}
+	t.Run("changed key is refused", func(t *testing.T) {
 		e := newEnv(t, map[string]*testsshd.Server{"test": server}, "")
-		_, other, _ := ed25519.GenerateKey(rand.Reader)
-		otherSigner, _ := ssh.NewSignerFromKey(other)
 		e.trust(t, server, otherSigner.PublicKey())
+		before := e.knownHosts(t)
 		p := password()
 		_, err := connect(t, e, "test", p)
-		if errorCode(err) != CodeHostKeyChanged || len(p.asked) != 0 {
+		if errorCode(err) != CodeHostKeyChanged || fmt.Sprint(p.kinds()) != fmt.Sprint([]PromptKind{PromptHostKeyChanged}) {
 			t.Fatalf("err %v, prompts %v", err, p.kinds())
 		}
+		if !strings.Contains(p.asked[0].Message, ssh.FingerprintSHA256(otherSigner.PublicKey())) ||
+			p.asked[0].Fingerprint != ssh.FingerprintSHA256(server.HostKey.PublicKey()) {
+			t.Fatalf("prompt %+v", p.asked[0])
+		}
+		if e.knownHosts(t) != before {
+			t.Fatalf("known_hosts changed: %q", e.knownHosts(t))
+		}
 	})
+	t.Run("changed key is replaced", func(t *testing.T) {
+		e := newEnv(t, map[string]*testsshd.Server{"test": server}, "")
+		unrelated := "other.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
+		before := "# comment\n" + otherLine("") + unrelated
+		os.WriteFile(filepath.Join(e.home, ".ssh", "known_hosts"), []byte(before), 0o600)
+		p := password()
+		p.answers[PromptHostKeyChanged] = []string{"yes"}
+		if _, err := connect(t, e, "test", p); err != nil {
+			t.Fatal(err)
+		}
+		want := "# comment\n" + unrelated + knownhosts.Line([]string{knownhosts.Normalize(server.Addr)}, server.HostKey.PublicKey()) + "\n"
+		if got := e.knownHosts(t); got != want {
+			t.Fatalf("known_hosts %q, want %q", got, want)
+		}
+		if old, _ := os.ReadFile(filepath.Join(e.home, ".ssh", "known_hosts.old")); string(old) != before {
+			t.Fatalf("known_hosts.old %q", old)
+		}
+		// The new key is trusted now.
+		p2 := password()
+		if _, err := connect(t, e, "test", p2); err != nil || fmt.Sprint(p2.kinds()) != fmt.Sprint([]PromptKind{PromptPassword}) {
+			t.Fatalf("err %v, prompts %v", err, p2.kinds())
+		}
+	})
+	for name, setup := range map[string]func(e *env){
+		"strict yes": func(e *env) { e.trust(t, server, otherSigner.PublicKey()) },
+		"global known_hosts": func(e *env) {
+			os.WriteFile(filepath.Join(e.home, ".ssh", "global_known_hosts"), []byte(otherLine("")), 0o600)
+		},
+		"cert authority": func(e *env) {
+			os.WriteFile(filepath.Join(e.home, ".ssh", "known_hosts"), []byte(otherLine("@cert-authority ")), 0o600)
+		},
+	} {
+		t.Run("changed key is not asked about with "+name, func(t *testing.T) {
+			extra := ""
+			if name == "strict yes" {
+				extra = "  StrictHostKeyChecking yes\n"
+			}
+			e := newEnv(t, map[string]*testsshd.Server{"test": server}, extra)
+			setup(e)
+			p := password()
+			p.answers[PromptHostKeyChanged] = []string{"yes"}
+			_, err := connect(t, e, "test", p)
+			if errorCode(err) != CodeHostKeyChanged || len(p.asked) != 0 {
+				t.Fatalf("err %v, prompts %v", err, p.kinds())
+			}
+		})
+	}
 	t.Run("strict yes refuses unknown hosts", func(t *testing.T) {
 		e := newEnv(t, map[string]*testsshd.Server{"test": server}, "  StrictHostKeyChecking yes\n")
 		_, err := connect(t, e, "test", password())

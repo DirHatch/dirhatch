@@ -40,6 +40,10 @@ type SaveOptions struct {
 	// change with CodeUnsafeFolder, unless AllowUnsafe is set.
 	Guard       *vfs.Guard
 	AllowUnsafe bool
+	// Create makes a new file at path, with mode 0644 (less with the
+	// umask). Something already there, also a link, fails with CodeExists.
+	// The Expect fields and Overwrite are not used.
+	Create bool
 	// Next returns the next part of the text.
 	Next func(ctx context.Context) ([]byte, error)
 }
@@ -67,6 +71,9 @@ func Save(ctx context.Context, fsys vfs.FS, path string, opts SaveOptions) (fs.F
 		if err := opts.Guard.Check(fsys.Dir(path)); err != nil {
 			return nil, &Error{Code: CodeUnsafeFolder, Err: err}
 		}
+	}
+	if opts.Create {
+		return create(ctx, fsys, path, enc, name, opts)
 	}
 	stat, err := fsys.Lstat(path)
 	exists := err == nil
@@ -129,6 +136,41 @@ func Save(ctx context.Context, fsys vfs.FS, path string, opts SaveOptions) (fs.F
 		}
 	}
 	if err != nil {
+		return nil, err
+	}
+	info, err := fsys.Lstat(path)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return info, nil
+}
+
+// create writes a new file at path. fsys.Create fails if path exists, so it
+// never replaces a file or follows a link put there meanwhile.
+func create(ctx context.Context, fsys vfs.FS, path string, enc encoding.Encoding, name string,
+	opts SaveOptions) (fs.FileInfo, error) {
+	// SFTP servers may not say why an exclusive create failed.
+	createError := func(err error) error {
+		if _, statErr := fsys.Lstat(path); statErr == nil {
+			return &Error{Code: CodeExists, Err: fmt.Errorf("%s already exists", path)}
+		}
+		return classify(err)
+	}
+	w, err := fsys.Create(path, 0o644)
+	if err != nil {
+		return nil, createError(err)
+	}
+	err = writeText(ctx, w, enc, name, opts)
+	if closeErr := w.Close(); closeErr != nil {
+		// Path may be another file now (a server file can be moved there
+		// when it is closed): keep it.
+		if err == nil {
+			err = createError(closeErr)
+		}
+		return nil, err
+	}
+	if err != nil {
+		_ = fsys.Remove(path)
 		return nil, err
 	}
 	info, err := fsys.Lstat(path)

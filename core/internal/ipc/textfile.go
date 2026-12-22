@@ -73,6 +73,7 @@ func (s *Server) fileWrite(ctx context.Context, id uint64, req *ipcpb.FileWriteR
 		Overwrite:     req.GetOverwrite(),
 		Guard:         guard(fsys, conn),
 		AllowUnsafe:   req.GetAllowUnsafeFolder(),
+		Create:        req.GetCreate(),
 		Next: func(ctx context.Context) ([]byte, error) {
 			emit(&ipcpb.Event{Body: &ipcpb.Event_FileWriteNeed{FileWriteNeed: &ipcpb.FileWriteNeed{}}})
 			select {

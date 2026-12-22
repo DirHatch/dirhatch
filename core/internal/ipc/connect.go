@@ -197,6 +197,8 @@ func promptKind(k remote.PromptKind) ipcpb.ConnectPrompt_Kind {
 		return ipcpb.ConnectPrompt_KIND_HOST_KEY
 	case remote.PromptForwardAgent:
 		return ipcpb.ConnectPrompt_KIND_FORWARD_AGENT
+	case remote.PromptHostKeyChanged:
+		return ipcpb.ConnectPrompt_KIND_HOST_KEY_CHANGED
 	default:
 		return ipcpb.ConnectPrompt_KIND_UNSPECIFIED
 	}

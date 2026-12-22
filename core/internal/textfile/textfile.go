@@ -29,6 +29,7 @@ const (
 	CodeChanged         = "changed"
 	CodeUnsupportedChar = "unsupported_character"
 	CodeUnsafeFolder    = "unsafe_folder"
+	CodeExists          = "exists"
 )
 
 // Error is a failure with a stable code for the UI.

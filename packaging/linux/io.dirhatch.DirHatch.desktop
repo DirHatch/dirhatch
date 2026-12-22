@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DirHatch
+GenericName=File Manager
+Comment=Dual-pane file manager for local folders and SSH servers
+Exec=dirhatch
+Icon=dirhatch
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=files;ssh;sftp;terminal;
+StartupWMClass=dirhatch

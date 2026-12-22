@@ -61,7 +61,8 @@ class TerminalWidget;
 // panel; Alt+I opens the active panel's folder there. The keyboard stays
 // in the active panel.
 // F3 views and F4 edits the file under the cursor in the built-in viewer
-// and editor, which cover the panels until closed (ADR-0015).
+// and editor, which cover the panels until closed (ADR-0015). Shift+F4 asks
+// for a name and edits that file; a new file is created when it is saved.
 // F7 creates a folder. F8 deletes after asking: local entries go to the
 // Trash, Shift+F8 deletes them for good; servers have no trash.
 // Each copy has a progress window; its Background button hides it, and a
@@ -141,6 +142,10 @@ public:
     // Opens the file under the active panel's cursor in the viewer (or the
     // editor). Does nothing for a folder or "..".
     void openEditor(bool edit);
+    // Opens name in the active panel's folder in the editor. A missing file
+    // opens empty and is created when saved. Returns false if name is not a
+    // plain name (empty, a path, "." or "..").
+    bool editNewFile(const QString &name);
     // The open viewer or editor, or nullptr.
     EditorView *editorView() const { return m_editorView; }
     // Answers copy questions instead of the dialogs (for tests).
@@ -189,6 +194,9 @@ private:
     // destination, so its connection is shared.
     bool parseTypedLocation(const QString &text, QString *destination, QString *path) const;
     void startMakeDir();
+    void startNewFile();
+    // Opens name in the active panel's folder in the editor (or the viewer).
+    void openFile(const QString &name, bool edit, bool create);
     void startDelete(bool permanent);
     void moveToTrash(FilePanel *panel, const QStringList &names);
     CopyJob *startJob(const CopyJob::Spec &spec);
