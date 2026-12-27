@@ -12,6 +12,8 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -228,6 +230,7 @@ func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, 
 	type result struct {
 		client *sftp.Client
 		home   string
+		groups []uint32
 		err    error
 	}
 	started := make(chan result, 1)
@@ -245,7 +248,7 @@ func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, 
 		if err != nil || home == "" {
 			home = "/"
 		}
-		started <- result{client: client, home: home}
+		started <- result{client: client, home: home, groups: lendGroups(client, l.BaseUID)}
 	}()
 
 	timer := time.NewTimer(lendTimeout)
@@ -272,7 +275,7 @@ func newLend(ctx context.Context, target Target, r io.Reader, w io.WriteCloser, 
 	}
 
 	c := &Connection{Target: target, Home: res.home, sftp: res.client, lost: make(chan struct{}),
-		closePipes: closePipes, trusted: []uint32{0, l.BaseUID}}
+		closePipes: closePipes, trusted: []uint32{0, l.BaseUID}, trustedGroups: res.groups}
 	go func() {
 		res.client.Wait()
 		close(c.lost)
@@ -289,6 +292,132 @@ func (c *Connection) IsLend() bool { return c.client == nil }
 // other connections). Others could swap a folder for a link and make root
 // change files elsewhere (see vfs.Guard).
 func (c *Connection) Trusted() []uint32 { return c.trusted }
+
+// TrustedGroups returns the groups that only trusted users can be in: the
+// base user's private group, if the server has one (see privateGroup).
+func (c *Connection) TrustedGroups() []uint32 { return c.trustedGroups }
+
+// maxAccountFile limits how much of /etc/passwd or /etc/group is read.
+const maxAccountFile = 4 << 20
+
+// lendGroups reads the server's account files as root and returns the
+// private group of uid, if it has one.
+func lendGroups(client *sftp.Client, uid uint32) []uint32 {
+	read := func(name string) (string, bool) {
+		f, err := client.Open(name)
+		if err != nil {
+			return "", false
+		}
+		defer func() { _ = f.Close() }()
+		b, err := io.ReadAll(io.LimitReader(f, maxAccountFile+1))
+		return string(b), err == nil && len(b) <= maxAccountFile
+	}
+	passwd, ok := read("/etc/passwd")
+	if !ok {
+		return nil
+	}
+	group, ok := read("/etc/group")
+	if !ok {
+		return nil
+	}
+	if gid, ok := privateGroup(passwd, group, uid); ok {
+		return []uint32{gid}
+	}
+	return nil
+}
+
+// privateGroup returns the primary group of the user uid if only that user
+// can be in it: a user private group, which Ubuntu, Debian, and Fedora make
+// for each user (with umask 002, the user's folders are group-writable).
+// passwd and group are the contents of /etc/passwd and /etc/group. It is
+// false unless the files show this for sure: the user is in passwd, their
+// primary group is in group once, has the user's name, lists no other
+// members, and is no other user's primary group. Groups from other sources
+// (LDAP, NIS) are not seen; NIS "+" and "-" lines make it false.
+func privateGroup(passwd, group string, uid uint32) (uint32, bool) {
+	// records returns the lines of an account file as fields, or false for
+	// a line it does not understand.
+	records := func(text string) ([][]string, bool) {
+		var out [][]string
+		for line := range strings.Lines(text) {
+			line = strings.TrimRight(line, "\r\n")
+			if line == "" || line[0] == '#' {
+				continue
+			}
+			f := strings.Split(line, ":")
+			if line[0] == '+' || line[0] == '-' || len(f) < 4 {
+				return nil, false
+			}
+			out = append(out, f)
+		}
+		return out, true
+	}
+	id := func(s string) (uint32, bool) {
+		n, err := strconv.ParseUint(s, 10, 32)
+		return uint32(n), err == nil
+	}
+	users, ok := records(passwd)
+	if !ok {
+		return 0, false
+	}
+	groups, ok := records(group)
+	if !ok {
+		return 0, false
+	}
+
+	type user struct {
+		name     string
+		uid, gid uint32
+	}
+	var all []user
+	var me user
+	found := false
+	for _, f := range users {
+		u, ok1 := id(f[2])
+		g, ok2 := id(f[3])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		all = append(all, user{f[0], u, g})
+		if u == uid {
+			if found {
+				return 0, false
+			}
+			me, found = all[len(all)-1], true
+		}
+	}
+	if !found || me.gid == 0 {
+		return 0, false
+	}
+	for _, u := range all {
+		if u.uid != uid && u.gid == me.gid {
+			return 0, false
+		}
+	}
+	matches := 0
+	for _, f := range groups {
+		g, ok := id(f[2])
+		if !ok {
+			return 0, false
+		}
+		if g != me.gid {
+			continue
+		}
+		matches++
+		if f[0] != me.name {
+			return 0, false
+		}
+		if f[3] == "" {
+			continue
+		}
+		for member := range strings.SplitSeq(f[3], ",") {
+			if member != me.name {
+				return 0, false
+			}
+		}
+	}
+	return me.gid, matches == 1
+}
 
 func sftpUID(info fs.FileInfo) (uint32, bool) {
 	if st, ok := info.Sys().(*sftp.FileStat); ok {

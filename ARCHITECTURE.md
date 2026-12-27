@@ -216,10 +216,17 @@ A path, `.`, `..`, or the same name is refused.
   over SFTP, which names every file by its full path. Before a job removes,
   creates, or renames entries in a folder there, the core checks that only
   root and the user can change that folder and every folder (and link)
-  above it (`vfs.Guard`). Otherwise `copy_question` asks (`KIND_UNSAFE`,
-  with who else can change it): Continue, Skip (the default), optionally
-  for all such folders, or Cancel. Deleting or editing one file in another
-  user's folder needs no question; going into a folder of theirs does.
+  above it (`vfs.Guard`). The user's private group counts as the user: on
+  Ubuntu, Debian, and Fedora each user has a group of their own, and with
+  umask 002 their folders are group-writable. When the root panel opens,
+  the core reads `/etc/passwd` and `/etc/group` as root and trusts the
+  user's primary group only if it has the user's name, lists nobody else,
+  and is nobody else's primary group. It does not see LDAP or NIS, so a
+  user or group that is only there is not trusted. Otherwise
+  `copy_question` asks (`KIND_UNSAFE`, with who else can change it):
+  Continue, Skip (the default), optionally for all such folders, or Cancel.
+  Deleting or editing one file in another user's folder needs no question;
+  going into a folder of theirs does.
 - Files on servers are read with SFTP `WriteTo` and written with
   `ReadFromWithConcurrency`, so many requests are in flight at once.
 - A move on one location renames each entry; that fails across disks, and

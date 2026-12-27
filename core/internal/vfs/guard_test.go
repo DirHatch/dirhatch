@@ -6,6 +6,7 @@ package vfs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,11 +26,23 @@ func unsafeAt(t *testing.T, g *Guard, p string) string {
 	return ""
 }
 
-func TestGuard(t *testing.T) {
+// guardDir returns a new folder that only the current user can change.
+// t.TempDir makes it with 0777 minus the umask: group-writable with umask
+// 002 (Ubuntu desktop users).
+func guardDir(t *testing.T) string {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestGuard(t *testing.T) {
+	dir := guardDir(t)
 	path := func(name string) string { return filepath.Join(dir, filepath.FromSlash(name)) }
 	mkdir := func(name string, mode os.FileMode) {
 		t.Helper()
@@ -84,5 +97,42 @@ func TestGuard(t *testing.T) {
 
 	if unsafeAt(t, NewGuard(Local{}, 0, me+1), path("own")) == "" {
 		t.Fatal("a folder of an untrusted user is safe")
+	}
+}
+
+// A folder that only its group can change is safe if the group is trusted,
+// such as the user's private group.
+func TestGuardTrustedGroup(t *testing.T) {
+	dir := filepath.Join(guardDir(t), "shared")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gid, _ := Owner(info)
+	me := uint32(os.Getuid())
+	sub := filepath.Join(dir, "sub")
+
+	var unsafe *UnsafeError
+	if err := NewGuard(Local{}, 0, me).Check(sub); !errors.As(err, &unsafe) || unsafe.Who != fmt.Sprintf("group %d", gid) {
+		t.Fatalf("without trusting the group: %v", err)
+	}
+	g := NewGuard(Local{}, 0, me)
+	g.TrustGroups(gid)
+	if err := g.Check(sub); err != nil {
+		t.Fatalf("with a trusted group: %v", err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	g = NewGuard(Local{}, 0, me)
+	g.TrustGroups(gid)
+	if err := g.Check(sub); !errors.As(err, &unsafe) || unsafe.Who != "other users" {
+		t.Fatalf("writable by everybody: %v", err)
 	}
 }

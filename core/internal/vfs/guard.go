@@ -16,6 +16,7 @@ import (
 type Guard struct {
 	fsys     FS
 	trusted  []uint32
+	groups   []uint32
 	checked  map[string]error
 	accepted map[string]bool
 	all      bool
@@ -25,6 +26,13 @@ type Guard struct {
 // example root and the user who started the root shell.
 func NewGuard(fsys FS, trusted ...uint32) *Guard {
 	return &Guard{fsys: fsys, trusted: trusted, checked: map[string]error{}, accepted: map[string]bool{}}
+}
+
+// TrustGroups also trusts the groups gids: groups that only trusted users
+// can be in, such as the user's own private group.
+func (g *Guard) TrustGroups(gids ...uint32) {
+	g.groups = append(g.groups, gids...)
+	clear(g.checked)
 }
 
 // UnsafeError says who else can change a folder.
@@ -143,6 +151,9 @@ func (g *Guard) changer(parent, entry fs.FileInfo) string {
 	}
 	if perm&0o002 != 0 {
 		return "other users"
+	}
+	if slices.Contains(g.groups, gid) {
+		return ""
 	}
 	return fmt.Sprintf("group %d", gid)
 }
