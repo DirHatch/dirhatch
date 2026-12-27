@@ -41,6 +41,9 @@ or see the [roadmap](docs/roadmap.md).
 - Keep the active panel and terminal in the same folder with supported shells.
 - View (`F3`) and edit (`F4`) local and remote files with syntax highlighting.
 - Organize connections and folders across tabs and windows.
+- Use the keys you already know: F-keys from Midnight Commander and Total
+  Commander, and the usual Finder, Explorer, and text editor shortcuts.
+  Every command is in the menus with its keys.
 
 <details>
 <summary>More screenshots: SSH, file transfers, and root mode</summary>

@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include "directorymodel.h"
+
+#include <QList>
 #include <QPointer>
 #include <QWidget>
 
@@ -15,19 +18,13 @@ namespace dirhatch {
 
 class ConnectionManager;
 class CoreClient;
-class DirectoryModel;
 
 // One file panel: the current path, the folder's entries, and a status line.
 //
-// Keys: Enter opens the current folder, Backspace goes to the parent folder
-// (in terminal mode; see Workspace), Home and End go to the first and last
-// entry, Tab moves to the other panel, Ctrl+R (Cmd+R on macOS) reloads,
-// Ctrl+S (Control+S on macOS) starts a quick search, F3 views and F4
-// edits the file under the cursor, Shift+F4 asks for a name and edits that
-// file (a new one if it does not exist), F5 copies and F6
-// moves to the other panel, Shift+F5 copies and Shift+F6 renames the entry
-// under the cursor in the same folder, F7 creates a folder, F8 deletes
-// (local files go to the Trash; Shift+F8 deletes them for good).
+// Keys here: Enter opens the current folder, Backspace goes to the parent
+// folder (in terminal mode; see Workspace), Home and End go to the first and
+// last entry, and Tab moves to the other panel. The window's menus have the
+// other commands and their keys (see MainWindow).
 //
 // Marking several entries: Insert or Space marks the entry under the
 // cursor (or unmarks it) and moves down; Shift+Down and Shift+Up do the
@@ -41,6 +38,9 @@ class DirectoryModel;
 //
 // The path bar can be edited (click it, or editPath()): type a local path,
 // user@host:/path, or ssh://user@host:port/path and press Enter.
+//
+// Each panel keeps a history of the folders it showed, for goBack() and
+// goForward(). Clicking a column header sorts by it (see sortBy()).
 class FilePanel : public QWidget
 {
     Q_OBJECT
@@ -67,6 +67,18 @@ public:
     void refresh();
 
     void startQuickSearch();
+
+    // The folder before (or after) this one in the panel's history.
+    void goBack();
+    void goForward();
+    bool canGoBack() const { return m_historyIndex > 0; }
+    bool canGoForward() const { return m_historyIndex + 1 < m_history.size(); }
+    void goToParent();
+
+    // Sorts by key; the same key again reverses the order.
+    void sortBy(DirectoryModel::SortKey key);
+    // Shows or hides names that start with "." and reads the folder again.
+    void setShowHidden(bool show);
     QLineEdit *searchField() const { return m_searchEdit; }
 
     // Splits what the user typed into a server (empty for the local disk)
@@ -75,17 +87,6 @@ public:
 
 signals:
     void switchPanelRequested();
-    // F3 (edit false) or F4 (edit true).
-    void viewRequested(bool edit);
-    // Shift+F4.
-    void newFileRequested();
-    // F5 (move false) or F6 (move true).
-    void copyRequested(bool move);
-    // Shift+F5 (move false) or Shift+F6 (move true): in the same folder.
-    void copyInPlaceRequested(bool move);
-    void makeDirRequested();
-    // F8, or Shift+F8 (permanent).
-    void deleteRequested(bool permanent);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -104,6 +105,16 @@ private:
     // Moves the cursor to the next entry from row start on (in direction
     // step, wrapping around) whose name starts with the search text.
     bool findMatch(int start, int step);
+    void recordHistory();
+    void updateSortIndicator();
+
+    // A folder in the history, and the entry that was under the cursor.
+    struct Place
+    {
+        QString destination;
+        QString path;
+        QString current;
+    };
 
     DirectoryModel *m_model;
     QLineEdit *m_pathEdit;
@@ -113,6 +124,10 @@ private:
     QLineEdit *m_searchEdit;
     QLabel *m_statusLabel;
     QPointer<QMessageBox> m_errorBox;
+    QList<Place> m_history;
+    qsizetype m_historyIndex = -1;
+    // The history entry being opened by goBack() or goForward().
+    qsizetype m_historyTarget = -1;
 };
 
 } // namespace dirhatch

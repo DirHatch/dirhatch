@@ -8,6 +8,8 @@
 #include <QClipboard>
 #include <QFont>
 
+#include <vector>
+
 namespace dirhatch {
 
 // Draws a TerminalScreen and turns keyboard and mouse input into bytes for
@@ -22,6 +24,14 @@ namespace dirhatch {
 // - Shift+PageUp / Shift+PageDown and the mouse wheel scroll back.
 // - Ctrl+` (the physical Control key on macOS too) asks to move focus to the
 //   file panels.
+// - On Windows, Ctrl+C copies while text is selected, else it goes to the
+//   shell (stops the program), as in Windows Terminal.
+//
+// The shell gets every other key, except the window's shortcuts: Cmd keys
+// on macOS; elsewhere Ctrl+Shift+letter, Ctrl+Shift+Home / End / Enter,
+// Ctrl+Up / Down (not in full-screen programs), Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+[ / ],
+// Ctrl+1…9, Ctrl+O, and Ctrl+`, as in GNOME Terminal and Windows Terminal. The window's Terminal
+// menu calls the commands below.
 class TerminalWidget : public QAbstractScrollArea
 {
     Q_OBJECT
@@ -35,6 +45,14 @@ public:
     QString selectedText() const;
     void copy();
     void paste(QClipboard::Mode mode = QClipboard::Clipboard);
+    void selectAll();
+    // Clears the screen and the scrollback (see TerminalScreen::clear()).
+    void clear();
+    void scrollToTop();
+    void scrollToBottom();
+    // Scrolls to the previous (or next) command: the prompt lines that the
+    // shell marked (OSC 133). Returns false if there is none.
+    bool jumpToPrompt(bool previous);
 
     // Shows a line of text from the app (not from the shell), for example
     // that the shell has exited.
@@ -73,8 +91,11 @@ private:
     void onScreenChanged();
     void updateScrollBar();
     void updateGridSize();
-    void scrollToBottom();
     qint64 topLine() const;
+    // Shows line at the top, if the scrollback has it.
+    void scrollToLine(qint64 line);
+    // Keys the shell does not get: they belong to the window.
+    bool isWindowShortcut(const QKeyEvent *event) const;
     int visibleRows() const;
     Position positionAt(const QPoint &point) const;
     bool isSelected(qint64 line, int col) const;
@@ -98,6 +119,9 @@ private:
     bool m_hasSelection = false;
     Position m_anchor;
     Position m_selectionEnd;
+
+    // Lines where the shell started a prompt, oldest first.
+    std::vector<qint64> m_promptLines;
 };
 
 } // namespace dirhatch

@@ -5,8 +5,11 @@
 #include <QAbstractTableModel>
 #include <QIcon>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 
+#include <functional>
+#include <optional>
 #include <vector>
 
 namespace dirhatch::ipc {
@@ -22,7 +25,8 @@ class CoreClient;
 
 // The entries of one folder, read from the core in pages. Row 0 is ".." when
 // the folder has a parent. Folders come first, then files, each sorted by
-// name ignoring case.
+// name ignoring case (see setSort()). Names that start with "." are left out
+// when hidden files are not shown.
 //
 // The folder is on the local disk or on a server (an SSH destination, opened
 // through the ConnectionManager). Navigation only takes effect once the core
@@ -40,7 +44,14 @@ public:
         IsParentRole,                       // bool: the ".." row
         NameRole,                           // QString: entry name
         MarkedRole,                         // bool: marked for an operation
+        SizeRole,                           // quint64: size in bytes (0 for folders)
+        ModifiedRole,                       // qint64: modified time, ms since 1970
     };
+
+    // Folders always come first, by name, except by date. Name and
+    // extension sort A to Z first; date and size newest and biggest first.
+    enum class SortKey { Name, Extension, Modified, Size };
+    Q_ENUM(SortKey)
 
     enum class State { Empty, Connecting, Loading, Loaded, Failed };
     Q_ENUM(State)
@@ -92,7 +103,26 @@ public:
     // Total size of the marked files (folders count as 0).
     quint64 markedSize() const;
     void clearMarks();
+    void markAll();
+    // Marks the entries called names; the others keep their marks.
+    void markNames(const QSet<QString> &names);
+    // Marks (or unmarks) the entries whose names match one of masks:
+    // wildcards like *.log, separated by spaces, commas, or semicolons,
+    // ignoring case. Folders only with folders; else they keep their marks,
+    // as in Midnight Commander. Returns how many entries changed.
+    int markMatching(const QString &masks, bool mark, bool folders = false);
+    // Marks the unmarked entries and unmarks the marked ones: files, and
+    // folders only with folders.
+    void invertMarks(bool folders = false);
     QString errorString() const { return m_errorString; }
+
+    SortKey sortKey() const { return m_sortKey; }
+    bool isSortDescending() const { return m_sortDescending; }
+    void setSort(SortKey key, bool descending);
+    // Whether names that start with "." are listed. Takes effect when the
+    // folder is read again.
+    bool showsHidden() const { return m_showHidden; }
+    void setShowHidden(bool show) { m_showHidden = show; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     int columnCount(const QModelIndex &parent = {}) const override;
@@ -122,6 +152,12 @@ private:
     void onEvent(const ipc::Event &event);
     void onFinished(const ipc::Response &response);
     void addPage(std::vector<Entry> page);
+    bool lessThan(const Entry &a, const Entry &b) const;
+    // Puts the entries in the order order[newPos] = oldPos, moving the
+    // persistent indexes with them.
+    void reorder(const std::vector<int> &order);
+    // Sets the marks of the rows where mark(entry) has a value.
+    int setMarks(const std::function<std::optional<bool>(const Entry &)> &mark);
     void setState(State state);
     void cancelCall();
     void startListing(const QString &destination, quint64 connection, const QString &path,
@@ -156,6 +192,9 @@ private:
     bool m_hasParent = false;
     std::vector<Entry> m_entries;
     int m_markedCount = 0;
+    SortKey m_sortKey = SortKey::Name;
+    bool m_sortDescending = false;
+    bool m_showHidden = true;
     State m_state = State::Empty;
     QString m_errorString;
 

@@ -3,6 +3,7 @@
 #include "coreclient.h"
 #include "directorymodel.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QPersistentModelIndex>
@@ -16,10 +17,21 @@ using namespace std::chrono_literals;
 
 namespace {
 
-void touch(const QString &path)
+void touch(const QString &path, const QByteArray &data = {})
 {
     QFile file(path);
     QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(path));
+    file.write(data);
+}
+
+QStringList markedNames(const DirectoryModel &model)
+{
+    QStringList result;
+    for (int row = 0; row < model.rowCount(); ++row) {
+        if (model.isMarked(row))
+            result.append(model.index(row, 0).data(DirectoryModel::NameRole).toString());
+    }
+    return result;
 }
 
 QStringList names(const DirectoryModel &model)
@@ -73,6 +85,66 @@ private slots:
         QVERIFY(model.index(1, 0).data(DirectoryModel::IsDirectoryRole).toBool());
         QVERIFY(
             !model.index(expected.size() - 1, 0).data(DirectoryModel::IsDirectoryRole).toBool());
+    }
+
+    void sortsHidesAndMarks()
+    {
+        using SortKey = DirectoryModel::SortKey;
+        const QDir dir(m_root.filePath(QStringLiteral("sorting")));
+        QVERIFY(dir.mkpath(QStringLiteral("sub")));
+        // Name, size, and age in hours.
+        const struct
+        {
+            const char *name;
+            int size;
+            int age;
+        } files[] = {{"b.txt", 3, 3}, {"a.LOG", 10, 4}, {"c", 1, 1}, {".hidden", 0, 2}};
+        const QDateTime now = QDateTime::currentDateTime();
+        for (const auto &f : files) {
+            const QString path = dir.filePath(QLatin1String(f.name));
+            touch(path, QByteArray(f.size, 'x'));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(
+                file.setFileTime(now.addSecs(-3600 * f.age), QFileDevice::FileModificationTime));
+        }
+        DirectoryModel model(&m_core);
+        model.open(dir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Loaded, 10s);
+        QCOMPARE(names(model), QStringList({"..", "sub", ".hidden", "a.LOG", "b.txt", "c"}));
+
+        // Folders stay first.
+        model.setSort(SortKey::Extension, false);
+        QCOMPARE(names(model), QStringList({"..", "sub", ".hidden", "c", "a.LOG", "b.txt"}));
+        model.setSort(SortKey::Size, true);
+        QCOMPARE(names(model), QStringList({"..", "sub", "a.LOG", "b.txt", "c", ".hidden"}));
+        model.setSort(SortKey::Modified, true);
+        QCOMPARE(names(model), QStringList({"..", "sub", "c", ".hidden", "b.txt", "a.LOG"}));
+        model.setSort(SortKey::Name, true);
+        QCOMPARE(names(model), QStringList({"..", "sub", "c", "b.txt", "a.LOG", ".hidden"}));
+
+        // Masks ignore case; folders only when asked.
+        model.setSort(SortKey::Name, false);
+        QCOMPARE(model.markMatching(QStringLiteral("*.log, *.txt s*"), true), 2);
+        QCOMPARE(markedNames(model), QStringList({"a.LOG", "b.txt"}));
+        QCOMPARE(model.markMatching(QStringLiteral("s*"), true, true), 1);
+        QCOMPARE(markedNames(model), QStringList({"sub", "a.LOG", "b.txt"}));
+        model.invertMarks();
+        QCOMPARE(markedNames(model), QStringList({"sub", ".hidden", "c"}));
+        model.invertMarks(true);
+        QCOMPARE(markedNames(model), QStringList({"a.LOG", "b.txt"}));
+        model.markAll();
+        QCOMPARE(markedNames(model), QStringList({"sub", ".hidden", "a.LOG", "b.txt", "c"}));
+        QCOMPARE(model.markMatching(QStringLiteral("s* .*"), false), 1);
+        QCOMPARE(model.markMatching(QStringLiteral("s* .*"), false, true), 1);
+        QCOMPARE(model.markedCount(), 3);
+
+        // Hidden names go with the next listing.
+        model.setShowHidden(false);
+        model.reload();
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Loaded, 10s);
+        QCOMPARE(names(model), QStringList({"..", "sub", "a.LOG", "b.txt", "c"}));
+        QCOMPARE(model.entryCount(), 4);
     }
 
     void loadsManyEntriesAcrossPagesKeepingCurrentRow()

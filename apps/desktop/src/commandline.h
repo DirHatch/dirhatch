@@ -30,6 +30,11 @@ public:
     // not use, or editing keys while the line is empty (the panel uses
     // Backspace, Home, and End then).
     bool handleKey(const QKeyEvent *event);
+    // True if the line uses this key while it has text: handleKey() edits
+    // the line, or Enter runs it. Then the key wins over the window's
+    // shortcuts (for example Ctrl+A and Ctrl+U, Delete, Shift+Enter, or +
+    // and -, which also work on files).
+    bool takesKey(const QKeyEvent *event) const;
 
     QSize sizeHint() const override;
 

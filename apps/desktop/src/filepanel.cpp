@@ -2,9 +2,6 @@
 
 #include "filepanel.h"
 
-#include "directorymodel.h"
-#include "keys.h"
-
 #include <QDir>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -21,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace dirhatch {
 
@@ -118,7 +116,30 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
         updatePath();
         ensureCurrentRow();
         m_view->scrollToTop();
+        recordHistory();
     });
+    connect(m_model, &DirectoryModel::stateChanged, this, [this] {
+        if (m_model->state() == DirectoryModel::State::Failed)
+            m_historyTarget = -1;
+    });
+    connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+        // Only while the history's current folder is shown: not while a
+        // new folder replaces it.
+        if (m_historyIndex < 0)
+            return;
+        Place &place = m_history[m_historyIndex];
+        if (place.destination == m_model->destination() && place.path == m_model->path() &&
+            m_view->currentIndex().isValid())
+            place.current = m_view->currentIndex().data(DirectoryModel::NameRole).toString();
+    });
+    columns->setSectionsClickable(true);
+    columns->setSortIndicatorShown(true);
+    connect(columns, &QHeaderView::sectionClicked, this, [this](int section) {
+        sortBy(section == DirectoryModel::SizeColumn       ? DirectoryModel::SortKey::Size
+               : section == DirectoryModel::ModifiedColumn ? DirectoryModel::SortKey::Modified
+                                                           : DirectoryModel::SortKey::Name);
+    });
+    updateSortIndicator();
     connect(m_model, &DirectoryModel::currentNameLoaded, this, [this](int row) {
         const QModelIndex index = m_model->index(row, DirectoryModel::NameColumn);
         m_view->setCurrentIndex(index);
@@ -217,45 +238,8 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 toggleMarkAndMove(key->key() == Qt::Key_Down ? 1 : -1);
                 return true;
             }
-            if ((key->key() == Qt::Key_F3 || key->key() == Qt::Key_F4) &&
-                plainMods == Qt::NoModifier) {
-                emit viewRequested(key->key() == Qt::Key_F4);
-                return true;
-            }
-            if (key->key() == Qt::Key_F4 && plainMods == Qt::ShiftModifier) {
-                emit newFileRequested();
-                return true;
-            }
-            if ((key->key() == Qt::Key_F5 || key->key() == Qt::Key_F6) &&
-                plainMods == Qt::NoModifier) {
-                emit copyRequested(key->key() == Qt::Key_F6);
-                return true;
-            }
-            if ((key->key() == Qt::Key_F5 || key->key() == Qt::Key_F6) &&
-                plainMods == Qt::ShiftModifier) {
-                emit copyInPlaceRequested(key->key() == Qt::Key_F6);
-                return true;
-            }
-            if (key->key() == Qt::Key_F7 && plainMods == Qt::NoModifier) {
-                emit makeDirRequested();
-                return true;
-            }
-            if (key->key() == Qt::Key_F8 &&
-                (plainMods == Qt::NoModifier || plainMods == Qt::ShiftModifier)) {
-                emit deleteRequested(plainMods == Qt::ShiftModifier);
-                return true;
-            }
-            if (isControlKey(key, Qt::Key_S)) {
-                startQuickSearch();
-                return true;
-            }
             if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
                 emit switchPanelRequested();
-                return true;
-            }
-            if (key->matches(QKeySequence::Refresh) ||
-                (key->key() == Qt::Key_R && key->modifiers() == Qt::ControlModifier)) {
-                m_model->reload();
                 return true;
             }
             break;
@@ -322,6 +306,84 @@ bool FilePanel::handleMouse(QMouseEvent *event)
     m_view->setFocus();
     m_view->setCurrentIndex(m_model->index(clicked.row(), DirectoryModel::NameColumn));
     return true;
+}
+
+void FilePanel::recordHistory()
+{
+    const Place place{m_model->destination(), m_model->path(), {}};
+    if (const qsizetype target = std::exchange(m_historyTarget, -1);
+        target >= 0 && target < m_history.size()) {
+        m_historyIndex = target;
+        m_history[target].destination = place.destination;
+        m_history[target].path = place.path;
+        return;
+    }
+    if (m_historyIndex >= 0 && m_history[m_historyIndex].destination == place.destination &&
+        m_history[m_historyIndex].path == place.path)
+        return;
+    m_history.resize(m_historyIndex + 1);
+    m_history.append(place);
+    constexpr qsizetype MaxHistory = 100;
+    if (m_history.size() > MaxHistory)
+        m_history.removeFirst();
+    m_historyIndex = m_history.size() - 1;
+}
+
+void FilePanel::goBack()
+{
+    if (!canGoBack())
+        return;
+    m_historyTarget = m_historyIndex - 1;
+    const Place &place = m_history[m_historyTarget];
+    m_model->openAt(place.destination, place.path, {}, place.current);
+}
+
+void FilePanel::goForward()
+{
+    if (!canGoForward())
+        return;
+    m_historyTarget = m_historyIndex + 1;
+    const Place &place = m_history[m_historyTarget];
+    m_model->openAt(place.destination, place.path, {}, place.current);
+}
+
+void FilePanel::goToParent()
+{
+    m_model->openParent();
+}
+
+void FilePanel::sortBy(DirectoryModel::SortKey key)
+{
+    using SortKey = DirectoryModel::SortKey;
+    const bool descending = key == m_model->sortKey()
+                                ? !m_model->isSortDescending()
+                                : key == SortKey::Modified || key == SortKey::Size;
+    m_model->setSort(key, descending);
+    updateSortIndicator();
+    const QModelIndex current = m_view->currentIndex();
+    if (current.isValid())
+        m_view->scrollTo(current);
+}
+
+void FilePanel::updateSortIndicator()
+{
+    using SortKey = DirectoryModel::SortKey;
+    const SortKey key = m_model->sortKey();
+    const int column = key == SortKey::Size       ? DirectoryModel::SizeColumn
+                       : key == SortKey::Modified ? DirectoryModel::ModifiedColumn
+                                                  : DirectoryModel::NameColumn;
+    // Qt draws "ascending" as an arrow up on some systems and down on others;
+    // what matters is that the arrow turns when the order does.
+    m_view->horizontalHeader()->setSortIndicator(
+        column, m_model->isSortDescending() ? Qt::DescendingOrder : Qt::AscendingOrder);
+}
+
+void FilePanel::setShowHidden(bool show)
+{
+    if (m_model->showsHidden() == show)
+        return;
+    m_model->setShowHidden(show);
+    refresh();
 }
 
 void FilePanel::startQuickSearch()

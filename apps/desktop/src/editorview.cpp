@@ -4,16 +4,19 @@
 
 #include "connectionmanager.h"
 #include "coreclient.h"
+#include "keys.h"
 #include "syntax.h"
 
 #include <Scintilla.h>
 #include <ScintillaEditBase.h>
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QDir>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -81,6 +84,8 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
     , m_matchCase(new QCheckBox(tr("Match case"), m_findBar))
     , m_wholeWord(new QCheckBox(tr("Whole words"), m_findBar))
     , m_findStatus(new QLabel(m_findBar))
+    , m_replaceRow(new QWidget(m_findBar))
+    , m_replaceEdit(new QLineEdit(m_replaceRow))
     , m_position(new QLabel(this))
     , m_lineEnding(new QLabel(this))
     , m_encodingButton(new QToolButton(this))
@@ -91,16 +96,35 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
     m_header->setContentsMargins(6, 3, 6, 3);
     m_header->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    auto *findLayout = new QHBoxLayout(m_findBar);
-    findLayout->setContentsMargins(6, 3, 6, 3);
+    auto *findBarLayout = new QVBoxLayout(m_findBar);
+    findBarLayout->setContentsMargins(6, 3, 6, 3);
+    findBarLayout->setSpacing(3);
+    auto *findLayout = new QHBoxLayout;
     m_findEdit->setPlaceholderText(tr("Find"));
     m_findEdit->setClearButtonEnabled(true);
     findLayout->addWidget(m_findEdit, 1);
     findLayout->addWidget(m_matchCase);
     findLayout->addWidget(m_wholeWord);
     findLayout->addWidget(m_findStatus);
+    findBarLayout->addLayout(findLayout);
+    auto *replaceLayout = new QHBoxLayout(m_replaceRow);
+    replaceLayout->setContentsMargins(0, 0, 0, 0);
+    m_replaceEdit->setPlaceholderText(tr("Replace with"));
+    m_replaceEdit->setClearButtonEnabled(true);
+    auto *replaceButton = new QPushButton(tr("Replace"), m_replaceRow);
+    auto *replaceAllButton = new QPushButton(tr("Replace All"), m_replaceRow);
+    replaceLayout->addWidget(m_replaceEdit, 1);
+    replaceLayout->addWidget(replaceButton);
+    replaceLayout->addWidget(replaceAllButton);
+    for (QPushButton *button : {replaceButton, replaceAllButton})
+        button->setFocusPolicy(Qt::NoFocus);
+    connect(replaceButton, &QPushButton::clicked, this, &EditorView::replaceNext);
+    connect(replaceAllButton, &QPushButton::clicked, this, &EditorView::replaceAll);
+    findBarLayout->addWidget(m_replaceRow);
+    m_replaceRow->hide();
     m_findBar->hide();
     m_findEdit->installEventFilter(this);
+    m_replaceEdit->installEventFilter(this);
     for (QCheckBox *box : {m_matchCase, m_wholeWord})
         box->setFocusPolicy(Qt::NoFocus);
     connect(m_findEdit, &QLineEdit::textEdited, this, [this] {
@@ -195,7 +219,52 @@ void EditorView::setupEditor()
     m_editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEREND, SC_MARK_BOXPLUSCONNECTED);
     m_editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEROPENMID, SC_MARK_BOXMINUSCONNECTED);
     m_editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDERMIDTAIL, SC_MARK_TCORNER);
+    setupKeys();
     applyColors();
+}
+
+void EditorView::setupKeys()
+{
+    const auto assign = [this](int key, int modifiers, int command) {
+        m_editor->send(SCI_ASSIGNCMDKEY, uptr_t(key + (modifiers << 16)), command);
+    };
+    const auto clear = [this](int key, int modifiers) {
+        m_editor->send(SCI_CLEARCMDKEY, uptr_t(key + (modifiers << 16)));
+    };
+    // The menu's commands take these keys (Ctrl+D, Ctrl+L, Ctrl+/, Ctrl+[
+    // and ]); without the window, they do nothing rather than something else.
+    for (const int key : {'D', 'L', '/', '[', ']'}) {
+        clear(key, SCMOD_CTRL);
+        clear(key, SCMOD_CTRL | SCMOD_SHIFT);
+    }
+    assign('Z', SCMOD_CTRL | SCMOD_SHIFT, SCI_REDO);
+#ifdef Q_OS_MACOS
+    // Qt reports Cmd as Ctrl: here SCMOD_CTRL is Cmd and SCMOD_ALT Option.
+    // Scintilla never sees the Control key (see eventFilter()).
+    constexpr int Cmd = SCMOD_CTRL;
+    constexpr int Option = SCMOD_ALT;
+    constexpr int Shift = SCMOD_SHIFT;
+    assign(SCK_LEFT, Option, SCI_WORDLEFT);
+    assign(SCK_RIGHT, Option, SCI_WORDRIGHTEND);
+    assign(SCK_LEFT, Option | Shift, SCI_WORDLEFTEXTEND);
+    assign(SCK_RIGHT, Option | Shift, SCI_WORDRIGHTENDEXTEND);
+    assign(SCK_LEFT, Cmd, SCI_VCHOME);
+    assign(SCK_RIGHT, Cmd, SCI_LINEEND);
+    assign(SCK_LEFT, Cmd | Shift, SCI_VCHOMEEXTEND);
+    assign(SCK_RIGHT, Cmd | Shift, SCI_LINEENDEXTEND);
+    assign(SCK_UP, Cmd, SCI_DOCUMENTSTART);
+    assign(SCK_DOWN, Cmd, SCI_DOCUMENTEND);
+    assign(SCK_UP, Cmd | Shift, SCI_DOCUMENTSTARTEXTEND);
+    assign(SCK_DOWN, Cmd | Shift, SCI_DOCUMENTENDEXTEND);
+    assign(SCK_BACK, Option, SCI_DELWORDLEFT);
+    assign(SCK_DELETE, Option, SCI_DELWORDRIGHT);
+    assign(SCK_BACK, Cmd, SCI_DELLINELEFT);
+    assign(SCK_DELETE, Cmd, SCI_DELLINERIGHT);
+    assign(SCK_LEFT, Option | Shift | Cmd, SCI_CHARLEFTRECTEXTEND);
+    assign(SCK_RIGHT, Option | Shift | Cmd, SCI_CHARRIGHTRECTEXTEND);
+    assign(SCK_UP, Option | Shift | Cmd, SCI_LINEUPRECTEXTEND);
+    assign(SCK_DOWN, Option | Shift | Cmd, SCI_LINEDOWNRECTEXTEND);
+#endif
 }
 
 void EditorView::applyColors()
@@ -404,6 +473,7 @@ void EditorView::startEditing()
         m_editor->send(SCI_SETWRAPMODE, SC_WRAP_NONE);
         updateHeader();
         updateStatus();
+        emit modeChanged();
     };
     if (!m_binary) {
         edit();
@@ -623,6 +693,14 @@ void EditorView::requestClose()
         });
 }
 
+void EditorView::closeFindOrView()
+{
+    if (m_findBar->isVisible())
+        hideFind();
+    else
+        requestClose();
+}
+
 void EditorView::ask(const QString &text, const QString &yes, const QString &no,
                      std::function<void(Answer)> done)
 {
@@ -646,8 +724,9 @@ void EditorView::ask(const QString &text, const QString &yes, const QString &no,
     box->open();
 }
 
-void EditorView::showFind()
+void EditorView::showFind(bool replace)
 {
+    m_replaceRow->setVisible(replace && m_editing);
     const sptr_t start = m_editor->send(SCI_GETSELECTIONSTART);
     const sptr_t end = m_editor->send(SCI_GETSELECTIONEND);
     if (end > start && end - start < 200) {
@@ -664,6 +743,7 @@ void EditorView::showFind()
 void EditorView::hideFind()
 {
     m_findBar->hide();
+    m_replaceRow->hide();
     m_editor->setFocus();
 }
 
@@ -672,12 +752,7 @@ bool EditorView::findNext(bool forward)
     const QByteArray needle = m_findEdit->text().toUtf8();
     if (needle.isEmpty())
         return false;
-    int flags = 0;
-    if (m_matchCase->isChecked())
-        flags |= SCFIND_MATCHCASE;
-    if (m_wholeWord->isChecked())
-        flags |= SCFIND_WHOLEWORD;
-    m_editor->send(SCI_SETSEARCHFLAGS, flags);
+    setSearchFlags();
     const sptr_t length = m_editor->send(SCI_GETLENGTH);
     const sptr_t start = m_editor->send(SCI_GETSELECTIONSTART);
     const sptr_t end = m_editor->send(SCI_GETSELECTIONEND);
@@ -706,31 +781,56 @@ bool EditorView::findNext(bool forward)
 
 bool EditorView::eventFilter(QObject *watched, QEvent *event)
 {
+    const bool field = watched == m_findEdit || watched == m_replaceEdit;
+    if (event->type() == QEvent::ShortcutOverride && field) {
+        // Esc closes the find bar, not the view (a menu shortcut).
+        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            event->accept();
+            return true;
+        }
+    }
     if (event->type() != QEvent::KeyPress)
         return QWidget::eventFilter(watched, event);
     auto *key = static_cast<QKeyEvent *>(event);
     const auto mods = key->modifiers() & ~Qt::KeypadModifier;
 
-    if (watched == m_findEdit) {
+    if (field) {
         if (key->key() == Qt::Key_Escape) {
             hideFind();
             return true;
         }
         if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
-            findNext(!(mods & Qt::ShiftModifier));
+            if (watched == m_replaceEdit)
+                replaceNext();
+            else
+                findNext(!(mods & Qt::ShiftModifier));
             return true;
         }
     }
+#ifdef Q_OS_MACOS
+    // Scintilla ignores keys with the Control key: the Mac text field ones.
+    if (watched == m_editor && (mods & ~Qt::ShiftModifier) == PhysicalControl) {
+        const bool shift = mods & Qt::ShiftModifier;
+        int command = 0;
+        if (key->key() == Qt::Key_A)
+            command = shift ? SCI_VCHOMEEXTEND : SCI_VCHOME;
+        else if (key->key() == Qt::Key_E)
+            command = shift ? SCI_LINEENDEXTEND : SCI_LINEEND;
+        else if (key->key() == Qt::Key_K && !shift && m_editing)
+            command = SCI_DELLINERIGHT;
+        if (command) {
+            m_editor->send(command);
+            return true;
+        }
+    }
+#endif
 
     if (key->key() == Qt::Key_F10 && mods == Qt::NoModifier) {
         requestClose();
         return true;
     }
     if (watched == m_editor && key->key() == Qt::Key_Escape && mods == Qt::NoModifier) {
-        if (m_findBar->isVisible())
-            hideFind();
-        else
-            requestClose();
+        closeFindOrView();
         return true;
     }
     if (!m_editing && key->key() == Qt::Key_F3 && mods == Qt::NoModifier) {
@@ -742,13 +842,10 @@ bool EditorView::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
     if (key->key() == Qt::Key_F2 && mods == Qt::NoModifier) {
-        if (m_editing) {
+        if (m_editing)
             save();
-        } else {
-            const bool wrap = m_editor->send(SCI_GETWRAPMODE) == SC_WRAP_NONE;
-            m_editor->send(SCI_SETWRAPMODE, wrap ? SC_WRAP_WORD : SC_WRAP_NONE);
-            updateStatus();
-        }
+        else
+            toggleWrap();
         return true;
     }
     if (key->matches(QKeySequence::Save)) {
@@ -767,6 +864,309 @@ bool EditorView::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void EditorView::setSearchFlags()
+{
+    int flags = 0;
+    if (m_matchCase->isChecked())
+        flags |= SCFIND_MATCHCASE;
+    if (m_wholeWord->isChecked())
+        flags |= SCFIND_WHOLEWORD;
+    m_editor->send(SCI_SETSEARCHFLAGS, flags);
+}
+
+void EditorView::replaceNext()
+{
+    const QByteArray needle = m_findEdit->text().toUtf8();
+    if (!m_editing || !m_loaded || m_saving || needle.isEmpty())
+        return;
+    // The selection is replaced only if it is a match.
+    setSearchFlags();
+    const sptr_t start = m_editor->send(SCI_GETSELECTIONSTART);
+    const sptr_t end = m_editor->send(SCI_GETSELECTIONEND);
+    m_editor->send(SCI_SETTARGETRANGE, uptr_t(start), end);
+    if (end > start &&
+        m_editor->send(SCI_SEARCHINTARGET, uptr_t(needle.size()), sptr_t(needle.constData())) ==
+            start &&
+        m_editor->send(SCI_GETTARGETEND) == end) {
+        const QByteArray with = m_replaceEdit->text().toUtf8();
+        m_editor->send(SCI_REPLACETARGET, uptr_t(with.size()), sptr_t(with.constData()));
+        m_editor->send(SCI_SETSEL, start, m_editor->send(SCI_GETTARGETEND));
+    }
+    findNext(true);
+}
+
+int EditorView::replaceAll()
+{
+    const QByteArray needle = m_findEdit->text().toUtf8();
+    if (!m_editing || !m_loaded || m_saving || needle.isEmpty())
+        return 0;
+    setSearchFlags();
+    const QByteArray with = m_replaceEdit->text().toUtf8();
+    int count = 0;
+    sptr_t from = 0;
+    m_editor->send(SCI_BEGINUNDOACTION);
+    for (;;) {
+        m_editor->send(SCI_SETTARGETRANGE, uptr_t(from), m_editor->send(SCI_GETLENGTH));
+        if (m_editor->send(SCI_SEARCHINTARGET, uptr_t(needle.size()), sptr_t(needle.constData())) <
+            0)
+            break;
+        m_editor->send(SCI_REPLACETARGET, uptr_t(with.size()), sptr_t(with.constData()));
+        from = m_editor->send(SCI_GETTARGETEND);
+        ++count;
+    }
+    m_editor->send(SCI_ENDUNDOACTION);
+    m_findStatus->setText(tr("Replaced %n", nullptr, count));
+    return count;
+}
+
+void EditorView::saveAs()
+{
+    if (!m_editing || !m_loaded || m_saving)
+        return;
+    bool ok = false;
+    const QString typed =
+        QInputDialog::getText(this, tr("Save As"),
+                              tr("Name, or a path in the same place (this computer or this "
+                                 "server):"),
+                              QLineEdit::Normal, m_file.name, &ok)
+            .trimmed();
+    if (!ok || typed.isEmpty())
+        return;
+    // Local files on this computer (not as root): the system's paths. Else
+    // "/" paths on the server or through the root shell.
+    const bool local = m_file.connectionId == 0;
+    QString path =
+        local ? QDir(QDir::fromNativeSeparators(m_file.dir))
+                    .absoluteFilePath(QDir::fromNativeSeparators(typed))
+        : typed.startsWith(u'/')
+            ? typed
+            : m_file.dir + (m_file.dir.endsWith(u'/') ? QString() : QStringLiteral("/")) + typed;
+    path = QDir::cleanPath(path);
+    const qsizetype cut = path.lastIndexOf(u'/');
+    const QString name = path.mid(cut + 1);
+    QString dir = cut <= 0 ? QStringLiteral("/") : path.left(cut);
+    if (dir.endsWith(u':'))
+        dir += u'/'; // a Windows drive
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")) {
+        auto *box =
+            new QMessageBox(QMessageBox::Warning, tr("Save As"),
+                            tr("“%1” is not a file name.").arg(typed), QMessageBox::Ok, this);
+        box->setTextFormat(Qt::PlainText);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+        return;
+    }
+    if (dir == QDir::cleanPath(QDir::fromNativeSeparators(m_file.dir)) && name == m_file.name) {
+        save();
+        return;
+    }
+    m_file.dir = local ? QDir::toNativeSeparators(dir) : dir;
+    m_file.name = name;
+    m_path = local ? QDir::toNativeSeparators(path) : path;
+    // A new file: the save creates it, or asks before it replaces one.
+    m_new = true;
+    m_size = 0;
+    m_modifiedMs = 0;
+    m_fileId.clear();
+    m_unsafeFolderOk = false;
+    if (m_language.isEmpty() && !m_binary)
+        setLanguage(languageForFile(name));
+    updateHeader();
+    startSave(false);
+}
+
+void EditorView::reload()
+{
+    reopen(m_encoding);
+}
+
+void EditorView::goToLine()
+{
+    if (!m_loaded)
+        return;
+    const int lines = int(m_editor->send(SCI_GETLINECOUNT));
+    const int current =
+        int(m_editor->send(SCI_LINEFROMPOSITION, m_editor->send(SCI_GETCURRENTPOS))) + 1;
+    bool ok = false;
+    const int line = QInputDialog::getInt(this, tr("Go to Line"), tr("Line (1–%1):").arg(lines),
+                                          current, 1, lines, 1, &ok);
+    if (!ok)
+        return;
+    m_editor->send(SCI_ENSUREVISIBLEENFORCEPOLICY, line - 1);
+    m_editor->send(SCI_GOTOLINE, line - 1);
+    m_editor->setFocus();
+}
+
+void EditorView::toggleWrap()
+{
+    const bool wrap = m_editor->send(SCI_GETWRAPMODE) == SC_WRAP_NONE;
+    m_editor->send(SCI_SETWRAPMODE, wrap ? SC_WRAP_WORD : SC_WRAP_NONE);
+    updateStatus();
+}
+
+void EditorView::chooseEncoding()
+{
+    if (m_loaded && m_encodingButton->isVisible())
+        m_encodingButton->showMenu();
+}
+
+std::pair<qint64, qint64> EditorView::selectedLines() const
+{
+    const sptr_t start = m_editor->send(SCI_GETSELECTIONSTART);
+    const sptr_t end = m_editor->send(SCI_GETSELECTIONEND);
+    const sptr_t first = m_editor->send(SCI_LINEFROMPOSITION, start);
+    sptr_t last = m_editor->send(SCI_LINEFROMPOSITION, end);
+    // A selection that ends at a line start does not take that line.
+    if (last > first && m_editor->send(SCI_POSITIONFROMLINE, last) == end)
+        --last;
+    return {first, last};
+}
+
+void EditorView::toggleComment()
+{
+    if (!m_editing || !m_loaded)
+        return;
+    const QByteArray token = lineComment(m_language).toUtf8();
+    if (token.isEmpty()) {
+        QApplication::beep();
+        return;
+    }
+    const auto [first, last] = selectedLines();
+    const auto commentedAt = [this, &token](sptr_t pos) {
+        for (qsizetype i = 0; i < token.size(); ++i) {
+            if (m_editor->send(SCI_GETCHARAT, uptr_t(pos + i)) != token[i])
+                return false;
+        }
+        return true;
+    };
+    // Comment the lines unless all of them (but blank ones) are comments.
+    bool uncomment = true;
+    bool anyText = false;
+    sptr_t indent = -1;
+    for (sptr_t line = first; line <= last; ++line) {
+        const sptr_t textStart = m_editor->send(SCI_GETLINEINDENTPOSITION, line);
+        if (textStart == m_editor->send(SCI_GETLINEENDPOSITION, line))
+            continue;
+        anyText = true;
+        uncomment = uncomment && commentedAt(textStart);
+        const sptr_t column = m_editor->send(SCI_GETLINEINDENTATION, line);
+        indent = indent < 0 ? column : std::min(indent, column);
+    }
+    if (!anyText)
+        return;
+    m_editor->send(SCI_BEGINUNDOACTION);
+    // From the last line up: earlier positions stay valid.
+    for (sptr_t line = last; line >= first; --line) {
+        const sptr_t textStart = m_editor->send(SCI_GETLINEINDENTPOSITION, line);
+        if (textStart == m_editor->send(SCI_GETLINEENDPOSITION, line))
+            continue;
+        if (uncomment) {
+            sptr_t length = token.size();
+            if (m_editor->send(SCI_GETCHARAT, uptr_t(textStart + length)) == ' ')
+                ++length;
+            m_editor->send(SCI_DELETERANGE, uptr_t(textStart), length);
+        } else {
+            const QByteArray insert = token + ' ';
+            m_editor->send(SCI_INSERTTEXT, uptr_t(m_editor->send(SCI_FINDCOLUMN, line, indent)),
+                           sptr_t(insert.constData()));
+        }
+    }
+    m_editor->send(SCI_ENDUNDOACTION);
+}
+
+void EditorView::selectNextMatch()
+{
+    if (!m_loaded)
+        return;
+    m_editor->send(SCI_SETSEARCHFLAGS, SCFIND_MATCHCASE);
+    m_editor->send(SCI_TARGETWHOLEDOCUMENT);
+    m_editor->send(SCI_MULTIPLESELECTADDNEXT);
+    m_editor->send(SCI_SCROLLCARET);
+}
+
+void EditorView::duplicateLines()
+{
+    if (m_editing && m_loaded)
+        m_editor->send(SCI_SELECTIONDUPLICATE);
+}
+
+void EditorView::deleteLines()
+{
+    if (!m_editing || !m_loaded)
+        return;
+    const auto [first, last] = selectedLines();
+    const sptr_t from = m_editor->send(SCI_POSITIONFROMLINE, first);
+    const sptr_t to = last + 1 < m_editor->send(SCI_GETLINECOUNT)
+                          ? m_editor->send(SCI_POSITIONFROMLINE, last + 1)
+                          : m_editor->send(SCI_GETLENGTH);
+    m_editor->send(SCI_DELETERANGE, uptr_t(from), to - from);
+}
+
+void EditorView::moveLines(bool up)
+{
+    if (m_editing && m_loaded)
+        m_editor->send(up ? SCI_MOVESELECTEDLINESUP : SCI_MOVESELECTEDLINESDOWN);
+}
+
+void EditorView::selectLines()
+{
+    if (!m_loaded)
+        return;
+    const sptr_t start = m_editor->send(SCI_GETSELECTIONSTART);
+    const sptr_t end = m_editor->send(SCI_GETSELECTIONEND);
+    const sptr_t first = m_editor->send(SCI_LINEFROMPOSITION, start);
+    sptr_t last = m_editor->send(SCI_LINEFROMPOSITION, end);
+    const sptr_t from = m_editor->send(SCI_POSITIONFROMLINE, first);
+    // Whole lines are selected already: take the next one too. Then the
+    // selection ends at the start of the line after it.
+    if (end > start && start == from && m_editor->send(SCI_POSITIONFROMLINE, last) == end)
+        --last;
+    const sptr_t to = last + 1 < m_editor->send(SCI_GETLINECOUNT)
+                          ? m_editor->send(SCI_POSITIONFROMLINE, last + 1)
+                          : m_editor->send(SCI_GETLENGTH);
+    const sptr_t next = to < m_editor->send(SCI_GETLENGTH) && end == to
+                            ? (last + 2 < m_editor->send(SCI_GETLINECOUNT)
+                                   ? m_editor->send(SCI_POSITIONFROMLINE, last + 2)
+                                   : m_editor->send(SCI_GETLENGTH))
+                            : to;
+    m_editor->send(SCI_SETSEL, from, next);
+}
+
+void EditorView::indentLines(bool indent)
+{
+    if (m_editing && m_loaded)
+        m_editor->send(indent ? SCI_LINEINDENT : SCI_LINEDEDENT);
+}
+
+void EditorView::goToMatchingBracket()
+{
+    if (!m_loaded)
+        return;
+    const sptr_t pos = m_editor->send(SCI_GETCURRENTPOS);
+    // The bracket after the cursor, or else the one before it.
+    sptr_t match = m_editor->send(SCI_BRACEMATCH, uptr_t(pos), 0);
+    if (match < 0 && pos > 0) {
+        match = m_editor->send(SCI_BRACEMATCH, uptr_t(pos - 1), 0);
+        if (match >= 0)
+            ++match;
+    }
+    if (match < 0) {
+        QApplication::beep();
+        return;
+    }
+    m_editor->send(SCI_GOTOPOS, uptr_t(match));
+}
+
+void EditorView::movePage(bool down)
+{
+    m_editor->send(down ? SCI_PAGEDOWN : SCI_PAGEUP);
+}
+
+void EditorView::goToEdge(bool end)
+{
+    m_editor->send(end ? SCI_DOCUMENTEND : SCI_DOCUMENTSTART);
 }
 
 void EditorView::updateHeader()

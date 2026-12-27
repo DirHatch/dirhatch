@@ -8,6 +8,7 @@
 #include "coreclient.h"
 #include "directorymodel.h"
 #include "editorview.h"
+#include "fileclipboard.h"
 #include "filepanel.h"
 #include "keys.h"
 #include "shellquote.h"
@@ -15,12 +16,15 @@
 #include "terminalwidget.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QInputDialog>
@@ -29,17 +33,22 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QProcess>
 #include <QPushButton>
-#include <QShortcut>
+#include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTableView>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -57,6 +66,36 @@ QString localUser()
         return user.isEmpty() ? QDir::home().dirName() : user;
     }();
     return name;
+}
+
+QString showHiddenKey()
+{
+    return QStringLiteral("panels/showHidden");
+}
+
+QString markFoldersKey()
+{
+    return QStringLiteral("panels/markFolders");
+}
+
+// The last mask typed for marking, for all tabs.
+QString &lastMask()
+{
+    static QString mask = QStringLiteral("*");
+    return mask;
+}
+
+// name, or "name (2).ext", "name (3).ext", ... if taken is true for it.
+QString freeName(const QString &name, bool folder,
+                 const std::function<bool(const QString &)> &taken)
+{
+    const qsizetype dot = folder ? -1 : name.lastIndexOf(u'.');
+    const QString base = dot > 0 ? name.left(dot) : name;
+    const QString extension = dot > 0 ? name.mid(dot) : QString();
+    QString candidate = name;
+    for (int n = 2; taken(candidate); ++n)
+        candidate = QStringLiteral("%1 (%2)%3").arg(base).arg(n).arg(extension);
+    return candidate;
 }
 
 } // namespace
@@ -127,8 +166,6 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     // Panels mode: keys typed in a panel may belong to the command line.
     m_left->view()->installEventFilter(this);
     m_right->view()->installEventFilter(this);
-    auto *modeShortcut = new QShortcut(controlKey(Qt::Key_O), this);
-    connect(modeShortcut, &QShortcut::activated, this, &Workspace::toggleMode);
     m_runTimer->setSingleShot(true);
     m_runTimer->setInterval(1000);
     connect(m_runTimer, &QTimer::timeout, this, [this] {
@@ -139,10 +176,6 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
         }
     });
 
-    // Ctrl+` moves between the terminal and the last used panel. On macOS
-    // this is the Control key, not Cmd.
-    auto *toggle = new QShortcut(controlKey(Qt::Key_QuoteLeft), this);
-    connect(toggle, &QShortcut::activated, this, &Workspace::toggleTerminalFocus);
     // The active panel is the one used last. When it changes (Tab or a
     // click), the terminal follows it: it shows the shell for the panel's
     // location and changes to the panel's folder.
@@ -160,14 +193,8 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
         emit titleChanged();
     });
 
-    for (FilePanel *panel : {m_left, m_right}) {
-        connect(panel, &FilePanel::copyRequested, this, &Workspace::startCopy);
-        connect(panel, &FilePanel::copyInPlaceRequested, this, &Workspace::startCopyInPlace);
-        connect(panel, &FilePanel::makeDirRequested, this, &Workspace::startMakeDir);
-        connect(panel, &FilePanel::deleteRequested, this, &Workspace::startDelete);
-        connect(panel, &FilePanel::viewRequested, this, &Workspace::openEditor);
-        connect(panel, &FilePanel::newFileRequested, this, &Workspace::startNewFile);
-    }
+    for (FilePanel *panel : {m_left, m_right})
+        panel->model()->setShowHidden(showsHiddenFiles());
     connect(m_left, &FilePanel::switchPanelRequested, m_right->view(),
             qOverload<>(&QWidget::setFocus));
     connect(m_right, &FilePanel::switchPanelRequested, m_left->view(),
@@ -478,6 +505,8 @@ void Workspace::setMode(Mode mode)
 
 void Workspace::setTerminalFull(bool full)
 {
+    // The user decides now, also while a long command showed the terminal.
+    m_autoShown = false;
     m_terminalFull = full;
     applyLayout();
 }
@@ -492,17 +521,37 @@ void Workspace::applyLayout()
     m_fullButton->setText(full ? QStringLiteral("⤡") : QStringLiteral("⤢"));
     m_fullButton->setToolTip(full ? tr("Show the panels above the terminal")
                                   : tr("Show the terminal in the whole window"));
+    emit modeChanged();
 }
 
 bool Workspace::eventFilter(QObject *watched, QEvent *event)
 {
-    if (event->type() == QEvent::KeyPress &&
-        (watched == m_left->view() || watched == m_right->view())) {
+    if (watched != m_left->view() && watched != m_right->view())
+        return QWidget::eventFilter(watched, event);
+    if (event->type() == QEvent::ShortcutOverride) {
+        // Keys that edit the command line win over the menus' shortcuts.
+        if (m_mode == Mode::Panels && m_commandLine->takesKey(static_cast<QKeyEvent *>(event))) {
+            event->accept();
+            return true;
+        }
+    } else if (event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
         // Before the command line: Option+O on macOS types a letter.
         const bool altO = isAltLetter(key, Qt::Key_O);
         if (altO || isAltLetter(key, Qt::Key_I)) {
             openInOtherPanel(watched == m_left->view() ? m_left : m_right, altO);
+            return true;
+        }
+        // The menus' shortcuts for + - * may not match every keyboard (the
+        // number pad, or + typed with Shift): the same here.
+        const QString text = key->text();
+        if ((m_mode == Mode::Terminal || m_commandLine->text().isEmpty()) &&
+            !(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
+            (text == u"+" || text == u"-" || text == u"*")) {
+            if (text == u"*")
+                invertMarks();
+            else
+                startMarkByMask(text == u"+");
             return true;
         }
         if (m_mode == Mode::Panels)
@@ -528,21 +577,15 @@ void Workspace::openInOtherPanel(FilePanel *panel, bool underCursor)
 
 bool Workspace::handleCommandLineKey(QKeyEvent *event)
 {
+    // The menus have these; here for keys their shortcuts may miss (the
+    // number pad's Enter).
     const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
     if (enter && (event->modifiers() & PhysicalControl)) {
-        const QString name = m_lastPanel->currentName();
-        if (!name.isEmpty()) {
-#ifdef Q_OS_WIN
-            const bool posix = !m_lastPanel->model()->destination().isEmpty();
-#else
-            const bool posix = true;
-#endif
-            m_commandLine->insert(shellWord(name, posix) + u' ');
-        }
+        insertCurrentName(event->modifiers() & Qt::ShiftModifier);
         return true;
     }
     if (event->matches(QKeySequence::Paste)) {
-        m_commandLine->insert(QGuiApplication::clipboard()->text());
+        paste(false);
         return true;
     }
     if (m_commandLine->text().isEmpty()) {
@@ -1087,7 +1130,11 @@ void Workspace::openFile(const QString &name, bool edit, bool create)
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->open();
     });
-    connect(view, &EditorView::saved, this, [this, panel, destination, folder = file.dir, name] {
+    connect(view, &EditorView::modeChanged, this, &Workspace::editorChanged);
+    connect(view, &EditorView::saved, this, [this, view, panel, destination] {
+        // Save As may have changed the name and folder.
+        const QString folder = view->file().dir;
+        const QString name = view->file().name;
         for (FilePanel *p : {m_left, m_right}) {
             if (p->model()->destination() != destination || p->model()->path() != folder)
                 continue;
@@ -1261,6 +1308,381 @@ void Workspace::updateCoreStatus()
         break;
     }
     m_restartCore->setVisible(canRestart);
+}
+
+bool Workspace::showsHiddenFiles()
+{
+    return QSettings().value(showHiddenKey(), true).toBool();
+}
+
+void Workspace::setShowsHiddenFiles(bool show)
+{
+    QSettings().setValue(showHiddenKey(), show);
+}
+
+void Workspace::setShowHidden(bool show)
+{
+    m_left->setShowHidden(show);
+    m_right->setShowHidden(show);
+}
+
+QString Workspace::fullPath(const FilePanel *panel, const QString &name, bool location) const
+{
+    const DirectoryModel *model = panel->model();
+    const QString dir = model->path();
+    if (model->isLocal())
+        return QDir::toNativeSeparators(name.isEmpty() ? dir : QDir(dir).filePath(name));
+    QString path =
+        name.isEmpty() ? dir : dir + (dir.endsWith(u'/') ? QString() : QStringLiteral("/")) + name;
+    if (location)
+        path.prepend(model->displayPath().chopped(dir.size()));
+    return path;
+}
+
+void Workspace::swapPanels()
+{
+    const Locations here = locations();
+    const QString leftName = m_left->currentName();
+    const QString rightName = m_right->currentName();
+    // The active panel's folder moves to the other side, and the keyboard
+    // with it: the terminal stays where it is. Set before the focus moves,
+    // so the terminal does not follow the other panel's old folder.
+    FilePanel *other = m_lastPanel == m_left ? m_right : m_left;
+    const bool focused = m_lastPanel->view()->hasFocus();
+    m_lastPanel = other;
+    m_left->model()->openAt(here.rightDestination, here.rightPath, {}, rightName);
+    m_right->model()->openAt(here.leftDestination, here.leftPath, {}, leftName);
+    if (focused)
+        other->view()->setFocus(Qt::OtherFocusReason);
+}
+
+void Workspace::startMarkByMask(bool mark)
+{
+    FilePanel *panel = m_lastPanel;
+    QDialog dialog(this);
+    dialog.setWindowTitle(mark ? tr("Mark by Mask") : tr("Unmark by Mask"));
+    auto *mask = new QLineEdit(lastMask(), &dialog);
+    mask->selectAll();
+    auto *folders = new QCheckBox(mark ? tr("Mark folders") : tr("Unmark folders"), &dialog);
+    folders->setChecked(marksFolders());
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(mark ? tr("Mark the entries that match (for example *.log *.txt):")
+                                      : tr("Unmark the entries that match (for example *.log):"),
+                                 &dialog));
+    layout->addWidget(mask);
+    layout->addWidget(folders);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted || mask->text().trimmed().isEmpty())
+        return;
+    const QString masks = mask->text().trimmed();
+    lastMask() = masks;
+    setMarksFolders(folders->isChecked());
+    const int changed = panel->model()->markMatching(masks, mark, folders->isChecked());
+    statusBar()->showMessage(mark ? tr("Marked %n item(s)", nullptr, changed)
+                                  : tr("Unmarked %n item(s)", nullptr, changed),
+                             5000);
+}
+
+void Workspace::invertMarks()
+{
+    m_lastPanel->model()->invertMarks(marksFolders());
+}
+
+bool Workspace::marksFolders()
+{
+    return QSettings().value(markFoldersKey(), false).toBool();
+}
+
+void Workspace::setMarksFolders(bool folders)
+{
+    QSettings().setValue(markFoldersKey(), folders);
+}
+
+void Workspace::markAll(bool mark)
+{
+    if (mark)
+        m_lastPanel->model()->markAll();
+    else
+        m_lastPanel->model()->clearMarks();
+}
+
+void Workspace::compareFolders()
+{
+    struct Info
+    {
+        bool folder;
+        quint64 size;
+        qint64 modified;
+    };
+    const auto entries = [](const FilePanel *panel) {
+        QHash<QString, Info> result;
+        const DirectoryModel *model = panel->model();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const QModelIndex index = model->index(row, DirectoryModel::NameColumn);
+            if (index.data(DirectoryModel::IsParentRole).toBool())
+                continue;
+            result.insert(index.data(DirectoryModel::NameRole).toString(),
+                          Info{index.data(DirectoryModel::IsDirectoryRole).toBool(),
+                               index.data(DirectoryModel::SizeRole).toULongLong(),
+                               index.data(DirectoryModel::ModifiedRole).toLongLong()});
+        }
+        return result;
+    };
+    for (const FilePanel *panel : {m_left, m_right}) {
+        if (panel->model()->state() != DirectoryModel::State::Loaded) {
+            statusBar()->showMessage(tr("Wait until both panels have read their folders."), 5000);
+            return;
+        }
+    }
+    const QHash<QString, Info> left = entries(m_left);
+    const QHash<QString, Info> right = entries(m_right);
+    // File times differ by up to 2 seconds between file systems (FAT).
+    constexpr qint64 Tolerance = 2000;
+    const auto mark = [](FilePanel *panel, const QHash<QString, Info> &mine,
+                         const QHash<QString, Info> &other) {
+        QSet<QString> names;
+        for (auto it = mine.cbegin(); it != mine.cend(); ++it) {
+            const auto there = other.constFind(it.key());
+            bool differs = there == other.cend();
+            if (!differs && !it->folder && !there->folder) {
+                const qint64 newer = it->modified - there->modified;
+                differs =
+                    newer > Tolerance || (qAbs(newer) <= Tolerance && it->size != there->size);
+            }
+            if (differs)
+                names.insert(it.key());
+        }
+        // One change for the whole folder: big folders stay fast.
+        panel->model()->clearMarks();
+        panel->model()->markNames(names);
+        return int(names.size());
+    };
+    const int leftCount = mark(m_left, left, right);
+    const int rightCount = mark(m_right, right, left);
+    statusBar()->showMessage(
+        leftCount + rightCount == 0
+            ? tr("The folders have the same files.")
+            : tr("Marked in the left panel: %1, in the right panel: %2 (files that are newer, "
+                 "or missing in the other panel)")
+                  .arg(leftCount)
+                  .arg(rightCount),
+        10000);
+}
+
+void Workspace::copyFilesToClipboard(bool cut)
+{
+    const DirectoryModel *model = m_lastPanel->model();
+    const QStringList names = m_lastPanel->selectedNames();
+    if (names.isEmpty())
+        return;
+    const QString location = model->displayPath().chopped(model->path().size());
+    QGuiApplication::clipboard()->setMimeData(
+        fileClipboardData({model->destination(), model->path(), names}, cut, location));
+    statusBar()->showMessage(
+        cut ? tr("Cut %n item(s): paste in another folder moves them", nullptr, int(names.size()))
+            : tr("Copied %n item(s) to the clipboard", nullptr, int(names.size())),
+        5000);
+}
+
+void Workspace::paste(bool move)
+{
+    const FileClipboard files = readFileClipboard(QGuiApplication::clipboard()->mimeData());
+    // While a command is typed, files paste as their paths.
+    if (files.groups.isEmpty() || (!move && !m_commandLine->text().isEmpty())) {
+        if (!move && m_mode == Mode::Panels)
+            m_commandLine->insert(QGuiApplication::clipboard()->text());
+        return;
+    }
+    DirectoryModel *model = m_lastPanel->model();
+    // While the folder is read again (after a copy, for example), the files
+    // still go to the folder shown.
+    const DirectoryModel::State state = model->state();
+    if (state != DirectoryModel::State::Loaded && state != DirectoryModel::State::Loading) {
+        statusBar()->showMessage(tr("Wait until the panel has opened its folder, then paste."),
+                                 5000);
+        return;
+    }
+    move = move || files.cut;
+    const QString here = model->destination();
+    const QString folder = model->path();
+    const auto samePath = [&](const QString &dir) {
+        return here.isEmpty() ? QDir::cleanPath(QDir::fromNativeSeparators(dir)) ==
+                                    QDir::cleanPath(QDir::fromNativeSeparators(folder))
+                              : dir == folder;
+    };
+    QSet<QString> names;
+    for (int row = 0; row < model->rowCount(); ++row)
+        names.insert(model->index(row, 0).data(DirectoryModel::NameRole).toString());
+    for (const ClipboardFiles &group : files.groups) {
+        if (group.destination == here && samePath(group.dir)) {
+            // Into its own folder: a copy with a free name, as in Finder.
+            if (move)
+                continue;
+            for (const QString &name : group.names) {
+                const QString copy = freeName(name, false, [&names](const QString &candidate) {
+                    return names.contains(candidate);
+                });
+                names.insert(copy);
+                const QString dest =
+                    model->isLocal()
+                        ? QDir(folder).filePath(copy)
+                        : folder + (folder.endsWith(u'/') ? QString() : QStringLiteral("/")) + copy;
+                startJob(CopyJob::Spec{here, folder, {name}, here, dest, false, false, false});
+            }
+            continue;
+        }
+        startJob(CopyJob::Spec{group.destination, group.dir, group.names, here, folder, move, false,
+                               false});
+    }
+    // Like Explorer: what was cut is gone from the clipboard once moved.
+    if (files.cut)
+        QGuiApplication::clipboard()->clear();
+}
+
+void Workspace::copyFullPath()
+{
+    QStringList names = m_lastPanel->selectedNames();
+    if (names.isEmpty())
+        names.append(QString()); // ".." under the cursor: the folder itself
+    QStringList paths;
+    for (const QString &name : std::as_const(names))
+        paths.append(fullPath(m_lastPanel, name, true));
+    QGuiApplication::clipboard()->setText(paths.join(u'\n'));
+    statusBar()->showMessage(paths.size() == 1
+                                 ? tr("Copied %1").arg(paths.first())
+                                 : tr("Copied %n path(s)", nullptr, int(paths.size())),
+                             5000);
+}
+
+void Workspace::insertCurrentName(bool full)
+{
+    const QString name = m_lastPanel->currentName();
+    if (name.isEmpty() && !full)
+        return;
+#ifdef Q_OS_WIN
+    const bool posix = !m_lastPanel->model()->destination().isEmpty();
+#else
+    const bool posix = true;
+#endif
+    const QString word = shellWord(full ? fullPath(m_lastPanel, name, false) : name, posix) + u' ';
+    if (m_mode == Mode::Panels)
+        m_commandLine->insert(word);
+    else
+        terminal()->screen()->paste(word);
+}
+
+void Workspace::openWithSystemApp()
+{
+    FilePanel *panel = m_lastPanel;
+    DirectoryModel *model = panel->model();
+    const QString name = panel->currentName();
+    if (name.isEmpty())
+        return;
+    if (model->isLocal()) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(fullPath(panel, name, false)));
+        return;
+    }
+    if (panel->view()->currentIndex().data(DirectoryModel::IsDirectoryRole).toBool()) {
+        statusBar()->showMessage(tr("Folders on a server open only in the panel."), 5000);
+        return;
+    }
+    QTemporaryDir temp(QDir::tempPath() + QStringLiteral("/DirHatch-XXXXXX"));
+    if (!temp.isValid()) {
+        statusBar()->showMessage(
+            tr("Could not create a temporary folder: %1").arg(temp.errorString()), 10000);
+        return;
+    }
+    // The app may read the file after DirHatch quits: the folder stays.
+    temp.setAutoRemove(false);
+    const QString local = QDir(temp.path()).filePath(name);
+    CopyJob *job = startJob(CopyJob::Spec{
+        model->destination(), model->path(), {name}, {}, temp.path(), false, false, false});
+    connect(job, &CopyJob::finished, this, [job, local] {
+        if (job->state() == CopyJob::State::Finished && QFileInfo::exists(local))
+            QDesktopServices::openUrl(QUrl::fromLocalFile(local));
+    });
+}
+
+void Workspace::revealInFileManager()
+{
+    FilePanel *panel = m_lastPanel;
+    if (!panel->model()->isLocal()) {
+        statusBar()->showMessage(
+            tr("Only files on this computer can be shown in the file manager."), 5000);
+        return;
+    }
+    const QString path = fullPath(panel, panel->currentName(), false);
+#if defined(Q_OS_MACOS)
+    QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), path});
+#elif defined(Q_OS_WIN)
+    QProcess explorer;
+    explorer.setProgram(QStringLiteral("explorer.exe"));
+    // Explorer reads its own command line: the path must be quoted after the comma.
+    explorer.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(path));
+    explorer.startDetached();
+#else
+    // The desktop's file manager selects the file; if none answers, open the
+    // folder.
+    QString url = QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+    url.replace(u',', QStringLiteral("%2C")); // dbus-send splits arrays at commas
+    auto *process = new QProcess(this);
+    const QString folder = QFileInfo(path).absolutePath();
+    connect(process, &QProcess::finished, this, [process, folder](int code) {
+        if (code != 0)
+            QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+        process->deleteLater();
+    });
+    connect(process, &QProcess::errorOccurred, this,
+            [process, folder](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart)
+                    return;
+                QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+                process->deleteLater();
+            });
+    process->start(QStringLiteral("dbus-send"),
+                   {QStringLiteral("--session"), QStringLiteral("--print-reply"),
+                    QStringLiteral("--dest=org.freedesktop.FileManager1"),
+                    QStringLiteral("--type=method_call"),
+                    QStringLiteral("/org/freedesktop/FileManager1"),
+                    QStringLiteral("org.freedesktop.FileManager1.ShowItems"),
+                    QStringLiteral("array:string:") + url, QStringLiteral("string:")});
+#endif
+}
+
+void Workspace::viewSiblingFile(int step)
+{
+    EditorView *view = m_editorView;
+    if (!view || view->isEditing())
+        return;
+    FilePanel *panel = m_lastPanel;
+    DirectoryModel *model = panel->model();
+    // Only while the panel still shows the viewer's folder.
+    if (model->connectionId() != view->file().connectionId || model->path() != view->file().dir)
+        return;
+    int row = -1;
+    for (int r = 0; r < model->rowCount(); ++r) {
+        if (model->index(r, 0).data(DirectoryModel::NameRole).toString() == view->file().name) {
+            row = r;
+            break;
+        }
+    }
+    if (row < 0)
+        return;
+    for (int r = row + step; r >= 0 && r < model->rowCount(); r += step) {
+        const QModelIndex index = model->index(r, DirectoryModel::NameColumn);
+        if (index.data(DirectoryModel::IsDirectoryRole).toBool())
+            continue;
+        panel->view()->setCurrentIndex(index);
+        EditorView::File file = view->file();
+        file.name = index.data(DirectoryModel::NameRole).toString();
+        view->open(file, false);
+        return;
+    }
+    statusBar()->showMessage(
+        step > 0 ? tr("This is the last file.") : tr("This is the first file."), 3000);
 }
 
 } // namespace dirhatch

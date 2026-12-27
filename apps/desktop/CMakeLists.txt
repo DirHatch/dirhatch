@@ -34,6 +34,8 @@ qt_add_library(dirhatch_desktop STATIC
     src/directorymodel.h
     src/editorview.cpp
     src/editorview.h
+    src/fileclipboard.cpp
+    src/fileclipboard.h
     src/filepanel.cpp
     src/filepanel.h
     src/framing.cpp
@@ -41,6 +43,7 @@ qt_add_library(dirhatch_desktop STATIC
     src/keys.h
     src/mainwindow.cpp
     src/mainwindow.h
+    src/menus.cpp
     src/shellquote.cpp
     src/shellquote.h
     src/syntax.cpp

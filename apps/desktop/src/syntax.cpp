@@ -678,6 +678,32 @@ QString languageForFile(const QString &fileName, const QByteArray &firstLine)
     return {};
 }
 
+QString lineComment(const QString &language)
+{
+    static const QHash<QString, QString> comments{
+        {QStringLiteral("C/C++"), QStringLiteral("//")},
+        {QStringLiteral("C#"), QStringLiteral("//")},
+        {QStringLiteral("Go"), QStringLiteral("//")},
+        {QStringLiteral("Java/Kotlin"), QStringLiteral("//")},
+        {QStringLiteral("JavaScript/TypeScript"), QStringLiteral("//")},
+        {QStringLiteral("Rust"), QStringLiteral("//")},
+        {QStringLiteral("Python"), QStringLiteral("#")},
+        {QStringLiteral("Shell"), QStringLiteral("#")},
+        {QStringLiteral("PowerShell"), QStringLiteral("#")},
+        {QStringLiteral("Batch"), QStringLiteral("REM")},
+        {QStringLiteral("YAML"), QStringLiteral("#")},
+        {QStringLiteral("TOML"), QStringLiteral("#")},
+        {QStringLiteral("INI/Config"), QStringLiteral("#")},
+        {QStringLiteral("Makefile"), QStringLiteral("#")},
+        {QStringLiteral("CMake"), QStringLiteral("#")},
+        {QStringLiteral("SQL"), QStringLiteral("--")},
+        {QStringLiteral("Lua"), QStringLiteral("--")},
+        {QStringLiteral("Ruby"), QStringLiteral("#")},
+        {QStringLiteral("Perl"), QStringLiteral("#")},
+    };
+    return comments.value(language);
+}
+
 QStringList languages()
 {
     QStringList names;

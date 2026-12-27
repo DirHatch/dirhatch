@@ -21,6 +21,10 @@ QString languageForFile(const QString &fileName, const QByteArray &firstLine = {
 // Names of all languages, for a menu.
 QStringList languages();
 
+// What starts a line comment in a language ("//", "#", ...), or "" if it
+// has none.
+QString lineComment(const QString &language);
+
 // Sets the font, the colors of the app theme, and the lexer and colors of
 // a language ("" for plain text). Call it again when the palette changes.
 void applySyntax(ScintillaEditBase *editor, const QString &language, const QPalette &palette,

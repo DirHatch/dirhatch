@@ -12,6 +12,8 @@
 #include "terminalwidget.h"
 #include "workspace.h"
 
+#include "testkeys.h"
+
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
@@ -438,7 +440,7 @@ private slots:
         for (int round = 0; round < 2; ++round) {
             // A plain ssh opens the server in the panel and the terminal.
             QTest::keyClicks(view, QStringLiteral("ssh test"));
-            QTest::keyClick(view, Qt::Key_Return);
+            press(view, Qt::Key_Return);
             QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QStringLiteral("test"), 15s);
             QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession()->destination(), QStringLiteral("test"),
                                       15s);
@@ -449,7 +451,7 @@ private slots:
 
             // exit there brings both back to the local disk.
             QTest::keyClicks(view, QStringLiteral("exit"));
-            QTest::keyClick(view, Qt::Key_Return);
+            press(view, Qt::Key_Return);
             QTRY_COMPARE_WITH_TIMEOUT(panel->model()->destination(), QString(), 15s);
             QTRY_COMPARE_WITH_TIMEOUT(tab->terminalSession(), local, 15s);
             QCOMPARE(panel->model()->path(), root);
@@ -492,7 +494,7 @@ private slots:
         const int logins = prompts.asked.size();
 
         // Upload to the server panel's folder, as shown in its path bar.
-        QTest::keyClick(left->view(), Qt::Key_End);
+        press(left->view(), Qt::Key_End);
         QVERIFY(tab->copy(false, right->model()->displayPath()));
         // The method is shown: here SFTP.
         auto *progress = window.findChild<dirhatch::CopyProgressDialog *>();
@@ -513,7 +515,7 @@ private slots:
         // Move it back from the server under a new name.
         right->view()->setFocus();
         QTRY_VERIFY_WITH_TIMEOUT(right->view()->hasFocus(), 5s);
-        QTest::keyClick(right->view(), Qt::Key_End);
+        press(right->view(), Qt::Key_End);
         QVERIFY(tab->copy(true, local + QStringLiteral("/down.txt")));
         QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QCOMPARE(readFile(local + QStringLiteral("/down.txt")), QByteArray(300000, 'u'));
@@ -525,7 +527,7 @@ private slots:
         writeFile(server + QStringLiteral("/same.txt"), QByteArray(300000, 's'));
         right->refresh();
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
-        QTest::keyClick(right->view(), Qt::Key_End);
+        press(right->view(), Qt::Key_End);
         CopyJob *same =
             tab->copy(false, right->model()->displayPath() + QStringLiteral("/same (2).txt"));
         QVERIFY(same);
@@ -541,7 +543,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
 
         // "Copy directly" is offered only for another server.
-        QTest::keyClick(right->view(), Qt::Key_Home);
+        press(right->view(), Qt::Key_Home);
         QStringList shown;
         const auto checkDialog = [&](const QStringList &texts) {
             QTimer::singleShot(200, this, [&, texts] {
@@ -560,10 +562,10 @@ private slots:
         writeFile(server + QStringLiteral("/direct.txt"), "d");
         right->refresh();
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
-        QTest::keyClick(right->view(), Qt::Key_End);
+        press(right->view(), Qt::Key_End);
         const QString other = QStringLiteral("ssh://alice@127.0.0.1:%1%2").arg(m_port).arg(local);
         checkDialog({local, right->model()->displayPath(), other});
-        QTest::keyClick(right->view(), Qt::Key_F5);
+        press(right->view(), Qt::Key_F5);
         QCOMPARE(shown, (QStringList{"no", "no", "yes"}));
 
         // Ticked in the dialog: the copy is direct, and the choice is kept.
@@ -576,7 +578,7 @@ private slots:
             dialog->findChild<QCheckBox *>()->setChecked(true);
             dialog->accept();
         });
-        QTest::keyClick(right->view(), Qt::Key_F5);
+        press(right->view(), Qt::Key_F5);
         QCOMPARE(tab->copyJobs().size(), 1);
         CopyJob *job = tab->copyJobs().first();
         QVERIFY(job->spec().direct);
@@ -614,7 +616,7 @@ private slots:
                 box->defaultButton()->click();
             }
         });
-        QTest::keyClick(right->view(), Qt::Key_F8);
+        press(right->view(), Qt::Key_F8);
         QVERIFY2(asked.contains(QStringLiteral("no trash")), qPrintable(asked));
         QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QVERIFY(!QFileInfo::exists(server + QStringLiteral("/on")));

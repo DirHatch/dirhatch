@@ -10,9 +10,11 @@ namespace dirhatch {
 // Terminal-style shortcuts (Ctrl+O, Ctrl+S, Ctrl+`) use the Control key on
 // every system. On macOS Qt reports Cmd as Control and Control as Meta.
 #ifdef Q_OS_MACOS
+constexpr bool IsMac = true;
 constexpr Qt::KeyboardModifier PhysicalControl = Qt::MetaModifier;
 constexpr Qt::KeyboardModifier Command = Qt::ControlModifier;
 #else
+constexpr bool IsMac = false;
 constexpr Qt::KeyboardModifier PhysicalControl = Qt::ControlModifier;
 #endif
 

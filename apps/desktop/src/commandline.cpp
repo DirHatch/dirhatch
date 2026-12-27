@@ -23,6 +23,19 @@ bool isPrintable(const QString &text)
     return true;
 }
 
+// Cmd+Backspace on macOS deletes to the start of the line, as in Mac text
+// fields.
+bool isCommandBackspace([[maybe_unused]] const QKeyEvent *event)
+{
+#ifdef Q_OS_MACOS
+    const auto mods = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier |
+                                            Qt::AltModifier | Qt::MetaModifier);
+    return event->key() == Qt::Key_Backspace && mods == Command;
+#else
+    return false;
+#endif
+}
+
 } // namespace
 
 CommandLine::CommandLine(QWidget *parent)
@@ -69,7 +82,7 @@ bool CommandLine::handleKey(const QKeyEvent *event)
         m_cursor = 0;
     } else if (isControlKey(event, Qt::Key_E) && !m_text.isEmpty()) {
         m_cursor = int(m_text.size());
-    } else if (isControlKey(event, Qt::Key_U) && !m_text.isEmpty()) {
+    } else if ((isControlKey(event, Qt::Key_U) || isCommandBackspace(event)) && !m_text.isEmpty()) {
         m_text.remove(0, m_cursor);
         m_cursor = 0;
     } else if (mods & (Qt::ControlModifier | Qt::MetaModifier)) {
@@ -112,6 +125,31 @@ bool CommandLine::handleKey(const QKeyEvent *event)
     }
     update();
     return true;
+}
+
+bool CommandLine::takesKey(const QKeyEvent *event) const
+{
+    if (m_text.isEmpty())
+        return false;
+    if (isControlKey(event, Qt::Key_A) || isControlKey(event, Qt::Key_E) ||
+        isControlKey(event, Qt::Key_U) || isCommandBackspace(event))
+        return true;
+    if (event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))
+        return false;
+    // Enter runs the line, also with Shift still held.
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        return true;
+    switch (event->key()) {
+    case Qt::Key_Backspace:
+    case Qt::Key_Delete:
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Home:
+    case Qt::Key_End:
+        return true;
+    default:
+        return isPrintable(event->text());
+    }
 }
 
 QSize CommandLine::sizeHint() const
