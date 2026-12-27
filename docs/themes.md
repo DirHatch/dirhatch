@@ -39,6 +39,43 @@ run anything.
 
 To remove a theme, delete its file.
 
+## Import a theme from another program
+
+Choose **View → Theme → Import Theme**, then the program, then the file.
+DirHatch makes a theme from its colors and saves it in the themes folder. You
+can change it like any other theme.
+
+| Program | File |
+| --- | --- |
+| iTerm2 | `.itermcolors`. In iTerm2: Settings → Profiles → Colors → Color Presets → Export |
+| Windows Terminal | `settings.json`, or a file with one color scheme |
+| PuTTY | `.reg`. Export `HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions` in the Registry Editor |
+| GNOME Terminal | The output of `dconf dump /org/gnome/terminal/legacy/profiles:/ > profiles.txt` |
+| Konsole | `.colorscheme` |
+| Xfce Terminal | `.theme` |
+| Alacritty | `.toml` |
+| Kitty | `.conf` |
+| Ghostty | A theme file or `config` |
+| WezTerm | A color scheme in a `.toml` file, not `wezterm.lua` |
+| xterm, urxvt | `.Xresources` or `.Xdefaults` |
+| Total Commander | `wincmd.ini` |
+| Far Manager | `.farconfig` |
+| Double Commander | `colors.json` (version 1.1 or later) |
+| Midnight Commander | A skin, `.ini` |
+
+If a file has several themes, DirHatch asks which one you want.
+
+- The colors of a terminal theme are used for the terminal, and for the
+  background and text of the panels and the editor. DirHatch makes the other
+  colors from them, and changes those that would be hard to read.
+- A theme from a file manager sets the panels. The terminal gets the same
+  background and text.
+- Colors that a program only takes from the operating system are not in its
+  file. DirHatch uses its own for them.
+
+Themes belong to their authors. Before you share an imported theme, check
+its license.
+
 ## The themes folder
 
 **View → Theme → Show Themes Folder** opens it in a panel.

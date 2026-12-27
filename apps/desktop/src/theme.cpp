@@ -27,15 +27,6 @@ QString tr(const char *text)
     return QCoreApplication::translate("Theme", text);
 }
 
-// top drawn over bottom with the given share, or with top's own alpha.
-QColor mix(const QColor &top, const QColor &bottom, double share = 1)
-{
-    const double a = share * top.alphaF();
-    const auto channel = [a](int t, int b) { return int(std::lround(t * a + b * (1 - a))); };
-    return QColor(channel(top.red(), bottom.red()), channel(top.green(), bottom.green()),
-                  channel(top.blue(), bottom.blue()));
-}
-
 // Work as root must stay visible in every theme: colors nobody could read
 // are replaced.
 void keepRootVisible(Theme *theme, const Theme &fallback, QStringList *warnings)
@@ -89,6 +80,14 @@ Theme loadBuiltIn(const QString &id)
 }
 
 } // namespace
+
+QColor mix(const QColor &top, const QColor &bottom, double share)
+{
+    const double a = share * top.alphaF();
+    const auto channel = [a](int t, int b) { return int(std::lround(t * a + b * (1 - a))); };
+    return QColor(channel(top.red(), bottom.red()), channel(top.green(), bottom.green()),
+                  channel(top.blue(), bottom.blue()));
+}
 
 double contrastRatio(const QColor &a, const QColor &b)
 {

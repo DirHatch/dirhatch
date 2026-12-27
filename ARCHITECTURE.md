@@ -181,6 +181,10 @@ the title bar stay native and only follow light or dark.
 - Colors that are missing or wrong in a file come from the default theme
   with the same appearance. Root colors that are too hard to read are
   replaced, so no theme can hide work as root.
+- `importThemes()` (`themeimport.h`) makes themes from files of other
+  terminals and file managers. Each program has a reader that returns the
+  same small set of colors, and `makeTheme()` makes all theme colors from
+  it. These files come from the web, so the readers must accept anything.
 - `ThemeManager` knows the chosen themes (settings `theme/mode`,
   `theme/light`, `theme/dark`), reads the themes folder, and watches it. If a
   file breaks while it is edited, its last good version stays in use.

@@ -6,6 +6,7 @@
 #include "directorymodel.h"
 #include "filepanel.h"
 #include "themedwidgets.h"
+#include "themeimport.h"
 #include "thememanager.h"
 
 #include <QAction>
@@ -14,6 +15,9 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -546,6 +550,18 @@ void MainWindow::fillThemeMenu(QMenu *menu)
 
     connect(menu->addAction(tr("D&uplicate Current Theme…")), &QAction::triggered, this,
             &MainWindow::duplicateTheme);
+    auto *import = new QMenu(tr("&Import Theme"), menu);
+    menu->addMenu(import);
+    bool fileManagers = false;
+    import->addSection(tr("Terminals"));
+    for (const ThemeSourceInfo &source : themeSources()) {
+        if (source.fileManager && !fileManagers) {
+            fileManagers = true;
+            import->addSection(tr("File Managers"));
+        }
+        connect(import->addAction(tr("%1…").arg(source.name)), &QAction::triggered, this,
+                [this, source] { openThemeOf(source); });
+    }
     connect(menu->addAction(tr("&Show Themes Folder")), &QAction::triggered, this,
             [this] { showThemesFolder({}); });
     if (!themes->problems().isEmpty()) {
@@ -577,6 +593,71 @@ void MainWindow::duplicateTheme()
         return;
     }
     showThemesFolder(fileName);
+}
+
+void MainWindow::openThemeOf(const ThemeSourceInfo &source)
+{
+    QString folder = QDir::homePath();
+    for (const QString &candidate : source.folders) {
+        if (QFileInfo(candidate).isDir()) {
+            folder = candidate;
+            break;
+        }
+    }
+    QString filter = tr("All files (*)");
+    if (!source.pattern.isEmpty())
+        filter.prepend(QStringLiteral("%1 (%2);;").arg(source.name, source.pattern));
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Import a Theme from %1").arg(source.name), folder, filter);
+    if (!path.isEmpty())
+        importTheme(source, path);
+}
+
+void MainWindow::importTheme(const ThemeSourceInfo &source, const QString &path)
+{
+    // Settings files and exports of the Windows registry can be large.
+    constexpr qint64 MaxFileSize = 8 * 1024 * 1024;
+    const QString title = tr("Import Theme");
+    const QFileInfo info(path);
+    QFile file(path);
+    QString error;
+    QList<Theme> found;
+    if (!file.open(QIODevice::ReadOnly))
+        error = file.errorString();
+    else if (file.size() > MaxFileSize)
+        error = tr("The file is too large for a theme.");
+    else
+        found =
+            importThemes(source.source, file.read(MaxFileSize), info.completeBaseName(), &error);
+    if (found.isEmpty()) {
+        QMessageBox::warning(this, title,
+                             tr("Could not import a %1 theme from %2.\n%3")
+                                 .arg(source.name, info.fileName(), error));
+        return;
+    }
+    Theme theme = found.first();
+    if (found.size() > 1) {
+        QStringList names;
+        for (const Theme &candidate : std::as_const(found))
+            names.append(candidate.name);
+        bool ok = false;
+        const QString name = QInputDialog::getItem(
+            this, title, tr("The file has several themes. Import:"), names, 0, false, &ok);
+        if (!ok)
+            return;
+        theme = found.at(std::max<qsizetype>(names.indexOf(name), 0));
+    }
+    ThemeManager *themes = ThemeManager::instance();
+    if (themes->add(theme, &error).isEmpty()) {
+        QMessageBox::warning(this, title, error);
+        return;
+    }
+    QString message = tr("Imported the theme %1.").arg(theme.name);
+    if (themes->theme().dark != theme.dark) {
+        message += u' ' + (theme.dark ? tr("To see it, choose View > Theme > Dark.")
+                                      : tr("To see it, choose View > Theme > Light."));
+    }
+    currentWorkspace()->statusBar()->showMessage(message, 15000);
 }
 
 void MainWindow::showThemesFolder(const QString &fileName)

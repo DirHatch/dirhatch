@@ -15,6 +15,7 @@
 #include "terminalsession.h"
 #include "terminalwidget.h"
 #include "themedwidgets.h"
+#include "themeimport.h"
 #include "thememanager.h"
 #include "workspace.h"
 
@@ -68,6 +69,9 @@ using dirhatch::TerminalWidget;
 using dirhatch::Theme;
 using dirhatch::ThemeColor;
 using dirhatch::ThemeManager;
+using dirhatch::ThemeSource;
+using dirhatch::ThemeSourceInfo;
+using dirhatch::themeSources;
 using dirhatch::Workspace;
 using namespace std::chrono_literals;
 
@@ -1861,6 +1865,66 @@ private slots:
         QCOMPARE(themes->theme().id, QStringLiteral("system"));
         QCOMPARE(panelColor(), themes->color(ThemeColor::PanelBackground));
         QVERIFY(panelColor() != Theme::builtIn(true).color(ThemeColor::PanelBackground));
+    }
+
+    void importsThemesOfOtherPrograms()
+    {
+        ThemeManager *themes = ThemeManager::instance();
+        const QString path = themes->themesFolder() + QStringLiteral("/window-import.json");
+        QFile::remove(path);
+        const auto restore = qScopeGuard([themes, path] {
+            QFile::remove(path);
+            themes->reload();
+            themes->choose(true, Theme::builtIn(true).id);
+            themes->setMode(ThemeManager::Mode::MatchSystem);
+        });
+        themes->setMode(ThemeManager::Mode::Dark);
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+
+        // Every program is in the menu.
+        QStringList programs;
+        for (const QMenu *menu : window.findChildren<QMenu *>()) {
+            if (menu->title() != QLatin1String("&Import Theme"))
+                continue;
+            for (const QAction *action : menu->actions()) {
+                if (!action->isSeparator())
+                    programs.append(action->text());
+            }
+        }
+        QCOMPARE(programs.size(), themeSources().size());
+        QCOMPARE(programs.first(), QStringLiteral("iTerm2…"));
+
+        const auto source = [](ThemeSource wanted) {
+            for (const ThemeSourceInfo &info : themeSources()) {
+                if (info.source == wanted)
+                    return info;
+            }
+            return ThemeSourceInfo{};
+        };
+        QTemporaryDir dir;
+        const QString kitty = dir.filePath(QStringLiteral("Window Import.conf"));
+        writeFile(kitty, "background #102030\nforeground #ffffff\n");
+        window.importTheme(source(ThemeSource::Kitty), kitty);
+        QCOMPARE(themes->theme().name, QStringLiteral("Window Import"));
+        QVERIFY(QFile::exists(path));
+        QCOMPARE(themes->problems(), QStringList());
+        QCOMPARE(window.currentWorkspace()->leftPanel()->view()->palette().color(QPalette::Base),
+                 QColor(0x10, 0x20, 0x30));
+        QCOMPARE(window.currentWorkspace()->statusBar()->currentMessage(),
+                 QStringLiteral("Imported the theme Window Import."));
+
+        // Not a theme: a message, and nothing changes.
+        QString message;
+        QTimer::singleShot(0, &window, [&] {
+            auto *box = window.findChild<QMessageBox *>();
+            QVERIFY(box);
+            message = box->text();
+            box->accept();
+        });
+        window.importTheme(source(ThemeSource::FarManager), kitty);
+        QVERIFY2(message.contains(QLatin1String("no colors")), qPrintable(message));
+        QCOMPARE(themes->theme().name, QStringLiteral("Window Import"));
     }
 
     void duplicatedThemeChangesWhenSaved()

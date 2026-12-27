@@ -47,6 +47,9 @@ public:
     // Saves the theme in use as a new file in themesFolder() and chooses it.
     // Returns the file's name, or an empty string and sets error.
     QString duplicate(const QString &name, QString *error);
+    // The same for a theme from another program. It is chosen for light or
+    // dark, whichever it is made for.
+    QString add(Theme theme, QString *error);
 
     // What is wrong with the user's theme files, one line each.
     QStringList problems() const { return m_problems; }

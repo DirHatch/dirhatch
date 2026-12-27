@@ -136,6 +136,9 @@ struct Theme
     static Theme system(const QPalette &palette);
 };
 
+// top drawn over bottom with the given share, or with top's own alpha.
+QColor mix(const QColor &top, const QColor &bottom, double share = 1);
+
 // WCAG contrast ratio of two opaque colors, from 1 to 21.
 double contrastRatio(const QColor &a, const QColor &b);
 

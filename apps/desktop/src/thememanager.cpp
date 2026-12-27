@@ -247,9 +247,15 @@ bool ThemeManager::createThemesFolder()
 QString ThemeManager::duplicate(const QString &name, QString *error)
 {
     Theme copy = m_theme;
-    copy.name = name.simplified().left(80);
+    copy.name = name;
+    return add(copy, error);
+}
+
+QString ThemeManager::add(Theme theme, QString *error)
+{
+    theme.name = theme.name.simplified().left(80);
     QString base;
-    for (const QChar c : copy.name.toLower()) {
+    for (const QChar c : theme.name.toLower()) {
         if (c.isLetterOrNumber())
             base += c;
         else if (!base.isEmpty() && !base.endsWith(u'-'))
@@ -268,12 +274,12 @@ QString ThemeManager::duplicate(const QString &name, QString *error)
     for (int i = 2; folder.exists(fileName); ++i)
         fileName = QStringLiteral("%1-%2.json").arg(base).arg(i);
     QSaveFile file(folder.filePath(fileName));
-    if (!file.open(QIODevice::WriteOnly) || file.write(copy.toJson()) < 0 || !file.commit()) {
+    if (!file.open(QIODevice::WriteOnly) || file.write(theme.toJson()) < 0 || !file.commit()) {
         *error = file.errorString();
         return {};
     }
     reload();
-    choose(copy.dark, userId(fileName));
+    choose(theme.dark, userId(fileName));
     return fileName;
 }
 

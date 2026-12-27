@@ -20,6 +20,7 @@ class QTabWidget;
 namespace dirhatch {
 
 class CoreClient;
+struct ThemeSourceInfo;
 
 // A window with tabs. Each tab is a Workspace: two panels with their
 // terminals, independent of the other tabs and windows. The tab bar sits
@@ -95,6 +96,9 @@ public:
     static bool asksBeforeClosing();
     static void setAsksBeforeClosing(bool ask);
 
+    // Makes a DirHatch theme from a file of another program and chooses it.
+    void importTheme(const ThemeSourceInfo &source, const QString &path);
+
 protected:
     // The title bar's close button asks like Close Window; close() called
     // by code (after the menu asked, or when the app quits) does not. An
@@ -111,6 +115,8 @@ private:
     void fillThemeMenu(QMenu *menu);
     void applyTheme();
     void duplicateTheme();
+    // Asks for a theme file of another program and imports it.
+    void openThemeOf(const ThemeSourceInfo &source);
     // Opens the folder in the active panel, with the cursor on fileName.
     void showThemesFolder(const QString &fileName);
     void showThemeProblem();

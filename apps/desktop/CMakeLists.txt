@@ -52,6 +52,8 @@ qt_add_library(dirhatch_desktop STATIC
     src/theme.h
     src/themedwidgets.cpp
     src/themedwidgets.h
+    src/themeimport.cpp
+    src/themeimport.h
     src/thememanager.cpp
     src/thememanager.h
     src/terminalscreen.cpp
