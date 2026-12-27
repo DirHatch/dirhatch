@@ -53,6 +53,8 @@ public:
         // Shown before the path: empty for this computer, "user@host:" or
         // "ssh://user@host:port" for a server (as in the panel's path bar).
         QString location;
+        // Opened with the rights a root shell lends (ADR-0014).
+        bool asRoot = false;
     };
 
     // Bigger files do not open: the text must fit in memory.
@@ -146,7 +148,6 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void changeEvent(QEvent *event) override;
 
 private:
     enum class Answer { Yes, No, Cancel };
@@ -164,7 +165,8 @@ private:
     void setupEditor();
     // The text keys: see the class comment.
     void setupKeys();
-    void applyColors();
+    void applySyntaxColors();
+    void applyTheme();
     void updateHeader();
     void updateStatus();
     void updateLineNumberWidth();
@@ -172,10 +174,15 @@ private:
     void setSearchFlags();
     // The lines that the selection touches.
     std::pair<qint64, qint64> selectedLines() const;
+    void showFindStatus(const QString &text, bool failed);
 
     CoreClient *m_core;
     ScintillaEditBase *m_editor;
-    QLabel *m_header;
+    // Above the text: "Edit:", the path, and "Modified" or another state.
+    QWidget *m_header;
+    QLabel *m_headerMode;
+    QLabel *m_headerPath;
+    QLabel *m_headerState;
     QWidget *m_findBar;
     QLineEdit *m_findEdit;
     QCheckBox *m_matchCase;
@@ -183,11 +190,15 @@ private:
     QLabel *m_findStatus;
     QWidget *m_replaceRow;
     QLineEdit *m_replaceEdit;
+    // m_findStatus says that nothing was found.
+    bool m_findFailed = false;
     QLabel *m_position;
     QLabel *m_lineEnding;
     QToolButton *m_encodingButton;
     QToolButton *m_languageButton;
     QLabel *m_keys;
+    QWidget *m_statusRow;
+    QWidget *m_statusLine;
 
     File m_file;
     QPointer<CoreCall> m_call;

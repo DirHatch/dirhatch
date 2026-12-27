@@ -3,6 +3,7 @@
 #include "commandline.h"
 
 #include "keys.h"
+#include "thememanager.h"
 
 #include <QFontDatabase>
 #include <QKeyEvent>
@@ -47,6 +48,7 @@ CommandLine::CommandLine(QWidget *parent)
     font.setStyleHint(QFont::Monospace);
     setFont(font);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, qOverload<>(&QWidget::update));
 }
 
 void CommandLine::setPrompt(const QString &prompt)
@@ -154,17 +156,19 @@ bool CommandLine::takesKey(const QKeyEvent *event) const
 
 QSize CommandLine::sizeHint() const
 {
-    return {200, fontMetrics().height() + 8};
+    return {200, fontMetrics().height() + 14};
 }
 
 void CommandLine::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), palette().color(QPalette::Base));
+    const ThemeManager *themes = ThemeManager::instance();
+    painter.fillRect(rect(), themes->color(ThemeColor::TerminalBackground));
+    painter.fillRect(0, 0, width(), 1, themes->color(ThemeColor::WindowBorder));
     const QFontMetrics metrics = fontMetrics();
     const int baseline = (height() + metrics.ascent() - metrics.descent()) / 2;
-    int x = 4;
-    painter.setPen(palette().color(QPalette::PlaceholderText));
+    int x = 12;
+    painter.setPen(themes->color(ThemeColor::PanelMutedText));
     painter.drawText(x, baseline, m_prompt);
     x += metrics.horizontalAdvance(m_prompt);
 
@@ -173,12 +177,12 @@ void CommandLine::paintEvent(QPaintEvent *)
     const int room = width() - x - 8;
     const int shift = std::max(0, before - room);
     painter.setClipRect(x, 0, width() - x, height());
-    painter.setPen(palette().color(QPalette::Text));
+    painter.setPen(themes->color(ThemeColor::TerminalText));
     painter.drawText(x - shift, baseline, m_text);
 
     const int cursorX = x - shift + before;
     painter.fillRect(cursorX, (height() - metrics.height()) / 2, 2, metrics.height(),
-                     palette().color(QPalette::Text));
+                     themes->color(ThemeColor::WindowAccent));
 }
 
 } // namespace dirhatch

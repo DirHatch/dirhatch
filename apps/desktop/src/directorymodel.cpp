@@ -8,9 +8,7 @@
 #include <QDateTime>
 #include <QFileIconProvider>
 #include <QFont>
-#include <QGuiApplication>
 #include <QLocale>
-#include <QPalette>
 #include <QRegularExpression>
 #include <QTimer>
 
@@ -536,10 +534,6 @@ QVariant DirectoryModel::data(const QModelIndex &index, int role) const
             font.setBold(e.marked);
             return font;
         }
-        return {};
-    case Qt::ForegroundRole:
-        if (e.marked)
-            return QGuiApplication::palette().color(QPalette::Link);
         return {};
     case MarkedRole:
         return e.marked;

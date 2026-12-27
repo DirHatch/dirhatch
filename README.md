@@ -44,6 +44,7 @@ or see the [roadmap](docs/roadmap.md).
 - Use the keys you already know: F-keys from Midnight Commander and Total
   Commander, and the usual Finder, Explorer, and text editor shortcuts.
   Every command is in the menus with its keys.
+- Choose a light or dark theme, or [make your own](docs/themes.md).
 
 <details>
 <summary>More screenshots: SSH, file transfers, and root mode</summary>

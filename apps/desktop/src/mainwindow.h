@@ -102,13 +102,18 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     // Drags tabs out of the tab bar.
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void changeEvent(QEvent *event) override;
 
 private:
     // Opens with tab, taken from another window.
     MainWindow(CoreClient *core, Workspace *tab);
     void setUp();
     void createMenus();
+    void fillThemeMenu(QMenu *menu);
+    void applyTheme();
+    void duplicateTheme();
+    // Opens the folder in the active panel, with the cursor on fileName.
+    void showThemesFolder(const QString &fileName);
+    void showThemeProblem();
     Workspace *addWorkspace(const Workspace::Locations &start, int index);
     void insertWorkspace(Workspace *workspace, int index);
     // Removes workspace from the tabs without deleting it.

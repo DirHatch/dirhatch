@@ -7,6 +7,7 @@
 #include <QRgb>
 #include <QString>
 
+#include <array>
 #include <memory>
 
 namespace dirhatch {
@@ -20,6 +21,7 @@ struct TerminalCell
     QRgb bg = 0;
     bool defaultFg = true; // use the theme's colors instead of fg / bg
     bool defaultBg = true;
+    bool ansiFg = false; // fg is one of the 16 ANSI colors
     bool bold = false;
     bool italic = false;
     bool underline = false;
@@ -51,6 +53,8 @@ public:
     // Feeds output from the shell.
     void write(const QByteArray &data);
     void resize(int rows, int cols);
+    // The 16 ANSI colors. Text already on the screen changes too.
+    void setAnsiColors(const std::array<QRgb, 16> &colors);
 
     int rows() const;
     int cols() const;

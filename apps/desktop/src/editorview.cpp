@@ -6,6 +6,8 @@
 #include "coreclient.h"
 #include "keys.h"
 #include "syntax.h"
+#include "themedwidgets.h"
+#include "thememanager.h"
 
 #include <Scintilla.h>
 #include <ScintillaEditBase.h>
@@ -78,7 +80,10 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
     : QWidget(parent)
     , m_core(core)
     , m_editor(new ScintillaEditBase(this))
-    , m_header(new QLabel(this))
+    , m_header(new QWidget(this))
+    , m_headerMode(new QLabel(m_header))
+    , m_headerPath(new QLabel(m_header))
+    , m_headerState(new QLabel(m_header))
     , m_findBar(new QWidget(this))
     , m_findEdit(new QLineEdit(m_findBar))
     , m_matchCase(new QCheckBox(tr("Match case"), m_findBar))
@@ -91,14 +96,32 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
     , m_encodingButton(new QToolButton(this))
     , m_languageButton(new QToolButton(this))
     , m_keys(new QLabel(this))
+    , m_statusRow(new QWidget(this))
+    , m_statusLine(new QWidget(this))
 {
-    m_header->setTextFormat(Qt::PlainText);
-    m_header->setContentsMargins(6, 3, 6, 3);
-    m_header->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    constexpr int Margin = FileRowDelegate::Margin;
+    m_header->setAutoFillBackground(true);
+    auto *headerLayout = new QHBoxLayout(m_header);
+    headerLayout->setContentsMargins(Margin, 6, Margin, 6);
+    headerLayout->setSpacing(6);
+    m_headerPath->setTextFormat(Qt::PlainText);
+    m_headerPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // Long paths must not make the window wider.
+    m_headerPath->setMinimumWidth(1);
+    headerLayout->addWidget(m_headerMode);
+    headerLayout->addWidget(m_headerPath);
+    headerLayout->addSpacing(6);
+    headerLayout->addWidget(m_headerState);
+    headerLayout->addStretch(1);
+    for (QLabel *label : {m_headerMode, m_headerState}) {
+        QFont font = label->font();
+        font.setWeight(QFont::DemiBold);
+        label->setFont(font);
+    }
 
     auto *findBarLayout = new QVBoxLayout(m_findBar);
-    findBarLayout->setContentsMargins(6, 3, 6, 3);
-    findBarLayout->setSpacing(3);
+    findBarLayout->setContentsMargins(Margin, 4, Margin, 4);
+    findBarLayout->setSpacing(4);
     auto *findLayout = new QHBoxLayout;
     m_findEdit->setPlaceholderText(tr("Find"));
     m_findEdit->setClearButtonEnabled(true);
@@ -134,10 +157,11 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
         findNext(true);
     });
 
-    auto *status = new QHBoxLayout;
-    status->setContentsMargins(6, 0, 6, 0);
+    m_statusLine->setAutoFillBackground(true);
+    m_statusLine->setFixedHeight(1);
+    auto *status = new QHBoxLayout(m_statusRow);
+    status->setContentsMargins(Margin, 2, Margin, 2);
     status->setSpacing(12);
-    m_keys->setForegroundRole(QPalette::PlaceholderText);
     status->addWidget(m_keys, 1);
     status->addWidget(m_position);
     status->addWidget(m_lineEnding);
@@ -170,7 +194,8 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
     layout->addWidget(m_header);
     layout->addWidget(m_editor, 1);
     layout->addWidget(m_findBar);
-    layout->addLayout(status);
+    layout->addWidget(m_statusLine);
+    layout->addWidget(m_statusRow);
 
     setupEditor();
     m_editor->installEventFilter(this);
@@ -178,8 +203,8 @@ EditorView::EditorView(CoreClient *core, QWidget *parent)
     connect(m_editor, &ScintillaEditBase::updateUi, this, [this] { updateStatus(); });
     connect(m_editor, &ScintillaEditBase::savePointChanged, this, [this] { updateHeader(); });
     connect(m_editor, &ScintillaEditBase::linesAdded, this, [this] { updateLineNumberWidth(); });
-    updateHeader();
-    updateStatus();
+    applyTheme();
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, &EditorView::applyTheme);
 }
 
 EditorView::~EditorView()
@@ -220,7 +245,6 @@ void EditorView::setupEditor()
     m_editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDEROPENMID, SC_MARK_BOXMINUSCONNECTED);
     m_editor->send(SCI_MARKERDEFINE, SC_MARKNUM_FOLDERMIDTAIL, SC_MARK_TCORNER);
     setupKeys();
-    applyColors();
 }
 
 void EditorView::setupKeys()
@@ -267,18 +291,43 @@ void EditorView::setupKeys()
 #endif
 }
 
-void EditorView::applyColors()
+void EditorView::applySyntaxColors()
 {
-    applySyntax(m_editor, m_language, palette(),
+    applySyntax(m_editor, m_language, ThemeManager::instance()->theme(),
                 QFontDatabase::systemFont(QFontDatabase::FixedFont));
     updateLineNumberWidth();
 }
 
-void EditorView::changeEvent(QEvent *event)
+void EditorView::applyTheme()
 {
-    if (event->type() == QEvent::PaletteChange)
-        applyColors();
-    QWidget::changeEvent(event);
+    const ThemeManager *themes = ThemeManager::instance();
+    const auto setColor = [themes](QWidget *widget, QPalette::ColorRole role, ThemeColor color) {
+        QPalette colors = widget->palette();
+        colors.setColor(role, themes->color(color));
+        widget->setPalette(colors);
+    };
+    setColor(m_header, QPalette::Window,
+             m_file.asRoot ? ThemeColor::RootPathBarBackground
+                           : ThemeColor::PathBarActiveBackground);
+    setColor(m_headerMode, QPalette::WindowText,
+             m_file.asRoot ? ThemeColor::RootText : ThemeColor::PathBarActiveHost);
+    setColor(m_headerPath, QPalette::WindowText, ThemeColor::PathBarActiveText);
+    setColor(m_headerState, QPalette::WindowText, ThemeColor::PanelMarkedText);
+    setColor(m_statusLine, QPalette::Window, ThemeColor::WindowBorder);
+    for (QWidget *widget : std::initializer_list<QWidget *>{m_keys, m_position, m_lineEnding})
+        setColor(widget, QPalette::WindowText, ThemeColor::WindowMutedText);
+    const QString flat =
+        QStringLiteral("QToolButton { border: none; background: transparent; color: %1; "
+                       "padding: 2px 4px; } QToolButton:hover { color: %2; } "
+                       "QToolButton::menu-indicator { image: none; }")
+            .arg(themes->color(ThemeColor::WindowMutedText).name(),
+                 themes->color(ThemeColor::WindowText).name());
+    for (QToolButton *button : {m_encodingButton, m_languageButton})
+        button->setStyleSheet(flat);
+    showFindStatus(m_findStatus->text(), m_findFailed);
+    applySyntaxColors();
+    updateHeader();
+    updateStatus();
 }
 
 void EditorView::open(const File &file, bool edit, const QString &encoding, bool create)
@@ -294,8 +343,7 @@ void EditorView::open(const File &file, bool edit, const QString &encoding, bool
     m_editor->send(SCI_SETREADONLY, 0);
     m_editor->send(SCI_CLEARALL);
     m_editor->send(SCI_EMPTYUNDOBUFFER);
-    updateHeader();
-    updateStatus();
+    applyTheme();
     // The viewer shows binary files as they are.
     read(!edit);
 }
@@ -431,7 +479,7 @@ void EditorView::finishLoading()
     } else {
         m_language.clear();
     }
-    applyColors();
+    applySyntaxColors();
 
     if (m_restoreLine >= 0) {
         m_editor->send(SCI_GOTOLINE, m_restoreLine);
@@ -459,7 +507,7 @@ QByteArray EditorView::text() const
 void EditorView::setLanguage(const QString &language)
 {
     m_language = language;
-    applyColors();
+    applySyntaxColors();
     updateStatus();
 }
 
@@ -747,6 +795,17 @@ void EditorView::hideFind()
     m_editor->setFocus();
 }
 
+void EditorView::showFindStatus(const QString &text, bool failed)
+{
+    m_findFailed = failed;
+    QPalette colors = m_findStatus->palette();
+    colors.setColor(QPalette::WindowText,
+                    ThemeManager::instance()->color(failed ? ThemeColor::ErrorText
+                                                           : ThemeColor::WindowMutedText));
+    m_findStatus->setPalette(colors);
+    m_findStatus->setText(text);
+}
+
 bool EditorView::findNext(bool forward)
 {
     const QByteArray needle = m_findEdit->text().toUtf8();
@@ -769,13 +828,13 @@ bool EditorView::findNext(bool forward)
         wrapped = found >= 0;
     }
     if (found < 0) {
-        m_findStatus->setText(tr("Not found"));
+        showFindStatus(tr("Not found"), true);
         return false;
     }
     const sptr_t foundEnd = m_editor->send(SCI_GETTARGETEND);
     m_editor->send(SCI_ENSUREVISIBLEENFORCEPOLICY, m_editor->send(SCI_LINEFROMPOSITION, found));
     m_editor->send(SCI_SETSEL, found, foundEnd);
-    m_findStatus->setText(wrapped ? tr("Wrapped around") : QString());
+    showFindStatus(wrapped ? tr("Wrapped around") : QString(), false);
     return true;
 }
 
@@ -917,7 +976,7 @@ int EditorView::replaceAll()
         ++count;
     }
     m_editor->send(SCI_ENDUNDOACTION);
-    m_findStatus->setText(tr("Replaced %n", nullptr, count));
+    showFindStatus(tr("Replaced %n", nullptr, count), false);
     return count;
 }
 
@@ -1182,10 +1241,9 @@ void EditorView::updateHeader()
         state = tr("Modified");
     else if (m_new)
         state = tr("New file");
-    QString text = (m_editing ? tr("Edit: %1") : tr("View: %1")).arg(where);
-    if (!state.isEmpty())
-        text += QStringLiteral("  —  ") + state;
-    m_header->setText(text);
+    m_headerMode->setText(m_editing ? tr("Edit:") : tr("View:"));
+    m_headerPath->setText(where);
+    m_headerState->setText(state);
     setWindowTitle(m_editing ? tr("Edit") : tr("View"));
 }
 
@@ -1216,10 +1274,19 @@ void EditorView::updateStatus()
     m_languageButton->setText(m_language.isEmpty() ? tr("Plain Text") : m_language);
 
     const bool wrapped = m_editor->send(SCI_GETWRAPMODE) != SC_WRAP_NONE;
-    m_keys->setText(
-        m_editing
-            ? tr("F2 Save   F7 Find   Esc Close")
-            : tr("F2 %1   F4 Edit   F7 Find   Esc Close").arg(wrapped ? tr("Unwrap") : tr("Wrap")));
+    // Each key in the accent color, then what it does.
+    const QString key = QStringLiteral("<span style=\"color: %1; font-weight: 600\">%2</span> %3");
+    const QString accent = ThemeManager::instance()->color(ThemeColor::WindowAccent).name();
+    QStringList keys;
+    const auto add = [&](const char *name, const QString &action) {
+        keys.append(key.arg(accent, QLatin1String(name), action.toHtmlEscaped()));
+    };
+    add("F2", m_editing ? tr("Save") : wrapped ? tr("Unwrap") : tr("Wrap"));
+    if (!m_editing)
+        add("F4", tr("Edit"));
+    add("F7", tr("Find"));
+    add("Esc", tr("Close"));
+    m_keys->setText(keys.join(QStringLiteral("&nbsp;&nbsp;&nbsp; ")));
 }
 
 void EditorView::updateLineNumberWidth()

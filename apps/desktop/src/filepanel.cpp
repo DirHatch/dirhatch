@@ -2,6 +2,9 @@
 
 #include "filepanel.h"
 
+#include "themedwidgets.h"
+#include "thememanager.h"
+
 #include <QDir>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -25,45 +28,46 @@ namespace dirhatch {
 FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *parent)
     : QWidget(parent)
     , m_model(new DirectoryModel(core, connections, this))
-    , m_pathEdit(new QLineEdit(this))
+    , m_pathEdit(new PathEdit(this))
     , m_userBadge(new QLabel(tr("root"), this))
     , m_view(new QTableView(this))
+    , m_delegate(new FileRowDelegate(this))
     , m_searchEdit(new QLineEdit(this))
     , m_statusLabel(new QLabel(this))
 {
     m_pathEdit->setFrame(false);
-    m_pathEdit->setTextMargins(4, 2, 4, 2);
+    m_pathEdit->setTextMargins(10, 0, 10, 0);
+    m_pathEdit->setFixedHeight(m_pathEdit->fontMetrics().height() + 14);
     m_pathEdit->setPlaceholderText(tr("Folder, user@host:/path, or ssh://user@host:port/path"));
     m_pathEdit->installEventFilter(this);
     connect(m_pathEdit, &QLineEdit::returnPressed, this, [this] {
         if (openLocation(m_pathEdit->text()))
             m_view->setFocus();
     });
-    m_statusLabel->setContentsMargins(6, 2, 6, 2);
+    m_statusLabel->setContentsMargins(12, 4, 12, 4);
     // It shows errors from servers.
     m_statusLabel->setTextFormat(Qt::PlainText);
     // Long text must not make the panel wider.
     m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_userBadge->setObjectName(QStringLiteral("userBadge"));
-    m_userBadge->setStyleSheet(QStringLiteral(
-        "QLabel { background: #c62828; color: white; font-weight: bold; padding: 1px 6px; }"));
     m_userBadge->setToolTip(
         tr("This panel works as root: a root shell in the terminal lends its rights. "
            "It goes back to your user when that shell exits."));
     m_userBadge->hide();
 
     m_searchEdit->setPlaceholderText(tr("Search: type the start of a name; Down/Up for more"));
-    m_searchEdit->setTextMargins(4, 2, 4, 2);
+    m_searchEdit->setTextMargins(6, 2, 6, 2);
     m_searchEdit->hide();
     m_searchEdit->installEventFilter(this);
     connect(m_searchEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
-        const bool found = text.isEmpty() || findMatch(0, 1);
-        QPalette palette = m_searchEdit->palette();
-        palette.setColor(QPalette::Text, found ? this->palette().color(QPalette::Text) : Qt::red);
-        m_searchEdit->setPalette(palette);
+        m_searchFound = text.isEmpty() || findMatch(0, 1);
+        updateSearchColors();
     });
 
     m_view->setModel(m_model);
+    m_view->setItemDelegate(m_delegate);
+    m_view->setHorizontalHeader(new FileTableHeader(m_view));
+    m_view->setFrameShape(QFrame::NoFrame);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->setSelectionMode(QAbstractItemView::SingleSelection);
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -75,7 +79,11 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
 
     // Fixed row heights and column widths keep large folders fast: nothing
     // has to be measured row by row.
-    const QFontMetrics metrics(m_view->font());
+    // Marked entries are bold.
+    QFont bold = m_view->font();
+    bold.setBold(true);
+    const QFontMetrics metrics(bold);
+    constexpr int Margins = 2 * FileRowDelegate::Margin;
     QHeaderView *rows = m_view->verticalHeader();
     rows->hide();
     rows->setSectionResizeMode(QHeaderView::Fixed);
@@ -84,9 +92,10 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     columns->setHighlightSections(false);
     columns->setSectionResizeMode(DirectoryModel::NameColumn, QHeaderView::Stretch);
     columns->resizeSection(DirectoryModel::SizeColumn,
-                           metrics.horizontalAdvance(QStringLiteral("0000.0 MiB")) + 16);
+                           metrics.horizontalAdvance(QStringLiteral("0000.0 MiB")) + Margins);
     columns->resizeSection(DirectoryModel::ModifiedColumn,
-                           metrics.horizontalAdvance(QStringLiteral("00/00/0000 00:00 PM")) + 16);
+                           metrics.horizontalAdvance(QStringLiteral("00/00/0000 00:00 PM")) +
+                               Margins);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -146,9 +155,10 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
         m_view->scrollTo(index, QAbstractItemView::PositionAtCenter);
     });
 
-    setActive(false);
     updatePath();
     updateStatus();
+    applyTheme();
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, &FilePanel::applyTheme);
 }
 
 bool FilePanel::eventFilter(QObject *watched, QEvent *event)
@@ -161,10 +171,9 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
         if (event->type() == QEvent::FocusIn) {
-            setActive(true);
+            updatePathColors();
             QTimer::singleShot(0, m_pathEdit, &QLineEdit::selectAll);
         } else if (event->type() == QEvent::FocusOut) {
-            setActive(false);
             updatePath();
         }
         return QWidget::eventFilter(watched, event);
@@ -189,9 +198,9 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                 break;
             }
         } else if (event->type() == QEvent::FocusIn) {
-            setActive(true);
+            setFocused(true);
         } else if (event->type() == QEvent::FocusOut) {
-            setActive(false);
+            setFocused(false);
             endQuickSearch();
         }
         return QWidget::eventFilter(watched, event);
@@ -201,10 +210,10 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
     if (watched == m_view) {
         switch (event->type()) {
         case QEvent::FocusIn:
-            setActive(true);
+            setFocused(true);
             break;
         case QEvent::FocusOut:
-            setActive(false);
+            setFocused(false);
             break;
         case QEvent::KeyPress: {
             auto *key = static_cast<QKeyEvent *>(event);
@@ -389,7 +398,8 @@ void FilePanel::setShowHidden(bool show)
 void FilePanel::startQuickSearch()
 {
     m_searchEdit->clear();
-    m_searchEdit->setPalette(palette());
+    m_searchFound = true;
+    updateSearchColors();
     m_searchEdit->show();
     m_searchEdit->setFocus();
 }
@@ -431,15 +441,61 @@ void FilePanel::activateCurrent()
         m_model->openChild(index.data(DirectoryModel::NameRole).toString());
 }
 
-void FilePanel::setActive(bool active)
+void FilePanel::setCurrent(bool current)
 {
-    QPalette palette = m_pathEdit->palette();
-    const QPalette &app = this->palette();
-    palette.setColor(QPalette::Base, active ? app.color(QPalette::Active, QPalette::Highlight)
-                                            : app.color(QPalette::Window));
-    palette.setColor(QPalette::Text, active ? app.color(QPalette::Active, QPalette::HighlightedText)
-                                            : app.color(QPalette::WindowText));
-    m_pathEdit->setPalette(palette);
+    m_current = current;
+    updatePathColors();
+}
+
+void FilePanel::setFocused(bool focused)
+{
+    if (m_delegate->isFocused() == focused)
+        return;
+    m_delegate->setFocused(focused);
+    m_view->viewport()->update();
+}
+
+void FilePanel::applyTheme()
+{
+    // The panel's background goes under the list and the status line.
+    const ThemeManager *themes = ThemeManager::instance();
+    QPalette colors = themes->theme().palette();
+    colors.setColor(QPalette::Window, themes->color(ThemeColor::PanelBackground));
+    setPalette(colors);
+    setAutoFillBackground(true);
+    m_view->setPalette(colors);
+    m_userBadge->setStyleSheet(rootBadgeStyle());
+    updatePathColors();
+    updateSearchColors();
+    updateStatus();
+    m_view->horizontalHeader()->viewport()->update();
+    m_view->viewport()->update();
+}
+
+void FilePanel::updatePathColors()
+{
+    const ThemeManager *themes = ThemeManager::instance();
+    const bool active = m_current || m_pathEdit->hasFocus();
+    const bool root = m_model->isLend();
+    QPalette colors = themes->theme().palette();
+    colors.setColor(QPalette::Base, themes->color(active && root ? ThemeColor::RootPathBarBackground
+                                                  : active ? ThemeColor::PathBarActiveBackground
+                                                           : ThemeColor::PathBarBackground));
+    colors.setColor(QPalette::Text, themes->color(active ? ThemeColor::PathBarActiveText
+                                                         : ThemeColor::PathBarText));
+    m_pathEdit->setPalette(colors);
+    m_pathEdit->setHostColor(themes->color(root     ? ThemeColor::RootText
+                                           : active ? ThemeColor::PathBarActiveHost
+                                                    : ThemeColor::PathBarHost));
+}
+
+void FilePanel::updateSearchColors()
+{
+    const ThemeManager *themes = ThemeManager::instance();
+    QPalette colors = themes->theme().palette();
+    if (!m_searchFound)
+        colors.setColor(QPalette::Text, themes->color(ThemeColor::ErrorText));
+    m_searchEdit->setPalette(colors);
 }
 
 void FilePanel::editPath()
@@ -504,11 +560,13 @@ void FilePanel::goToLocalDisk()
 void FilePanel::updatePath()
 {
     m_userBadge->setVisible(m_model->isLend());
+    updatePathColors();
     if (m_pathEdit->hasFocus())
         return;
     const QString path = m_model->path();
     m_pathEdit->setText(m_model->isLocal() ? QDir::toNativeSeparators(path)
                                            : m_model->displayPath());
+    m_pathEdit->setHostLength(m_model->isLocal() ? 0 : m_pathEdit->text().size() - path.size());
     // A tooltip that looks like HTML is shown as rich text: escape the names.
     m_pathEdit->setToolTip(QStringLiteral("<p style='white-space:pre'>%1</p>")
                                .arg(m_pathEdit->text().toHtmlEscaped()));
@@ -519,6 +577,14 @@ void FilePanel::updateStatus()
 {
     const int count = m_model->entryCount();
     m_statusLabel->setToolTip({});
+    const bool failed = m_model->state() == DirectoryModel::State::Failed;
+    QPalette colors = m_statusLabel->palette();
+    colors.setColor(QPalette::WindowText,
+                    ThemeManager::instance()->color(failed ? ThemeColor::ErrorText
+                                                    : m_model->markedCount() > 0
+                                                        ? ThemeColor::PanelMarkedText
+                                                        : ThemeColor::PanelMutedText));
+    m_statusLabel->setPalette(colors);
     switch (m_model->state()) {
     case DirectoryModel::State::Empty:
         m_statusLabel->clear();
