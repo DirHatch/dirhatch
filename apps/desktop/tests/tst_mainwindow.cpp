@@ -679,6 +679,12 @@ private slots:
         // disk and tries a Trash at the top of the disk instead.
         QVERIFY(QDir().mkpath(m_dir + QStringLiteral("/data")));
         qputenv("XDG_DATA_HOME", (m_dir + QStringLiteral("/data")).toLocal8Bit());
+        // Qt's test mode does not read XDG_DATA_HOME.
+        QStandardPaths::setTestModeEnabled(false);
+        const auto restore = qScopeGuard([] {
+            qunsetenv("XDG_DATA_HOME");
+            QStandardPaths::setTestModeEnabled(true);
+        });
         press(view, Qt::Key_Home);
         press(view, Qt::Key_Down); // alpha
         QSignalSpy trashed(tab, &Workspace::trashFinished);
@@ -687,7 +693,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, 15s);
         QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/alpha")));
         QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/data/Trash/files/alpha")));
-        qunsetenv("XDG_DATA_HOME");
 #endif
     }
 

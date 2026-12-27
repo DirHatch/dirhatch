@@ -736,8 +736,8 @@ QList<Imported> readXResources(const QByteArray &data)
     for (const QString &line : decoded(data).split(u'\n')) {
         if (const auto match = define.match(line.trimmed()); match.hasMatch())
             defines.insert(match.captured(1), match.captured(2));
-        else if (const auto match = resource.match(line.trimmed()); match.hasMatch())
-            values.insert(match.captured(1).toLower(), match.captured(2));
+        else if (const auto entry = resource.match(line.trimmed()); entry.hasMatch())
+            values.insert(entry.captured(1).toLower(), entry.captured(2));
     }
     const auto color = [&](const QString &key) {
         const QString value = values.value(key);
