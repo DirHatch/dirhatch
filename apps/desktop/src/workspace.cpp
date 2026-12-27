@@ -1497,8 +1497,14 @@ void Workspace::paste(bool move)
         return;
     }
     DirectoryModel *model = m_lastPanel->model();
-    if (model->state() != DirectoryModel::State::Loaded)
+    // While the folder is read again (after a copy, for example), the files
+    // still go to the folder shown.
+    const DirectoryModel::State state = model->state();
+    if (state != DirectoryModel::State::Loaded && state != DirectoryModel::State::Loading) {
+        statusBar()->showMessage(tr("Wait until the panel has opened its folder, then paste."),
+                                 5000);
         return;
+    }
     move = move || files.cut;
     const QString here = model->destination();
     const QString folder = model->path();

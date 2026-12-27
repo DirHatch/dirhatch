@@ -1181,6 +1181,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         press(view, Qt::Key_Tab);
         QTRY_COMPARE(QApplication::focusWidget(), right->view());
+        // Paste works while the folder is read again (as after a copy).
+        right->refresh();
+        QCOMPARE(right->model()->state(), DirectoryModel::State::Loading);
         press(right->view(), Qt::Key_V, Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(m_dir + QStringLiteral("/alpha/notes.txt")),
                                  15s);
