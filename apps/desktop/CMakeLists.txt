@@ -68,7 +68,9 @@ qt_add_resources(dirhatch_desktop "themes"
     BASE themes
     FILES
         themes/dirhatch-dark.json
-        themes/dirhatch-light.json)
+        themes/dirhatch-light.json
+        themes/matrix.json
+        themes/swordfish.json)
 target_include_directories(dirhatch_desktop PUBLIC
     src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")

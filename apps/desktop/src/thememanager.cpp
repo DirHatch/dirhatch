@@ -119,7 +119,12 @@ void ThemeManager::setMode(Mode mode)
 
 QList<Theme> ThemeManager::themes(bool dark) const
 {
-    QList<Theme> list{Theme::builtIn(dark), Theme::system(QGuiApplication::palette())};
+    QList<Theme> list;
+    for (const Theme &theme : Theme::builtIns()) {
+        if (theme.dark == dark)
+            list.append(theme);
+    }
+    list.append(Theme::system(QGuiApplication::palette()));
     QList<Theme> user;
     for (const Theme &theme : m_userThemes) {
         if (theme.dark == dark)
@@ -151,6 +156,10 @@ void ThemeManager::update()
     if (id == QLatin1String("system")) {
         theme = Theme::system(QGuiApplication::palette());
     } else {
+        for (const Theme &builtIn : Theme::builtIns()) {
+            if (builtIn.id == id && builtIn.dark == dark)
+                theme = builtIn;
+        }
         for (const Theme &user : std::as_const(m_userThemes)) {
             if (user.id == id && user.dark == dark)
                 theme = user;

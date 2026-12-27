@@ -16,6 +16,8 @@ Everything is in **View → Theme**:
 DirHatch comes with these themes:
 
 - **DirHatch Light** and **DirHatch Dark**: the default.
+- **Matrix**: dark, green text on black, like an old green terminal.
+- **Swordfish**: dark, pale green and blue text on blue-black.
 - **System Colors**: the colors and file icons of your operating system.
 
 ## Make your own theme
@@ -139,6 +141,8 @@ The names in the last two rows all start with `terminal.ansi.`, for example
 | `syntax.heading` | Headings in Markdown, sections in settings files |
 | `syntax.added`, `syntax.deleted` | Lines in a diff |
 
-For complete examples, see
-[dirhatch-dark.json](../apps/desktop/themes/dirhatch-dark.json) and
-[dirhatch-light.json](../apps/desktop/themes/dirhatch-light.json).
+For complete examples, see the themes that come with DirHatch:
+[dirhatch-dark.json](../apps/desktop/themes/dirhatch-dark.json),
+[dirhatch-light.json](../apps/desktop/themes/dirhatch-light.json),
+[matrix.json](../apps/desktop/themes/matrix.json), and
+[swordfish.json](../apps/desktop/themes/swordfish.json).

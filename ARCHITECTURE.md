@@ -176,8 +176,9 @@ the title bar stay native and only follow light or dark.
   new color needs a line there, one in each file in `apps/desktop/themes/`,
   and one in `docs/themes.md`.
 - The built-in themes are JSON resources in the same format as users' files.
-  "System Colors" is made from the operating system's palette.
-- Colors that are missing or wrong in a file come from the built-in theme
+  `Theme::builtIns()` lists them, the two default themes first. "System
+  Colors" is made from the operating system's palette.
+- Colors that are missing or wrong in a file come from the default theme
   with the same appearance. Root colors that are too hard to read are
   replaced, so no theme can hide work as root.
 - `ThemeManager` knows the chosen themes (settings `theme/mode`,

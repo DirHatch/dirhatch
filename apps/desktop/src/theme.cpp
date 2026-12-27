@@ -223,9 +223,18 @@ std::optional<Theme> Theme::fromJson(const QByteArray &input, QString *error, QS
 
 const Theme &Theme::builtIn(bool dark)
 {
-    static const Theme darkTheme = loadBuiltIn(QStringLiteral("dirhatch-dark"));
-    static const Theme lightTheme = loadBuiltIn(QStringLiteral("dirhatch-light"));
-    return dark ? darkTheme : lightTheme;
+    return builtIns().at(dark ? 0 : 1);
+}
+
+const QList<Theme> &Theme::builtIns()
+{
+    static const QList<Theme> themes = {
+        loadBuiltIn(QStringLiteral("dirhatch-dark")),
+        loadBuiltIn(QStringLiteral("dirhatch-light")),
+        loadBuiltIn(QStringLiteral("matrix")),
+        loadBuiltIn(QStringLiteral("swordfish")),
+    };
+    return themes;
 }
 
 Theme Theme::system(const QPalette &p)

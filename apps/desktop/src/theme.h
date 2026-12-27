@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QColor>
+#include <QList>
 #include <QPalette>
 #include <QString>
 #include <QStringList>
@@ -127,8 +128,10 @@ struct Theme
     // built-in theme's color is used for them.
     static std::optional<Theme> fromJson(const QByteArray &json, QString *error,
                                          QStringList *warnings);
-    // The built-in themes.
+    // The default theme for light or dark.
     static const Theme &builtIn(bool dark);
+    // All themes that come with DirHatch, the default ones first.
+    static const QList<Theme> &builtIns();
     // The operating system's colors and icons.
     static Theme system(const QPalette &palette);
 };

@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -47,9 +48,14 @@ private slots:
 
     void builtInThemesAreComplete()
     {
-        for (const bool dark : {false, true}) {
-            const Theme &theme = Theme::builtIn(dark);
-            QCOMPARE(theme.dark, dark);
+        QCOMPARE(Theme::builtIn(true).id, QStringLiteral("dirhatch-dark"));
+        QCOMPARE(Theme::builtIn(false).id, QStringLiteral("dirhatch-light"));
+        QVERIFY(Theme::builtIn(true).dark);
+        QVERIFY(!Theme::builtIn(false).dark);
+        QSet<QString> ids;
+        for (const Theme &theme : Theme::builtIns()) {
+            QVERIFY2(!ids.contains(theme.id), qPrintable(theme.id));
+            ids.insert(theme.id);
             QVERIFY(!theme.name.isEmpty());
             for (const QColor &color : theme.colors)
                 QVERIFY(color.isValid());
@@ -59,8 +65,11 @@ private slots:
             const QByteArray json = file.readAll();
             QString error;
             QStringList warnings;
-            QVERIFY2(Theme::fromJson(json, &error, &warnings), qPrintable(error));
+            const auto read = Theme::fromJson(json, &error, &warnings);
+            QVERIFY2(read, qPrintable(error));
             QCOMPARE(warnings, QStringList());
+            QCOMPARE(read->dark, theme.dark);
+            QCOMPARE(read->colors, theme.colors);
             QCOMPARE(QJsonDocument::fromJson(json)[QLatin1String("colors")].toObject().size(),
                      qsizetype(ThemeColor::Count));
         }
@@ -103,8 +112,7 @@ private slots:
             pairs.append({C(i), C::TerminalBackground});
         for (size_t i = size_t(C::SyntaxComment); i <= size_t(C::SyntaxRegex); ++i)
             pairs.append({C(i), C::EditorBackground});
-        for (const bool dark : {false, true}) {
-            const Theme &theme = Theme::builtIn(dark);
+        for (const Theme &theme : Theme::builtIns()) {
             for (const auto &[text, background] : std::as_const(pairs)) {
                 const double contrast = contrastRatio(theme.color(text), theme.color(background));
                 QVERIFY2(contrast >= 4.5, qPrintable(QStringLiteral("%1: color %2 on %3: %4")
@@ -238,8 +246,21 @@ private slots:
             QCOMPARE(changed.size(), 1);
 
             // Built-in, system, and the user's; only those that are dark.
-            QCOMPARE(manager.themes(true).size(), 3);
+            const QList<Theme> dark = manager.themes(true);
+            QCOMPARE(dark.size(), 5);
+            QCOMPARE(dark.first().id, builtInId(true));
             QCOMPARE(manager.themes(false).size(), 2);
+            for (const QString &id : {QStringLiteral("matrix"), QStringLiteral("swordfish")}) {
+                manager.choose(true, id);
+                QCOMPARE(manager.theme().id, id);
+                QVERIFY(manager.theme().colors != Theme::builtIn(true).colors);
+            }
+            // A dark theme is never the theme for light.
+            manager.choose(false, QStringLiteral("matrix"));
+            manager.setMode(ThemeManager::Mode::Light);
+            QCOMPARE(manager.theme().id, builtInId(false));
+            manager.setMode(ThemeManager::Mode::Dark);
+            manager.choose(false, builtInId(false));
             manager.choose(true, manager.themes(true).last().id);
             QCOMPARE(manager.theme().name, QStringLiteral("Mine"));
             QCOMPARE(manager.color(ThemeColor::PanelBackground), QColor(0x10, 0x20, 0x30));
