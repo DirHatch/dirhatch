@@ -2,6 +2,8 @@
 
 #include "syntax.h"
 
+#include "theme.h"
+
 #include <ILexer.h>
 #include <Lexilla.h>
 #include <SciLexer.h>
@@ -10,7 +12,6 @@
 
 #include <QFont>
 #include <QHash>
-#include <QPalette>
 #include <QRegularExpression>
 
 #include <utility>
@@ -597,45 +598,39 @@ sptr_t rgba(QColor color)
     return rgb(color) | (sptr_t(color.alpha()) << 24);
 }
 
-bool isDark(const QPalette &palette)
+ThemeColor themeColor(Kind kind)
 {
-    return palette.color(QPalette::Base).lightness() < 128;
-}
-
-QColor color(Kind kind, bool dark)
-{
-    // Close to the default light and dark themes of common code editors.
     switch (kind) {
     case Kind::Comment:
-        return dark ? QColor(0x6A, 0x99, 0x55) : QColor(0x00, 0x80, 0x00);
+        return ThemeColor::SyntaxComment;
     case Kind::String:
-        return dark ? QColor(0xCE, 0x91, 0x78) : QColor(0xA3, 0x15, 0x15);
+        return ThemeColor::SyntaxString;
     case Kind::Number:
-        return dark ? QColor(0xB5, 0xCE, 0xA8) : QColor(0x09, 0x86, 0x58);
+        return ThemeColor::SyntaxNumber;
     case Kind::Keyword:
-        return dark ? QColor(0x56, 0x9C, 0xD6) : QColor(0x00, 0x00, 0xFF);
+        return ThemeColor::SyntaxKeyword;
     case Kind::Type:
-        return dark ? QColor(0x4E, 0xC9, 0xB0) : QColor(0x26, 0x7F, 0x99);
+        return ThemeColor::SyntaxType;
     case Kind::Preprocessor:
-        return dark ? QColor(0xC5, 0x86, 0xC0) : QColor(0xAF, 0x00, 0xDB);
+        return ThemeColor::SyntaxPreprocessor;
     case Kind::Error:
-        return dark ? QColor(0xF4, 0x47, 0x47) : QColor(0xCD, 0x31, 0x31);
+        return ThemeColor::SyntaxError;
     case Kind::Tag:
-        return dark ? QColor(0x56, 0x9C, 0xD6) : QColor(0x80, 0x00, 0x00);
+        return ThemeColor::SyntaxTag;
     case Kind::Attribute:
-        return dark ? QColor(0x9C, 0xDC, 0xFE) : QColor(0xE5, 0x00, 0x00);
+        return ThemeColor::SyntaxAttribute;
     case Kind::Heading:
-        return dark ? QColor(0x56, 0x9C, 0xD6) : QColor(0x04, 0x51, 0xA5);
+        return ThemeColor::SyntaxHeading;
     case Kind::Added:
-        return dark ? QColor(0x81, 0xB8, 0x8B) : QColor(0x58, 0x7C, 0x0C);
+        return ThemeColor::SyntaxAdded;
     case Kind::Deleted:
-        return dark ? QColor(0xF1, 0x4C, 0x4C) : QColor(0xAD, 0x07, 0x07);
+        return ThemeColor::SyntaxDeleted;
     case Kind::Variable:
-        return dark ? QColor(0x9C, 0xDC, 0xFE) : QColor(0x00, 0x10, 0x80);
+        return ThemeColor::SyntaxVariable;
     case Kind::Regex:
-        return dark ? QColor(0xD7, 0xBA, 0x7D) : QColor(0x81, 0x1F, 0x3F);
+        return ThemeColor::SyntaxRegex;
     }
-    return {};
+    return ThemeColor::EditorText;
 }
 
 QRegularExpression wildcard(const QString &pattern)
@@ -712,12 +707,12 @@ QStringList languages()
     return names;
 }
 
-void applySyntax(ScintillaEditBase *editor, const QString &name, const QPalette &palette,
+void applySyntax(ScintillaEditBase *editor, const QString &name, const Theme &theme,
                  const QFont &font)
 {
     const QByteArray family = font.family().toUtf8();
-    const QColor text = palette.color(QPalette::Text);
-    const QColor base = palette.color(QPalette::Base);
+    const QColor text = theme.color(ThemeColor::EditorText);
+    const QColor base = theme.color(ThemeColor::EditorBackground);
     editor->send(SCI_STYLERESETDEFAULT);
     editor->send(SCI_STYLESETFONT, STYLE_DEFAULT, sptr_t(family.constData()));
     editor->send(SCI_STYLESETSIZEFRACTIONAL, STYLE_DEFAULT,
@@ -727,8 +722,8 @@ void applySyntax(ScintillaEditBase *editor, const QString &name, const QPalette 
     // Every style, also those of the last lexer, starts as the default.
     editor->send(SCI_STYLECLEARALL);
 
-    const QColor dim = palette.color(QPalette::PlaceholderText);
-    const QColor margin = palette.color(QPalette::Window);
+    const QColor dim = theme.color(ThemeColor::EditorLineNumberText);
+    const QColor margin = theme.color(ThemeColor::EditorLineNumberBackground);
     editor->send(SCI_STYLESETFORE, STYLE_LINENUMBER, rgb(dim));
     editor->send(SCI_STYLESETBACK, STYLE_LINENUMBER, rgb(margin));
     editor->send(SCI_STYLESETFORE, STYLE_INDENTGUIDE, rgb(dim));
@@ -739,16 +734,14 @@ void applySyntax(ScintillaEditBase *editor, const QString &name, const QPalette 
         editor->send(SCI_MARKERSETBACK, marker, rgb(dim));
     }
 
-    QColor selection = palette.color(QPalette::Highlight);
-    selection.setAlpha(110);
+    QColor selection = theme.color(ThemeColor::EditorSelection);
     editor->send(SCI_SETELEMENTCOLOUR, SC_ELEMENT_SELECTION_BACK, rgba(selection));
-    selection.setAlpha(60);
+    selection.setAlpha(150);
     editor->send(SCI_SETELEMENTCOLOUR, SC_ELEMENT_SELECTION_INACTIVE_BACK, rgba(selection));
     editor->send(SCI_SETSELECTIONLAYER, SC_LAYER_UNDER_TEXT);
     editor->send(SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET, rgba(text));
-    QColor caretLine = text;
-    caretLine.setAlpha(isDark(palette) ? 18 : 12);
-    editor->send(SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK, rgba(caretLine));
+    editor->send(SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK,
+                 rgba(theme.color(ThemeColor::EditorCurrentLine)));
     editor->send(SCI_SETCARETLINELAYER, SC_LAYER_UNDER_TEXT);
 
     const Language *language = find(name);
@@ -763,9 +756,8 @@ void applySyntax(ScintillaEditBase *editor, const QString &name, const QPalette 
         editor->send(SCI_SETPROPERTY, sptr_t(key), sptr_t(value));
     for (size_t i = 0; i < language->keywords.size(); ++i)
         editor->send(SCI_SETKEYWORDS, i, sptr_t(language->keywords[i]));
-    const bool dark = isDark(palette);
     for (const auto &[style, kind] : language->styles) {
-        editor->send(SCI_STYLESETFORE, style, rgb(color(kind, dark)));
+        editor->send(SCI_STYLESETFORE, style, rgb(theme.color(themeColor(kind))));
         if (kind == Kind::Heading)
             editor->send(SCI_STYLESETBOLD, style, 1);
     }

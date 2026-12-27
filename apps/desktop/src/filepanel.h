@@ -18,6 +18,8 @@ namespace dirhatch {
 
 class ConnectionManager;
 class CoreClient;
+class FileRowDelegate;
+class PathEdit;
 
 // One file panel: the current path, the folder's entries, and a status line.
 //
@@ -66,6 +68,10 @@ public:
     // Reads the folder again, keeping the cursor on the same entry.
     void refresh();
 
+    // Whether this is the panel that commands and the terminal use. Its path
+    // bar stands out, also while the keyboard is in the terminal.
+    void setCurrent(bool current);
+
     void startQuickSearch();
 
     // The folder before (or after) this one in the panel's history.
@@ -93,7 +99,11 @@ protected:
 
 private:
     void activateCurrent();
-    void setActive(bool active);
+    // Whether the keyboard is in the list or the search field.
+    void setFocused(bool focused);
+    void applyTheme();
+    void updatePathColors();
+    void updateSearchColors();
     void updatePath();
     void updateStatus();
     void showError();
@@ -117,10 +127,11 @@ private:
     };
 
     DirectoryModel *m_model;
-    QLineEdit *m_pathEdit;
+    PathEdit *m_pathEdit;
     // "root" while a root shell lends its rights to this panel's location.
     QLabel *m_userBadge;
     QTableView *m_view;
+    FileRowDelegate *m_delegate;
     QLineEdit *m_searchEdit;
     QLabel *m_statusLabel;
     QPointer<QMessageBox> m_errorBox;
@@ -128,6 +139,9 @@ private:
     qsizetype m_historyIndex = -1;
     // The history entry being opened by goBack() or goForward().
     qsizetype m_historyTarget = -1;
+    bool m_current = false;
+    // Whether the search field's text matches a name.
+    bool m_searchFound = true;
 };
 
 } // namespace dirhatch

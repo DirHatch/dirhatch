@@ -110,6 +110,7 @@ struct TerminalScreen::Private
         cell.defaultFg = VTERM_COLOR_IS_DEFAULT_FG(&c.fg);
         cell.defaultBg = VTERM_COLOR_IS_DEFAULT_BG(&c.bg);
         if (!cell.defaultFg) {
+            cell.ansiFg = VTERM_COLOR_IS_INDEXED(&c.fg) && c.fg.indexed.idx < 16;
             vterm_screen_convert_color_to_rgb(screen, &c.fg);
             cell.fg = qRgb(c.fg.rgb.red, c.fg.rgb.green, c.fg.rgb.blue);
         }
@@ -392,6 +393,19 @@ void TerminalScreen::resize(int rows, int cols)
     if (rows == this->rows() && cols == this->cols())
         return;
     vterm_set_size(d->vt, rows, cols);
+    d->damaged = true;
+    d->flushChanged();
+}
+
+void TerminalScreen::setAnsiColors(const std::array<QRgb, 16> &colors)
+{
+    VTermState *state = vterm_obtain_state(d->vt);
+    for (int i = 0; i < int(colors.size()); ++i) {
+        VTermColor color;
+        const QRgb rgb = colors[size_t(i)];
+        vterm_color_rgb(&color, uint8_t(qRed(rgb)), uint8_t(qGreen(rgb)), uint8_t(qBlue(rgb)));
+        vterm_state_set_palette_color(state, i, &color);
+    }
     d->damaged = true;
     d->flushChanged();
 }

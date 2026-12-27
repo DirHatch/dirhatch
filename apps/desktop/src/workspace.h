@@ -262,6 +262,9 @@ private:
     void onPanelFolderOpened(FilePanel *panel);
     void onCoreReady();
     void updateSyncStatus();
+    void applyTheme();
+    // Makes panel the active one.
+    void setLastPanel(FilePanel *panel);
     void closeEditor();
     // The user for title(); root tells whether it is root.
     QString user(bool *root = nullptr) const;

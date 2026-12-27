@@ -48,6 +48,14 @@ qt_add_library(dirhatch_desktop STATIC
     src/shellquote.h
     src/syntax.cpp
     src/syntax.h
+    src/theme.cpp
+    src/theme.h
+    src/themedwidgets.cpp
+    src/themedwidgets.h
+    src/themeimport.cpp
+    src/themeimport.h
+    src/thememanager.cpp
+    src/thememanager.h
     src/terminalscreen.cpp
     src/terminalscreen.h
     src/terminalsession.cpp
@@ -56,6 +64,15 @@ qt_add_library(dirhatch_desktop STATIC
     src/terminalwidget.h
     src/workspace.cpp
     src/workspace.h)
+# The built-in themes. They have the format of the user's own theme files.
+qt_add_resources(dirhatch_desktop "themes"
+    PREFIX "/themes"
+    BASE themes
+    FILES
+        themes/dirhatch-dark.json
+        themes/dirhatch-light.json
+        themes/matrix.json
+        themes/swordfish.json)
 target_include_directories(dirhatch_desktop PUBLIC
     src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")

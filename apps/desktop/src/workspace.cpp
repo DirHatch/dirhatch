@@ -14,6 +14,8 @@
 #include "shellquote.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
+#include "themedwidgets.h"
+#include "thememanager.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -105,7 +107,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     , m_core(core)
     , m_connections(new ConnectionManager(core, this))
     , m_pages(new QStackedWidget(this))
-    , m_statusBar(new QStatusBar(this))
+    , m_statusBar(new ThemedStatusBar(this))
     , m_start(start)
     , m_promptHandler(std::make_unique<DialogPromptHandler>(this))
     , m_left(new FilePanel(core, m_connections, this))
@@ -113,7 +115,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     , m_terminals(new QStackedWidget(this))
     , m_terminalArea(new QWidget(this))
     , m_fullButton(new QToolButton(m_terminalArea))
-    , m_panelsArea(new QSplitter(Qt::Horizontal, this))
+    , m_panelsArea(new ThemedSplitter(Qt::Horizontal, this))
     , m_commandLine(new CommandLine(this))
     , m_runTimer(new QTimer(this))
     , m_lastPanel(m_left)
@@ -142,7 +144,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     terminalLayout->addWidget(m_fullButton, 0, 0, Qt::AlignTop | Qt::AlignRight);
     m_fullButton->raise();
 
-    auto *main = new QSplitter(Qt::Vertical, this);
+    auto *main = new ThemedSplitter(Qt::Vertical, this);
     main->setChildrenCollapsible(false);
     main->addWidget(m_panelsArea);
     main->addWidget(m_terminalArea);
@@ -185,7 +187,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
                                                     : nullptr;
         if (!panel || panel == m_lastPanel)
             return;
-        m_lastPanel = panel;
+        setLastPanel(panel);
         showTerminalFor(panel);
         if (m_terminalSession->destination() == panel->model()->destination())
             m_terminalSession->followPanel(panel->model()->path());
@@ -199,8 +201,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
             qOverload<>(&QWidget::setFocus));
     connect(m_right, &FilePanel::switchPanelRequested, m_left->view(),
             qOverload<>(&QWidget::setFocus));
-    if (start.rightActive)
-        m_lastPanel = m_right;
+    setLastPanel(start.rightActive ? m_right : m_left);
     giveFocus(m_lastPanel->view());
 
     // Keep keyboard focus in the panels.
@@ -216,6 +217,10 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     statusBar()->addPermanentWidget(m_syncStatus);
     statusBar()->addPermanentWidget(m_enableSync);
     statusBar()->addPermanentWidget(m_restartCore);
+    // Without this, the status bar is as high as a dialog's buttons on macOS.
+    for (QPushButton *button : {m_enableSync, m_restartCore})
+        button->setAttribute(Qt::WA_MacSmallSize);
+    m_shellUser->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
 
     // Panel sync: the active panel follows `cd` in the terminal, and the
     // terminal follows the active panel while it waits at an empty prompt.
@@ -258,6 +263,8 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
             onCoreReady();
     });
     updateCoreStatus();
+    applyTheme();
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, &Workspace::applyTheme);
     applyLayout();
     updatePrompt();
     // A new tab while the core runs.
@@ -1112,6 +1119,7 @@ void Workspace::openFile(const QString &name, bool edit, bool create)
     file.name = name;
     // "user@host:" or "ssh://user@host:port", as the path bar shows it.
     file.location = model->displayPath().chopped(model->path().size());
+    file.asRoot = model->isLend();
 
     m_editorView = new EditorView(m_core, m_pages);
     EditorView *view = m_editorView;
@@ -1239,9 +1247,39 @@ void Workspace::onPanelFolderOpened(FilePanel *panel)
         m_terminalSession->followPanel(path);
 }
 
+void Workspace::setLastPanel(FilePanel *panel)
+{
+    m_lastPanel = panel;
+    m_left->setCurrent(panel == m_left);
+    m_right->setCurrent(panel == m_right);
+}
+
+void Workspace::applyTheme()
+{
+    const ThemeManager *themes = ThemeManager::instance();
+    QPalette colors = themes->theme().palette();
+    colors.setColor(QPalette::WindowText, themes->color(ThemeColor::WindowMutedText));
+    m_statusBar->setPalette(colors);
+    // Over the terminal's text.
+    m_fullButton->setStyleSheet(
+        QStringLiteral("QToolButton { background: %1; color: %2; border: 1px solid %3; "
+                       "border-radius: 5px; margin: 6px; padding: 2px 5px; font-size: 15px; }"
+                       "QToolButton:hover { color: %4; }")
+            .arg(themes->color(ThemeColor::WindowBackground).name(),
+                 themes->color(ThemeColor::WindowMutedText).name(),
+                 themes->color(ThemeColor::WindowBorder).name(),
+                 themes->color(ThemeColor::WindowText).name()));
+    updateSyncStatus();
+}
+
 void Workspace::updateSyncStatus()
 {
     bool canEnable = false;
+    const QString on =
+        tr("Panel sync: %1")
+            .arg(QStringLiteral("<span style=\"color: %1; font-weight: 600\">%2</span>")
+                     .arg(ThemeManager::instance()->color(ThemeColor::WindowAccent).name(),
+                          tr("on", "panel sync")));
     switch (m_terminalSession->syncState()) {
     case TerminalSession::SyncState::Off:
         m_syncStatus->setText(m_terminalSession->isRunning()
@@ -1249,11 +1287,11 @@ void Workspace::updateSyncStatus()
                                   : QString());
         break;
     case TerminalSession::SyncState::Ready:
-        m_syncStatus->setText(tr("Panel sync: on"));
+        m_syncStatus->setText(on);
         break;
     case TerminalSession::SyncState::Waiting:
         if (m_syncWaitTimer->isActive()) {
-            m_syncStatus->setText(tr("Panel sync: on"));
+            m_syncStatus->setText(on);
         } else {
             m_syncStatus->setText(tr("Panel sync: waiting for the shell prompt"));
             canEnable = !m_terminalSession->integrationScript().isEmpty();
@@ -1279,8 +1317,8 @@ void Workspace::updateSyncStatus()
     m_shellUser->setText(otherUser ? who : QString());
     m_shellUser->setToolTip(why);
     m_shellUser->setStyleSheet(otherUser && m_terminalSession->isRoot()
-                                   ? QStringLiteral("QLabel { background: #c62828; color: white; "
-                                                    "font-weight: bold; padding: 1px 6px; }")
+                                   ? rootBadgeStyle() +
+                                         QStringLiteral("QLabel { border-radius: 4px; }")
                                    : QString());
     m_shellUser->setVisible(otherUser);
 }
@@ -1349,7 +1387,7 @@ void Workspace::swapPanels()
     // so the terminal does not follow the other panel's old folder.
     FilePanel *other = m_lastPanel == m_left ? m_right : m_left;
     const bool focused = m_lastPanel->view()->hasFocus();
-    m_lastPanel = other;
+    setLastPanel(other);
     m_left->model()->openAt(here.rightDestination, here.rightPath, {}, rightName);
     m_right->model()->openAt(here.leftDestination, here.leftPath, {}, leftName);
     if (focused)

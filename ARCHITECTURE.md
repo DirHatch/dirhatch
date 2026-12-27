@@ -165,6 +165,35 @@ Ctrl+O switches a tab between two modes (`Workspace`):
   panels and the terminal; moving to the panels from a full-window terminal
   shows them again. Panel sync works both ways, as described below.
 
+## Themes
+
+A theme sets the colors of the main window. Menus, dialogs, scroll bars, and
+the title bar stay native and only follow light or dark.
+[docs/themes.md](docs/themes.md) describes themes for users.
+
+- `Theme` (`theme.h`) holds one color for each `ThemeColor`. The macro
+  `DIRHATCH_THEME_COLORS` lists them with their names in theme files, so a
+  new color needs a line there, one in each file in `apps/desktop/themes/`,
+  and one in `docs/themes.md`.
+- The built-in themes are JSON resources in the same format as users' files.
+  `Theme::builtIns()` lists them, the two default themes first. "System
+  Colors" is made from the operating system's palette.
+- Colors that are missing or wrong in a file come from the default theme
+  with the same appearance. Root colors that are too hard to read are
+  replaced, so no theme can hide work as root.
+- `importThemes()` (`themeimport.h`) makes themes from files of other
+  terminals and file managers. Each program has a reader that returns the
+  same small set of colors, and `makeTheme()` makes all theme colors from
+  it. These files come from the web, so the readers must accept anything.
+- `ThemeManager` knows the chosen themes (settings `theme/mode`,
+  `theme/light`, `theme/dark`), reads the themes folder, and watches it. If a
+  file breaks while it is edited, its last good version stays in use.
+- When the theme changes, `MainWindow` sets its `QPalette`, which the
+  widgets in it inherit but dialogs and menus do not. Parts that need more
+  colors connect to `ThemeManager::changed` or read the colors when they
+  paint (`themedwidgets.h`). There are no style sheets in the file lists:
+  they are slow with many rows.
+
 ## Copying, moving, new folders, deleting
 
 F5 copies and F6 moves to the other panel: the marked entries, or the one
@@ -181,9 +210,9 @@ A path, `.`, `..`, or the same name is refused.
 
 - Marking: Insert or Space marks the entry under the cursor and moves down;
   Shift+Down and Shift+Up toggle and move. Ctrl+click (Cmd+click on macOS)
-  marks one entry, Shift+click a range. Marked names are bold and in the
-  link color; the status line shows how many and their size. Opening a
-  folder clears the marks.
+  marks one entry, Shift+click a range. Marked names are bold and in
+  the theme's color for marks, with a stripe at the edge; the status line
+  shows how many and their size. Opening a folder clears the marks.
 - The app sends one `copy` request (`CopyJob`), with a connection ID for
   each side (0 for the local disk), so any pair works: local to server,
   server to local, server to server, and on one side. The job retains the
@@ -476,7 +505,7 @@ TerminalWidget ── keys, paste ──► TerminalScreen ── bytes ──�
 - `TerminalScreen` wraps [libvterm](third_party/libvterm): it turns output
   into cells and keeps up to 10,000 lines of scrollback. It also turns keys
   and pasted text into bytes, including bracketed paste.
-- `TerminalWidget` draws the cells with the app's palette and a monospace
+- `TerminalWidget` draws the cells with the theme's colors and a monospace
   font, and handles selection, copy and paste, and scrolling.
 - The app handles core messages for at most about 8 ms at a time before it
   lets the window paint and react, so a flood of output cannot freeze it.

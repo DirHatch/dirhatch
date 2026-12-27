@@ -6,10 +6,11 @@
 #include <QStringList>
 
 class QFont;
-class QPalette;
 class ScintillaEditBase;
 
 namespace dirhatch {
+
+struct Theme;
 
 // Syntax colors for the built-in viewer and editor (ADR-0015), with the
 // lexers of Lexilla.
@@ -25,9 +26,9 @@ QStringList languages();
 // has none.
 QString lineComment(const QString &language);
 
-// Sets the font, the colors of the app theme, and the lexer and colors of
-// a language ("" for plain text). Call it again when the palette changes.
-void applySyntax(ScintillaEditBase *editor, const QString &language, const QPalette &palette,
+// Sets the font, the colors of the theme, and the lexer and colors of
+// a language ("" for plain text). Call it again when the theme changes.
+void applySyntax(ScintillaEditBase *editor, const QString &language, const Theme &theme,
                  const QFont &font);
 
 } // namespace dirhatch

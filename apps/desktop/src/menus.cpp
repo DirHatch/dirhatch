@@ -247,6 +247,11 @@ void MainWindow::createMenus()
         for (QAction *action : sortGroup->actions())
             action->setChecked(action->data().toInt() == key);
     });
+    QMenu *theme = view->addMenu(tr("&Theme"));
+    // The user's themes and the choice may change at any time.
+    connect(theme, &QMenu::aboutToShow, this, [this, theme] { fillThemeMenu(theme); });
+    // Now too: macOS hides empty menus.
+    fillThemeMenu(theme);
     view->addSeparator();
     m_panelActions +=
         add(view, tr("Reload"), {Qt::CTRL | Qt::Key_R}, [panel] { panel()->model()->reload(); });

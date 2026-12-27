@@ -14,6 +14,9 @@
 #include "syntax.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
+#include "themedwidgets.h"
+#include "themeimport.h"
+#include "thememanager.h"
 #include "workspace.h"
 
 #include "testkeys.h"
@@ -37,9 +40,12 @@
 #include <QMimeData>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -60,6 +66,12 @@ using dirhatch::FilePanel;
 using dirhatch::MainWindow;
 using dirhatch::TerminalSession;
 using dirhatch::TerminalWidget;
+using dirhatch::Theme;
+using dirhatch::ThemeColor;
+using dirhatch::ThemeManager;
+using dirhatch::ThemeSource;
+using dirhatch::ThemeSourceInfo;
+using dirhatch::themeSources;
 using dirhatch::Workspace;
 using namespace std::chrono_literals;
 
@@ -195,6 +207,8 @@ private slots:
         // organization name, QSettings cannot write on Windows.
         QCoreApplication::setOrganizationName(QStringLiteral("DirHatch-tests"));
         QCoreApplication::setApplicationName(QStringLiteral("tst_mainwindow"));
+        // And the user's themes.
+        QStandardPaths::setTestModeEnabled(true);
     }
 
     void init()
@@ -665,6 +679,12 @@ private slots:
         // disk and tries a Trash at the top of the disk instead.
         QVERIFY(QDir().mkpath(m_dir + QStringLiteral("/data")));
         qputenv("XDG_DATA_HOME", (m_dir + QStringLiteral("/data")).toLocal8Bit());
+        // Qt's test mode does not read XDG_DATA_HOME.
+        QStandardPaths::setTestModeEnabled(false);
+        const auto restore = qScopeGuard([] {
+            qunsetenv("XDG_DATA_HOME");
+            QStandardPaths::setTestModeEnabled(true);
+        });
         press(view, Qt::Key_Home);
         press(view, Qt::Key_Down); // alpha
         QSignalSpy trashed(tab, &Workspace::trashFinished);
@@ -673,7 +693,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, 15s);
         QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/alpha")));
         QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/data/Trash/files/alpha")));
-        qunsetenv("XDG_DATA_HOME");
 #endif
     }
 
@@ -1231,6 +1250,13 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(canonical(model->path()), m_dir + QStringLiteral("/gamma"), 15s);
         QTRY_COMPARE_WITH_TIMEOUT(canonical(right->model()->path()), m_dir, 15s);
         QTRY_COMPARE(QApplication::focusWidget(), right->view());
+        // The path bars show which panel is active.
+        const auto pathBar = [](const FilePanel *panel) {
+            return panel->findChild<dirhatch::PathEdit *>()->palette().color(QPalette::Base);
+        };
+        const Theme &theme = ThemeManager::instance()->theme();
+        QCOMPARE(pathBar(right), theme.color(ThemeColor::PathBarActiveBackground));
+        QCOMPARE(pathBar(left), theme.color(ThemeColor::PathBarBackground));
 
         // Sort by size: Ctrl+F6, or Control+Option+Cmd+6 on macOS.
         if (dirhatch::IsMac)
@@ -1796,6 +1822,178 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!tab->runsAsRoot(), 15s);
         QVERIFY2(tab->title().endsWith(hostAndFolder), qPrintable(tab->title()));
         QVERIFY(!bar->tabTextColor(0).isValid());
+    }
+
+    void themeMenuChangesTheWindow()
+    {
+        ThemeManager *themes = ThemeManager::instance();
+        const auto restore = qScopeGuard([themes] {
+            themes->choose(true, Theme::builtIn(true).id);
+            themes->setMode(ThemeManager::Mode::MatchSystem);
+        });
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        QMenu *menu = nullptr;
+        for (QMenu *candidate : window.findChildren<QMenu *>()) {
+            if (candidate->title() == QLatin1String("&Theme"))
+                menu = candidate;
+        }
+        QVERIFY(menu);
+        // As a click in the menu, which fills the menu first.
+        const auto choose = [&](const QString &text, const QString &submenu = {}) {
+            emit menu->aboutToShow();
+            const QMenu *where = menu;
+            for (const QAction *action : menu->actions()) {
+                if (!submenu.isEmpty() && action->text() == submenu)
+                    where = action->menu();
+            }
+            for (QAction *action : where->actions()) {
+                if (action->text() == text) {
+                    action->trigger();
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto panelColor = [&] {
+            return window.currentWorkspace()->leftPanel()->view()->palette().color(QPalette::Base);
+        };
+
+        QVERIFY(choose(QStringLiteral("&Light")));
+        QCOMPARE(panelColor(), Theme::builtIn(false).color(ThemeColor::PanelBackground));
+        QVERIFY(choose(QStringLiteral("&Dark")));
+        QCOMPARE(panelColor(), Theme::builtIn(true).color(ThemeColor::PanelBackground));
+        // A new tab has the theme too.
+        QCOMPARE(window.newTab()->rightPanel()->view()->palette().color(QPalette::Base),
+                 panelColor());
+        QVERIFY(choose(QStringLiteral("System Colors"), QStringLiteral("Da&rk Theme")));
+        QCOMPARE(themes->theme().id, QStringLiteral("system"));
+        QCOMPARE(panelColor(), themes->color(ThemeColor::PanelBackground));
+        QVERIFY(panelColor() != Theme::builtIn(true).color(ThemeColor::PanelBackground));
+    }
+
+    void importsThemesOfOtherPrograms()
+    {
+        ThemeManager *themes = ThemeManager::instance();
+        const QString path = themes->themesFolder() + QStringLiteral("/window-import.json");
+        QFile::remove(path);
+        const auto restore = qScopeGuard([themes, path] {
+            QFile::remove(path);
+            themes->reload();
+            themes->choose(true, Theme::builtIn(true).id);
+            themes->setMode(ThemeManager::Mode::MatchSystem);
+        });
+        themes->setMode(ThemeManager::Mode::Dark);
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+
+        // Every program is in the menu.
+        QStringList programs;
+        for (const QMenu *menu : window.findChildren<QMenu *>()) {
+            if (menu->title() != QLatin1String("&Import Theme"))
+                continue;
+            for (const QAction *action : menu->actions()) {
+                if (!action->isSeparator())
+                    programs.append(action->text());
+            }
+        }
+        QCOMPARE(programs.size(), themeSources().size());
+        QCOMPARE(programs.first(), QStringLiteral("iTerm2…"));
+
+        const auto source = [](ThemeSource wanted) {
+            for (const ThemeSourceInfo &info : themeSources()) {
+                if (info.source == wanted)
+                    return info;
+            }
+            return ThemeSourceInfo{};
+        };
+        QTemporaryDir dir;
+        const QString kitty = dir.filePath(QStringLiteral("Window Import.conf"));
+        writeFile(kitty, "background #102030\nforeground #ffffff\n");
+        window.importTheme(source(ThemeSource::Kitty), kitty);
+        QCOMPARE(themes->theme().name, QStringLiteral("Window Import"));
+        QVERIFY(QFile::exists(path));
+        QCOMPARE(themes->problems(), QStringList());
+        QCOMPARE(window.currentWorkspace()->leftPanel()->view()->palette().color(QPalette::Base),
+                 QColor(0x10, 0x20, 0x30));
+        QCOMPARE(window.currentWorkspace()->statusBar()->currentMessage(),
+                 QStringLiteral("Imported the theme Window Import."));
+
+        // Not a theme: a message, and nothing changes.
+        QString message;
+        QTimer::singleShot(0, &window, [&] {
+            auto *box = window.findChild<QMessageBox *>();
+            QVERIFY(box);
+            message = box->text();
+            box->accept();
+        });
+        window.importTheme(source(ThemeSource::FarManager), kitty);
+        QVERIFY2(message.contains(QLatin1String("no colors")), qPrintable(message));
+        QCOMPARE(themes->theme().name, QStringLiteral("Window Import"));
+    }
+
+    void duplicatedThemeChangesWhenSaved()
+    {
+        ThemeManager *themes = ThemeManager::instance();
+        const QString path = themes->themesFolder() + QStringLiteral("/window-test.json");
+        QFile::remove(path);
+        const auto restore = qScopeGuard([themes, path] {
+            QFile::remove(path);
+            themes->reload();
+            themes->choose(true, Theme::builtIn(true).id);
+            themes->setMode(ThemeManager::Mode::MatchSystem);
+        });
+        themes->setMode(ThemeManager::Mode::Dark);
+
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        FilePanel *panel = window.currentWorkspace()->leftPanel();
+        openWindow(window, core);
+        const auto action = [&](const QString &text) -> QAction * {
+            for (QMenu *menu : window.findChildren<QMenu *>()) {
+                if (menu->title() != QLatin1String("&Theme"))
+                    continue;
+                emit menu->aboutToShow();
+                for (QAction *candidate : menu->actions()) {
+                    if (candidate->text() == text)
+                        return candidate;
+                }
+                // Filling the menu deleted its old submenus, which are in
+                // this loop's list.
+                break;
+            }
+            return nullptr;
+        };
+        QVERIFY(!action(QStringLiteral("Theme &Problems…")));
+        QAction *duplicate = action(QStringLiteral("D&uplicate Current Theme…"));
+        QVERIFY(duplicate);
+        QTimer::singleShot(0, &window, [&window] {
+            auto *dialog = window.findChild<QInputDialog *>();
+            QVERIFY(dialog);
+            dialog->setTextValue(QStringLiteral("Window Test"));
+            dialog->accept();
+        });
+        duplicate->trigger();
+
+        // The panel shows the new file, ready for F4.
+        QCOMPARE(themes->theme().name, QStringLiteral("Window Test"));
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("window-test.json"), 15s);
+        QCOMPARE(canonical(panel->model()->path()), canonical(themes->themesFolder()));
+
+        QByteArray json = readFile(path);
+        QVERIFY(json.contains("\"panel.background\": \"#0E1A2A\""));
+        writeFile(path, json.replace("\"panel.background\": \"#0E1A2A\"",
+                                     "\"panel.background\": \"#102030\""));
+        QTRY_COMPARE(panel->view()->palette().color(QPalette::Base), QColor(0x10, 0x20, 0x30));
+
+        // A mistake: a message, and the colors stay.
+        writeFile(path, "{\n  oops\n}");
+        QTRY_VERIFY(window.currentWorkspace()->statusBar()->currentMessage().startsWith(
+            QLatin1String("window-test.json: Line 2")));
+        QCOMPARE(panel->view()->palette().color(QPalette::Base), QColor(0x10, 0x20, 0x30));
+        QVERIFY(action(QStringLiteral("Theme &Problems…")));
+        writeFile(path, json);
+        QTRY_COMPARE(window.currentWorkspace()->statusBar()->currentMessage(), QString());
     }
 };
 

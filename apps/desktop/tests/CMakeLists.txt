@@ -4,7 +4,7 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 
 set(_core_program "$<TARGET_FILE_DIR:dirhatch>/dirhatch-core${CMAKE_EXECUTABLE_SUFFIX}")
 
-foreach(_test IN ITEMS tst_framing tst_terminalscreen)
+foreach(_test IN ITEMS tst_framing tst_terminalscreen tst_theme tst_themeimport)
     qt_add_executable(${_test} ${_test}.cpp)
     target_compile_options(${_test} PRIVATE ${DIRHATCH_WARNINGS})
     target_link_libraries(${_test} PRIVATE dirhatch_desktop Qt6::Test)
@@ -33,7 +33,7 @@ target_compile_definitions(tst_remote PRIVATE
 add_dependencies(tst_remote dirhatch-core dirhatch-test-sshd)
 add_test(NAME tst_remote COMMAND tst_remote)
 
-set_tests_properties(tst_directorymodel tst_terminalsession tst_mainwindow tst_remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(tst_theme tst_themeimport tst_directorymodel tst_terminalsession tst_mainwindow tst_remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Benchmarks. Not ctest tests: run them by hand from a release build, for
 # example bench_listing --help.

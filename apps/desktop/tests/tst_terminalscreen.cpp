@@ -250,6 +250,25 @@ private slots:
         QCOMPARE(screen.cursorCol(), 2);
     }
 
+    void ansiColorsOfTheTheme()
+    {
+        TerminalScreen screen(5, 20);
+        screen.write("\x1b[31mR\x1b[0m\x1b[38;5;196mX\x1b[0mn");
+        std::array<QRgb, 16> colors;
+        colors.fill(qRgb(1, 2, 3));
+        colors[1] = qRgb(200, 30, 40);
+        screen.setAnsiColors(colors);
+        // Text that is already there gets the new color too.
+        const auto red = screen.cell(screen.screenTopLine(), 0);
+        QCOMPARE(red.fg, qRgb(200, 30, 40));
+        QVERIFY(red.ansiFg);
+        // The other 240 colors do not change.
+        const auto other = screen.cell(screen.screenTopLine(), 1);
+        QCOMPARE(other.fg, qRgb(255, 0, 0));
+        QVERIFY(!other.ansiFg);
+        QVERIFY(!screen.cell(screen.screenTopLine(), 2).ansiFg);
+    }
+
     void titleFromOsc()
     {
         TerminalScreen screen(5, 20);

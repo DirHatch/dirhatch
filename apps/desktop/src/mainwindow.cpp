@@ -3,24 +3,33 @@
 #include "mainwindow.h"
 
 #include "connectionmanager.h"
+#include "directorymodel.h"
 #include "filepanel.h"
+#include "themedwidgets.h"
+#include "themeimport.h"
+#include "thememanager.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
-#include <QProxyStyle>
 #include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
 #include <QStyleFactory>
-#include <QStyleOption>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -35,37 +44,6 @@ QString askBeforeClosingKey()
 {
     return QStringLiteral("window/askBeforeClosing");
 }
-
-// Qt styles put both scroll buttons of a tab bar at its right end. This
-// style puts the left one at the left end, with the "torn tab" indicator
-// right of it, and QTabBar shows the tabs between the two buttons. Both get
-// the width QTabBar gives the buttons, so no tab goes under them. For tabs
-// on top, as in MainWindow.
-class TabBarStyle : public QProxyStyle
-{
-public:
-    using QProxyStyle::QProxyStyle;
-
-    QRect subElementRect(SubElement element, const QStyleOption *option,
-                         const QWidget *widget) const override
-    {
-        const QRect rect = QProxyStyle::subElementRect(element, option, widget);
-        if (element != SE_TabBarScrollLeftButton && element != SE_TabBarScrollRightButton &&
-            element != SE_TabBarTearIndicatorLeft)
-            return rect;
-        const int width = proxy()->pixelMetric(PM_TabBarScrollButtonWidth, option, widget);
-        const QRect bar = option->rect;
-        // In left-to-right terms; visualRect() mirrors right-to-left layouts.
-        QRect logical = visualRect(option->direction, bar, rect);
-        if (element == SE_TabBarScrollLeftButton)
-            logical = QRect(bar.left(), bar.top(), width, bar.height());
-        else if (element == SE_TabBarScrollRightButton)
-            logical = QRect(bar.right() + 1 - width, bar.top(), width, bar.height());
-        else if (!logical.isNull())
-            logical.moveLeft(bar.left() + width);
-        return visualRect(option->direction, bar, logical);
-    }
-};
 
 } // namespace
 
@@ -109,9 +87,15 @@ void MainWindow::setUp()
     auto *style = new TabBarStyle(QStyleFactory::create(QApplication::style()->name()));
     style->setParent(this);
     bar->setStyle(style);
+    // For the line beside the tabs.
+    m_tabs->setStyle(style);
     bar->installEventFilter(this);
     setCentralWidget(m_tabs);
     createMenus();
+    applyTheme();
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, &MainWindow::applyTheme);
+    connect(ThemeManager::instance(), &ThemeManager::problemsChanged, this,
+            &MainWindow::showThemeProblem);
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
     // The menus' commands depend on where the keyboard is.
@@ -172,7 +156,10 @@ void MainWindow::insertWorkspace(Workspace *workspace, int index)
             removeWorkspace(workspace);
     });
     connect(workspace, &Workspace::closeCancelled, this, [this] { m_closing = false; });
-    m_tabs->insertTab(index, workspace, QString());
+    index = m_tabs->insertTab(index, workspace, QString());
+    // The close button does not take the tab bar's style.
+    if (QWidget *button = m_tabs->tabBar()->tabButton(index, QTabBar::RightSide))
+        button->setStyle(m_tabs->tabBar()->style());
     updateTab(workspace);
     updateActions();
 }
@@ -510,22 +497,197 @@ void MainWindow::updateTab(Workspace *workspace)
     // A tab's text uses & for keyboard shortcuts.
     m_tabs->setTabText(index, title.replace(u'&', QStringLiteral("&&")));
     m_tabs->setTabToolTip(index, workspace->description());
-    // Root in red, as in the status bar; lighter on a dark theme.
-    QColor color;
-    if (workspace->runsAsRoot())
-        color = palette().color(QPalette::Window).lightness() < 128 ? QColor(0xef, 0x53, 0x50)
-                                                                    : QColor(0xc6, 0x28, 0x28);
-    bar->setTabTextColor(index, color);
+    bar->setTabTextColor(index, workspace->runsAsRoot()
+                                    ? ThemeManager::instance()->color(ThemeColor::RootText)
+                                    : QColor());
 }
 
-void MainWindow::changeEvent(QEvent *event)
+void MainWindow::applyTheme()
 {
-    QMainWindow::changeEvent(event);
-    // A light or dark theme: the red of root tabs.
-    if (event->type() == QEvent::PaletteChange) {
-        for (int i = 0; i < m_tabs->count(); ++i)
-            updateTab(workspace(i));
+    setPalette(ThemeManager::instance()->theme().palette());
+    for (int i = 0; i < m_tabs->count(); ++i)
+        updateTab(workspace(i));
+    m_tabs->update();
+    m_tabs->tabBar()->update();
+}
+
+void MainWindow::fillThemeMenu(QMenu *menu)
+{
+    ThemeManager *themes = ThemeManager::instance();
+    menu->clear();
+    qDeleteAll(menu->findChildren<QActionGroup *>(Qt::FindDirectChildrenOnly));
+    qDeleteAll(menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly));
+
+    using Mode = ThemeManager::Mode;
+    auto *modes = new QActionGroup(menu);
+    for (const auto &[mode, text] :
+         {std::pair(Mode::MatchSystem, tr("&Match System")), std::pair(Mode::Light, tr("&Light")),
+          std::pair(Mode::Dark, tr("&Dark"))}) {
+        QAction *action = modes->addAction(text);
+        action->setCheckable(true);
+        action->setChecked(themes->mode() == mode);
+        connect(action, &QAction::triggered, themes, [themes, mode] { themes->setMode(mode); });
     }
+    menu->addActions(modes->actions());
+    menu->addSeparator();
+
+    for (const bool dark : {false, true}) {
+        auto *choices = new QMenu(dark ? tr("Da&rk Theme") : tr("L&ight Theme"), menu);
+        menu->addMenu(choices);
+        auto *group = new QActionGroup(choices);
+        for (const Theme &theme : themes->themes(dark)) {
+            // & marks a keyboard shortcut in menus.
+            QAction *action =
+                group->addAction(QString(theme.name).replace(u'&', QStringLiteral("&&")));
+            action->setCheckable(true);
+            action->setChecked(themes->chosen(dark) == theme.id);
+            connect(action, &QAction::triggered, themes,
+                    [themes, dark, id = theme.id] { themes->choose(dark, id); });
+        }
+        choices->addActions(group->actions());
+    }
+    menu->addSeparator();
+
+    connect(menu->addAction(tr("D&uplicate Current Theme…")), &QAction::triggered, this,
+            &MainWindow::duplicateTheme);
+    auto *import = new QMenu(tr("&Import Theme"), menu);
+    menu->addMenu(import);
+    bool fileManagers = false;
+    import->addSection(tr("Terminals"));
+    for (const ThemeSourceInfo &source : themeSources()) {
+        if (source.fileManager && !fileManagers) {
+            fileManagers = true;
+            import->addSection(tr("File Managers"));
+        }
+        connect(import->addAction(tr("%1…").arg(source.name)), &QAction::triggered, this,
+                [this, source] { openThemeOf(source); });
+    }
+    connect(menu->addAction(tr("&Show Themes Folder")), &QAction::triggered, this,
+            [this] { showThemesFolder({}); });
+    if (!themes->problems().isEmpty()) {
+        connect(menu->addAction(tr("Theme &Problems…")), &QAction::triggered, this, [this] {
+            auto *box =
+                new QMessageBox(QMessageBox::Warning, tr("Theme Problems"),
+                                tr("Some theme files have mistakes."), QMessageBox::Ok, this);
+            box->setTextFormat(Qt::PlainText);
+            box->setInformativeText(ThemeManager::instance()->problems().join(u'\n'));
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        });
+    }
+}
+
+void MainWindow::duplicateTheme()
+{
+    ThemeManager *themes = ThemeManager::instance();
+    bool ok = false;
+    const QString name =
+        QInputDialog::getText(this, tr("Duplicate Theme"), tr("Name of the new theme:"),
+                              QLineEdit::Normal, tr("My %1").arg(themes->theme().name), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    QString error;
+    const QString fileName = themes->duplicate(name, &error);
+    if (fileName.isEmpty()) {
+        QMessageBox::warning(this, tr("Duplicate Theme"), error);
+        return;
+    }
+    showThemesFolder(fileName);
+}
+
+void MainWindow::openThemeOf(const ThemeSourceInfo &source)
+{
+    QString folder = QDir::homePath();
+    for (const QString &candidate : source.folders) {
+        if (QFileInfo(candidate).isDir()) {
+            folder = candidate;
+            break;
+        }
+    }
+    QString filter = tr("All files (*)");
+    if (!source.pattern.isEmpty())
+        filter.prepend(QStringLiteral("%1 (%2);;").arg(source.name, source.pattern));
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Import a Theme from %1").arg(source.name), folder, filter);
+    if (!path.isEmpty())
+        importTheme(source, path);
+}
+
+void MainWindow::importTheme(const ThemeSourceInfo &source, const QString &path)
+{
+    // Settings files and exports of the Windows registry can be large.
+    constexpr qint64 MaxFileSize = 8 * 1024 * 1024;
+    const QString title = tr("Import Theme");
+    const QFileInfo info(path);
+    QFile file(path);
+    QString error;
+    QList<Theme> found;
+    if (!file.open(QIODevice::ReadOnly))
+        error = file.errorString();
+    else if (file.size() > MaxFileSize)
+        error = tr("The file is too large for a theme.");
+    else
+        found =
+            importThemes(source.source, file.read(MaxFileSize), info.completeBaseName(), &error);
+    if (found.isEmpty()) {
+        QMessageBox::warning(this, title,
+                             tr("Could not import a %1 theme from %2.\n%3")
+                                 .arg(source.name, info.fileName(), error));
+        return;
+    }
+    Theme theme = found.first();
+    if (found.size() > 1) {
+        QStringList names;
+        for (const Theme &candidate : std::as_const(found))
+            names.append(candidate.name);
+        bool ok = false;
+        const QString name = QInputDialog::getItem(
+            this, title, tr("The file has several themes. Import:"), names, 0, false, &ok);
+        if (!ok)
+            return;
+        theme = found.at(std::max<qsizetype>(names.indexOf(name), 0));
+    }
+    ThemeManager *themes = ThemeManager::instance();
+    if (themes->add(theme, &error).isEmpty()) {
+        QMessageBox::warning(this, title, error);
+        return;
+    }
+    QString message = tr("Imported the theme %1.").arg(theme.name);
+    if (themes->theme().dark != theme.dark) {
+        message += u' ' + (theme.dark ? tr("To see it, choose View > Theme > Dark.")
+                                      : tr("To see it, choose View > Theme > Light."));
+    }
+    currentWorkspace()->statusBar()->showMessage(message, 15000);
+}
+
+void MainWindow::showThemesFolder(const QString &fileName)
+{
+    ThemeManager *themes = ThemeManager::instance();
+    if (!themes->createThemesFolder()) {
+        QMessageBox::warning(this, tr("Themes Folder"),
+                             tr("Could not create the folder %1.")
+                                 .arg(QDir::toNativeSeparators(themes->themesFolder())));
+        return;
+    }
+    Workspace *workspace = currentWorkspace();
+    // The editor covers the panels.
+    if (workspace->editorView())
+        workspace = newTab();
+    FilePanel *panel = workspace->activePanel();
+    panel->model()->openAt({}, themes->themesFolder(), {}, fileName);
+    if (!fileName.isEmpty()) {
+        workspace->statusBar()->showMessage(
+            tr("Press F4 to edit %1. The window changes when you save.").arg(fileName), 15000);
+    }
+}
+
+void MainWindow::showThemeProblem()
+{
+    const QStringList problems = ThemeManager::instance()->problems();
+    if (problems.isEmpty())
+        currentWorkspace()->statusBar()->clearMessage();
+    else
+        currentWorkspace()->statusBar()->showMessage(problems.first(), 15000);
 }
 
 void MainWindow::onCurrentChanged()

@@ -90,6 +90,7 @@ private:
 
     void onScreenChanged();
     void updateScrollBar();
+    void applyTheme();
     void updateGridSize();
     qint64 topLine() const;
     // Shows line at the top, if the scrollback has it.

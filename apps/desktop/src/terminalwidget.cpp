@@ -3,6 +3,7 @@
 #include "terminalwidget.h"
 
 #include "keys.h"
+#include "thememanager.h"
 
 #include <QApplication>
 #include <QFontDatabase>
@@ -29,6 +30,24 @@ bool isWordChar(const QString &text)
     return c.isLetterOrNumber() || QStringLiteral("_-.~/:@%+").contains(c);
 }
 
+// text, or black or white if text is hard to read on background.
+QColor readable(const QColor &text, const QColor &background)
+{
+    static QRgb lastText = 0, lastBackground = 0;
+    static QColor last;
+    if (last.isValid() && text.rgb() == lastText && background.rgb() == lastBackground)
+        return last;
+    lastText = text.rgb();
+    lastBackground = background.rgb();
+    last = text;
+    if (contrastRatio(text, background) < 3) {
+        last = contrastRatio(Qt::white, background) >= contrastRatio(Qt::black, background)
+                   ? Qt::white
+                   : Qt::black;
+    }
+    return last;
+}
+
 } // namespace
 
 TerminalWidget::TerminalWidget(QWidget *parent)
@@ -42,6 +61,7 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     setFrameShape(QFrame::NoFrame);
     viewport()->setCursor(Qt::IBeamCursor);
     viewport()->setAutoFillBackground(false);
+    setViewportMargins(10, 6, 2, 2);
 
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 #ifdef Q_OS_MACOS
@@ -80,6 +100,26 @@ TerminalWidget::TerminalWidget(QWidget *parent)
         viewport()->update();
     });
     updateScrollBar();
+    applyTheme();
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, &TerminalWidget::applyTheme);
+}
+
+void TerminalWidget::applyTheme()
+{
+    std::array<QRgb, 16> colors;
+    for (size_t i = 0; i < colors.size(); ++i) {
+        colors[i] = ThemeManager::instance()
+                        ->color(ThemeColor(size_t(ThemeColor::TerminalAnsiBlack) + i))
+                        .rgb();
+    }
+    m_screen->setAnsiColors(colors);
+    // The margins around the text.
+    QPalette area = palette();
+    area.setColor(QPalette::Window,
+                  ThemeManager::instance()->color(ThemeColor::TerminalBackground));
+    setPalette(area);
+    setAutoFillBackground(true);
+    viewport()->update();
 }
 
 QSize TerminalWidget::sizeHint() const
@@ -271,11 +311,12 @@ int TerminalWidget::visibleRows() const
 void TerminalWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(viewport());
-    const QPalette &pal = palette();
-    const QColor defaultBg = pal.color(QPalette::Base);
-    const QColor defaultFg = pal.color(QPalette::Text);
-    const QColor selectionBg = pal.color(QPalette::Highlight);
-    const QColor selectionFg = pal.color(QPalette::HighlightedText);
+    const ThemeManager *themes = ThemeManager::instance();
+    const QColor defaultBg = themes->color(ThemeColor::TerminalBackground);
+    const QColor defaultFg = themes->color(ThemeColor::TerminalText);
+    const QColor cursorColor = themes->color(ThemeColor::TerminalCursor);
+    const QColor selectionBg = themes->color(ThemeColor::TerminalSelectionBackground);
+    const QColor selectionFg = themes->color(ThemeColor::TerminalSelectionText);
     painter.fillRect(viewport()->rect(), defaultBg);
 
     const int cols = m_screen->cols();
@@ -311,6 +352,11 @@ void TerminalWidget::paintEvent(QPaintEvent *)
                 continue;
             QColor fg = cell.defaultFg ? defaultFg : QColor(cell.fg);
             QColor bg = cell.defaultBg ? defaultBg : QColor(cell.bg);
+            // The theme's colors are readable on its background. Programs also
+            // put them on each other, like white on blue.
+            // Text in its background's color stays: the program hides it.
+            if (!cell.defaultBg && !cell.reverse && (cell.defaultFg || (cell.ansiFg && fg != bg)))
+                fg = readable(fg, bg);
             if (cell.reverse)
                 std::swap(fg, bg);
             if (isSelected(line, col)) {
@@ -354,16 +400,15 @@ void TerminalWidget::paintEvent(QPaintEvent *)
             const QRectF cursor(col * m_cellWidth, y, std::max(cell.width, 1) * m_cellWidth,
                                 m_cellHeight);
             if (hasFocus()) {
-                // A block in the text color with the character in the
-                // background color.
-                painter.fillRect(cursor, defaultFg);
+                // A block with the character in the background color.
+                painter.fillRect(cursor, cursorColor);
                 if (!cell.text.isEmpty() && !cell.conceal) {
                     painter.setFont(m_fonts[(cell.bold ? 1 : 0) | (cell.italic ? 2 : 0)]);
                     painter.setPen(defaultBg);
                     painter.drawText(QPointF(cursor.x(), y + m_ascent), cell.text);
                 }
             } else {
-                painter.setPen(defaultFg);
+                painter.setPen(cursorColor);
                 painter.setBrush(Qt::NoBrush);
                 painter.drawRect(cursor.adjusted(0.5, 0.5, -0.5, -0.5));
             }
