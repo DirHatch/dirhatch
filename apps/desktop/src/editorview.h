@@ -6,6 +6,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <utility>
 
 class QCheckBox;
 class QLabel;
@@ -25,11 +26,19 @@ class CoreClient;
 // UTF-8; the view never touches the disk. Saving sends the text back, and
 // the core converts it to the file's encoding and replaces the file safely.
 //
-// Keys: F2 saves (Ctrl+S, Cmd+S on macOS, too; in the viewer F2 turns line
-// wrapping on and off), F3 closes the viewer, F4 in the viewer starts
-// editing, F7 or Ctrl+F (Cmd+F) finds, Enter and Shift+Enter in the find
-// field go to the next and previous match (F3/Shift+F3 or Cmd+G/Cmd+Shift+G
-// too, except F3 in the viewer).
+// Keys: the window's Editor menu has the commands and their keys (see
+// MainWindow). The view itself handles F2 (save; line wrap in the viewer),
+// F3 (close the viewer), F4 (edit), F7, Esc, and F10 too, for when it is
+// used outside a window. Enter and Shift+Enter in the find field go to the
+// next and previous match; Enter in the replace field replaces.
+//
+// On macOS the text keys are the Mac ones (Scintilla's own table is the
+// Windows one): Option+arrows move by word, Cmd+arrows to the line or file
+// start and end, Option+Backspace and Cmd+Backspace delete a word and to the
+// line start, Control+A, E, and K work as in Mac text fields, and
+// Option+Shift+Cmd+arrows select a column. Everywhere, Ctrl+Shift+Z
+// (Cmd+Shift+Z) redoes, and Ctrl+D, Ctrl+L, Ctrl+/, and Ctrl+[ ] are free
+// for the menu's commands instead of Scintilla's defaults.
 class EditorView : public QWidget
 {
     Q_OBJECT
@@ -83,9 +92,45 @@ public:
     void save();
     // Closes the view, after asking to save unsaved changes.
     void requestClose();
-    void showFind();
+    // Esc: closes the find bar if it is open, else the view.
+    void closeFindOrView();
+    // With replace (editor only), the replace field shows too.
+    void showFind(bool replace = false);
     // Selects the next (or previous) match of the find field. Wraps around.
     bool findNext(bool forward = true);
+    // Replaces the selected match with the replace field's text, then
+    // selects the next match.
+    void replaceNext();
+    // Returns how many matches were replaced.
+    int replaceAll();
+    QLineEdit *replaceField() const { return m_replaceEdit; }
+
+    // Asks for a name or a path (on the same computer or server) and saves
+    // there; the view then edits the new file.
+    void saveAs();
+    // Reads the file again (asks first if there are changes).
+    void reload();
+    // Asks for a line number and goes there.
+    void goToLine();
+    void toggleWrap();
+    // Opens the encoding menu.
+    void chooseEncoding();
+
+    // Editing commands, for the selection or the line of the cursor.
+    void toggleComment();
+    // Selects the word, then adds the next match as one more selection.
+    void selectNextMatch();
+    void duplicateLines();
+    void deleteLines();
+    void moveLines(bool up);
+    // Selects the whole line; again, the next line too.
+    void selectLines();
+    void indentLines(bool indent);
+    void goToMatchingBracket();
+    // Moves by a page (the viewer's Space and Shift+Space).
+    void movePage(bool down);
+    // Goes to the start or the end of the file.
+    void goToEdge(bool end);
 
 signals:
     // The view is done and can be deleted.
@@ -96,6 +141,8 @@ signals:
     void saved();
     // requestClose() did not close: the user cancelled, or saving failed.
     void closeCancelled();
+    // The viewer started editing.
+    void modeChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -115,11 +162,16 @@ private:
     void onSaveFinished(bool ok, const QString &code, const QString &message, bool overwrite);
     void reopen(const QString &encoding);
     void setupEditor();
+    // The text keys: see the class comment.
+    void setupKeys();
     void applyColors();
     void updateHeader();
     void updateStatus();
     void updateLineNumberWidth();
     void hideFind();
+    void setSearchFlags();
+    // The lines that the selection touches.
+    std::pair<qint64, qint64> selectedLines() const;
 
     CoreClient *m_core;
     ScintillaEditBase *m_editor;
@@ -129,6 +181,8 @@ private:
     QCheckBox *m_matchCase;
     QCheckBox *m_wholeWord;
     QLabel *m_findStatus;
+    QWidget *m_replaceRow;
+    QLineEdit *m_replaceEdit;
     QLabel *m_position;
     QLabel *m_lineEnding;
     QToolButton *m_encodingButton;

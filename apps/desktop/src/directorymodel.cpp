@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QPalette>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include <algorithm>
@@ -21,12 +22,34 @@ namespace dirhatch {
 
 namespace {
 
-bool lessThan(bool aDir, const QString &aName, bool bDir, const QString &bName)
+// The part after the last dot; none for ".profile".
+QStringView extension(const QString &name)
 {
-    if (aDir != bDir)
-        return aDir;
-    const int c = aName.compare(bName, Qt::CaseInsensitive);
-    return c != 0 ? c < 0 : aName < bName;
+    const qsizetype dot = name.lastIndexOf(u'.');
+    return dot > 0 ? QStringView(name).mid(dot + 1) : QStringView();
+}
+
+int compareNames(const QString &a, const QString &b)
+{
+    const int c = a.compare(b, Qt::CaseInsensitive);
+    return c != 0 ? c : a.compare(b);
+}
+
+template <typename T> int compareValues(T a, T b)
+{
+    return a < b ? -1 : (b < a ? 1 : 0);
+}
+
+// Wildcard masks separated by spaces, commas, or semicolons.
+QList<QRegularExpression> wildcards(const QString &masks)
+{
+    static const QRegularExpression separators(QStringLiteral("[\\s,;]+"));
+    QList<QRegularExpression> result;
+    for (const QString &mask : masks.split(separators, Qt::SkipEmptyParts))
+        result.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(
+                                             mask, QRegularExpression::NonPathWildcardConversion),
+                                         QRegularExpression::CaseInsensitiveOption));
+    return result;
 }
 
 QString errorText(const ipc::Error &error)
@@ -222,6 +245,8 @@ void DirectoryModel::onEvent(const ipc::Event &event)
     std::vector<Entry> page;
     page.reserve(size_t(entries.size()));
     for (const ipc::DirEntry &e : entries) {
+        if (!m_showHidden && e.name().startsWith(u'.'))
+            continue;
         const bool isSymlink = e.type() == ipc::DirEntry::Type::TYPE_SYMLINK;
         const bool isDirectory =
             e.type() == ipc::DirEntry::Type::TYPE_DIRECTORY ||
@@ -236,9 +261,7 @@ void DirectoryModel::addPage(std::vector<Entry> page)
 {
     if (page.empty())
         return;
-    const auto less = [](const Entry &a, const Entry &b) {
-        return lessThan(a.isDirectory, a.name, b.isDirectory, b.name);
-    };
+    const auto less = [this](const Entry &a, const Entry &b) { return lessThan(a, b); };
     std::sort(page.begin(), page.end(), less);
 
     // Append the page at the end, then merge it into sorted order. Row count
@@ -249,12 +272,42 @@ void DirectoryModel::addPage(std::vector<Entry> page)
     std::move(page.begin(), page.end(), std::back_inserter(m_entries));
     endInsertRows();
 
-    emit layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
-    // order[newPos] = oldPos
     std::vector<int> order(m_entries.size());
     std::iota(order.begin(), order.end(), 0);
     std::inplace_merge(order.begin(), order.begin() + oldCount, order.end(),
-                       [this, &less](int a, int b) { return less(m_entries[a], m_entries[b]); });
+                       [this](int a, int b) { return lessThan(m_entries[a], m_entries[b]); });
+    reorder(order);
+}
+
+bool DirectoryModel::lessThan(const Entry &a, const Entry &b) const
+{
+    if (a.isDirectory != b.isDirectory)
+        return a.isDirectory;
+    int c = 0;
+    switch (m_sortKey) {
+    case SortKey::Name:
+        break;
+    case SortKey::Extension:
+        if (!a.isDirectory)
+            c = extension(a.name).compare(extension(b.name), Qt::CaseInsensitive);
+        break;
+    case SortKey::Modified:
+        c = compareValues(a.modifiedMs, b.modifiedMs);
+        break;
+    case SortKey::Size:
+        if (!a.isDirectory)
+            c = compareValues(a.size, b.size);
+        break;
+    }
+    if (c == 0)
+        c = compareNames(a.name, b.name);
+    return m_sortDescending ? c > 0 : c < 0;
+}
+
+void DirectoryModel::reorder(const std::vector<int> &order)
+{
+    emit layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
+    const int first = firstEntryRow();
     std::vector<int> newPos(order.size());
     std::vector<Entry> sorted;
     sorted.reserve(m_entries.size());
@@ -275,6 +328,19 @@ void DirectoryModel::addPage(std::vector<Entry> page)
     }
     changePersistentIndexList(from, to);
     emit layoutChanged({}, QAbstractItemModel::VerticalSortHint);
+}
+
+void DirectoryModel::setSort(SortKey key, bool descending)
+{
+    if (key == m_sortKey && descending == m_sortDescending)
+        return;
+    m_sortKey = key;
+    m_sortDescending = descending;
+    std::vector<int> order(m_entries.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(),
+                     [this](int a, int b) { return lessThan(m_entries[a], m_entries[b]); });
+    reorder(order);
 }
 
 void DirectoryModel::onFinished(const ipc::Response &response)
@@ -365,14 +431,62 @@ quint64 DirectoryModel::markedSize() const
 
 void DirectoryModel::clearMarks()
 {
-    if (m_markedCount == 0)
-        return;
-    for (Entry &e : m_entries)
-        e.marked = false;
-    m_markedCount = 0;
-    if (rowCount() > 0)
-        emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
+    setMarks([](const Entry &) { return false; });
+}
+
+void DirectoryModel::markAll()
+{
+    setMarks([](const Entry &) { return true; });
+}
+
+void DirectoryModel::markNames(const QSet<QString> &names)
+{
+    setMarks([&names](const Entry &e) -> std::optional<bool> {
+        if (names.contains(e.name))
+            return true;
+        return std::nullopt;
+    });
+}
+
+int DirectoryModel::markMatching(const QString &masks, bool mark, bool folders)
+{
+    const QList<QRegularExpression> patterns = wildcards(masks);
+    return setMarks([&](const Entry &e) -> std::optional<bool> {
+        if (e.isDirectory && !folders)
+            return std::nullopt;
+        for (const QRegularExpression &pattern : patterns) {
+            if (pattern.match(e.name).hasMatch())
+                return mark;
+        }
+        return std::nullopt;
+    });
+}
+
+void DirectoryModel::invertMarks(bool folders)
+{
+    setMarks([folders](const Entry &e) -> std::optional<bool> {
+        if (e.isDirectory && !folders)
+            return std::nullopt;
+        return !e.marked;
+    });
+}
+
+int DirectoryModel::setMarks(const std::function<std::optional<bool>(const Entry &)> &mark)
+{
+    int changed = 0;
+    for (Entry &e : m_entries) {
+        const std::optional<bool> marked = mark(e);
+        if (!marked || *marked == e.marked)
+            continue;
+        e.marked = *marked;
+        m_markedCount += e.marked ? 1 : -1;
+        ++changed;
+    }
+    if (changed == 0)
+        return 0;
+    emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
     emit marksChanged();
+    return changed;
 }
 
 QVariant DirectoryModel::data(const QModelIndex &index, int role) const
@@ -429,6 +543,10 @@ QVariant DirectoryModel::data(const QModelIndex &index, int role) const
         return {};
     case MarkedRole:
         return e.marked;
+    case SizeRole:
+        return e.isDirectory ? quint64(0) : e.size;
+    case ModifiedRole:
+        return e.modifiedMs;
     case Qt::TextAlignmentRole:
         if (index.column() != NameColumn)
             return QVariant::fromValue(Qt::AlignRight | Qt::AlignVCenter);

@@ -61,6 +61,19 @@ TerminalWidget::TerminalWidget(QWidget *parent)
 
     connect(m_screen, &TerminalScreen::changed, this, &TerminalWidget::onScreenChanged);
     connect(m_screen, &TerminalScreen::bell, this, [] { QApplication::beep(); });
+    connect(m_screen, &TerminalScreen::promptStarted, this, [this] {
+        const qint64 line = m_screen->cursorLine();
+        if (m_promptLines.empty() || m_promptLines.back() < line) {
+            m_promptLines.push_back(line);
+        } else {
+            // The screen was cleared, or lines erased: older marks are stale.
+            while (!m_promptLines.empty() && m_promptLines.back() >= line)
+                m_promptLines.pop_back();
+            m_promptLines.push_back(line);
+        }
+        if (m_promptLines.size() > size_t(TerminalScreen::MaxScrollback))
+            m_promptLines.erase(m_promptLines.begin());
+    });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         m_follow = value >= verticalScrollBar()->maximum();
         m_viewTop = m_screen->firstLine() + value;
@@ -112,6 +125,64 @@ void TerminalWidget::paste(QClipboard::Mode mode)
     m_screen->paste(text);
 }
 
+void TerminalWidget::selectAll()
+{
+    const qint64 last = m_screen->screenTopLine() + m_screen->rows();
+    setSelection(Position{m_screen->firstLine(), 0}, Position{last, 0});
+    if (QGuiApplication::clipboard()->supportsSelection())
+        QGuiApplication::clipboard()->setText(selectedText(), QClipboard::Selection);
+}
+
+void TerminalWidget::clear()
+{
+    clearSelection();
+    m_promptLines.clear();
+    m_screen->clear();
+    m_follow = true;
+    updateScrollBar();
+    viewport()->update();
+}
+
+void TerminalWidget::scrollToTop()
+{
+    QScrollBar *bar = verticalScrollBar();
+    bar->setValue(bar->minimum());
+}
+
+void TerminalWidget::scrollToLine(qint64 line)
+{
+    QScrollBar *bar = verticalScrollBar();
+    bar->setValue(int(std::clamp<qint64>(line - m_screen->firstLine(), 0, bar->maximum())));
+}
+
+bool TerminalWidget::jumpToPrompt(bool previous)
+{
+    if (m_screen->altScreen())
+        return false;
+    const qint64 top = topLine();
+    if (previous) {
+        for (auto it = m_promptLines.rbegin(); it != m_promptLines.rend(); ++it) {
+            if (*it < top && *it >= m_screen->firstLine()) {
+                scrollToLine(*it);
+                return true;
+            }
+        }
+        return false;
+    }
+    for (const qint64 line : m_promptLines) {
+        if (line > top) {
+            // A prompt on the screen: the view ends at the bottom.
+            if (line >= m_screen->screenTopLine())
+                break;
+            scrollToLine(line);
+            return true;
+        }
+    }
+    const bool scrolled = !m_follow;
+    scrollToBottom();
+    return scrolled;
+}
+
 void TerminalWidget::showNotice(const QString &text)
 {
     // Dim text on its own line.
@@ -122,14 +193,8 @@ bool TerminalWidget::event(QEvent *event)
 {
     if (event->type() == QEvent::ShortcutOverride) {
         auto *key = static_cast<QKeyEvent *>(event);
-        // Ctrl+` and Ctrl+O belong to the window.
-        if (isToggleShortcut(key) || isControlKey(key, Qt::Key_O))
+        if (isWindowShortcut(key))
             return QAbstractScrollArea::event(event);
-#ifdef Q_OS_MACOS
-        // Cmd shortcuts belong to the app, except copy and paste.
-        if ((key->modifiers() & Command) && !isCopyShortcut(key) && !isPasteShortcut(key))
-            return QAbstractScrollArea::event(event);
-#endif
         // Everything else goes to the shell, even keys the app uses elsewhere.
         event->accept();
         return true;
@@ -306,6 +371,36 @@ void TerminalWidget::paintEvent(QPaintEvent *)
     }
 }
 
+bool TerminalWidget::isWindowShortcut(const QKeyEvent *event) const
+{
+    // Ctrl+` and Ctrl+O belong to the window.
+    if (isToggleShortcut(event) || isControlKey(event, Qt::Key_O))
+        return true;
+    // Copy and paste are handled here.
+    if (isCopyShortcut(event) || isPasteShortcut(event))
+        return false;
+#ifdef Q_OS_MACOS
+    return event->modifiers() & Command;
+#else
+    const auto mods = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier |
+                                            Qt::AltModifier | Qt::MetaModifier);
+    const int key = event->key();
+    // Scrolling and jumping between commands mean nothing to full-screen
+    // programs (vim, nano): they get these keys.
+    const bool scrollback = !m_screen->altScreen();
+    if (mods == Qt::ControlModifier)
+        return key == Qt::Key_Tab || (scrollback && (key == Qt::Key_Up || key == Qt::Key_Down)) ||
+               (key >= Qt::Key_1 && key <= Qt::Key_9);
+    if (mods == (Qt::ControlModifier | Qt::ShiftModifier))
+        return (key >= Qt::Key_A && key <= Qt::Key_Z) || key == Qt::Key_Tab ||
+               key == Qt::Key_Backtab ||
+               (scrollback && (key == Qt::Key_Home || key == Qt::Key_End)) ||
+               key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_BracketLeft ||
+               key == Qt::Key_BracketRight || key == Qt::Key_BraceLeft || key == Qt::Key_BraceRight;
+    return false;
+#endif
+}
+
 bool TerminalWidget::isToggleShortcut(const QKeyEvent *event) const
 {
     return event->key() == Qt::Key_QuoteLeft && (event->modifiers() & PhysicalControl);
@@ -362,6 +457,13 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
         copy();
         return;
     }
+#ifdef Q_OS_WIN
+    if (hasSelection() && isControlKey(event, Qt::Key_C)) {
+        copy();
+        clearSelection();
+        return;
+    }
+#endif
     if (isPasteShortcut(event)) {
         paste();
         return;

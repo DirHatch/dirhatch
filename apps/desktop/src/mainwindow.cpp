@@ -114,6 +114,8 @@ void MainWindow::setUp()
     createMenus();
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
+    // The menus' commands depend on where the keyboard is.
+    connect(qApp, &QApplication::focusChanged, this, &MainWindow::updateActions);
     connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::onCurrentChanged);
     // A dialog that opens, or another app, ends dragging a tab out: the
     // mouse release would not reach the tab bar.
@@ -147,90 +149,6 @@ int MainWindow::workspaceCount() const
     return m_tabs->count();
 }
 
-void MainWindow::createMenus()
-{
-    QMenu *file = menuBar()->addMenu(tr("&File"));
-    QAction *newWindowAction = file->addAction(tr("&New Window"));
-    newWindowAction->setShortcut(Qt::CTRL | Qt::Key_N);
-    connect(newWindowAction, &QAction::triggered, this, &MainWindow::newWindow);
-    QAction *newTabAction = file->addAction(tr("New &Tab"));
-    newTabAction->setShortcut(Qt::CTRL | Qt::Key_T);
-    connect(newTabAction, &QAction::triggered, this, &MainWindow::newTab);
-    QAction *copyWindow = file->addAction(tr("New Window with Current Tabs"));
-    copyWindow->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_N);
-    connect(copyWindow, &QAction::triggered, this, &MainWindow::newWindowWithCurrentTabs);
-    QAction *copyTab = file->addAction(tr("New Tab with Current Panels"));
-    copyTab->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_T);
-    connect(copyTab, &QAction::triggered, this, &MainWindow::newTabWithCurrentPanels);
-    file->addSeparator();
-
-    QAction *connectAction = file->addAction(tr("&Connect to Server…"));
-    connectAction->setShortcut(Qt::CTRL | Qt::Key_K);
-    connect(connectAction, &QAction::triggered, this,
-            [this] { currentWorkspace()->showConnectDialog(); });
-    QAction *editPath = file->addAction(tr("&Edit Path"));
-    editPath->setShortcut(Qt::CTRL | Qt::Key_L);
-    connect(editPath, &QAction::triggered, this,
-            [this] { currentWorkspace()->activePanel()->editPath(); });
-    QAction *local = file->addAction(tr("Go to &Local Disk"));
-    local->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_K);
-    connect(local, &QAction::triggered, this, [this] {
-        FilePanel *panel = currentWorkspace()->activePanel();
-        panel->goToLocalDisk();
-        panel->view()->setFocus();
-    });
-    m_panelActions = {connectAction, editPath, local};
-    file->addSeparator();
-
-    QAction *forget = file->addAction(tr("Forget SSH Agent Forwarding Answers"));
-    forget->setToolTip(tr("DirHatch asks again whether to forward your SSH agent to servers "
-                          "that ~/.ssh/config says nothing about."));
-    connect(forget, &QAction::triggered, this, [this] {
-        ConnectionManager::forgetForwardAgentAnswers();
-        currentWorkspace()->statusBar()->showMessage(
-            tr("DirHatch will ask again about forwarding the SSH agent (from the next "
-               "connection)."),
-            8000);
-    });
-    QAction *ask = file->addAction(tr("Ask Before Closing Tabs and Windows"));
-    ask->setCheckable(true);
-    // Another window may have changed the setting.
-    connect(file, &QMenu::aboutToShow, ask, [ask] { ask->setChecked(asksBeforeClosing()); });
-    connect(ask, &QAction::triggered, this, &MainWindow::setAsksBeforeClosing);
-    file->addSeparator();
-
-    QAction *closeTabAction = file->addAction(tr("Close T&ab"));
-    closeTabAction->setShortcut(Qt::CTRL | Qt::Key_W);
-    connect(closeTabAction, &QAction::triggered, this,
-            [this] { closeTab(m_tabs->currentIndex()); });
-    QAction *closeWindowAction = file->addAction(tr("Close &Window"));
-    closeWindowAction->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_W);
-    connect(closeWindowAction, &QAction::triggered, this, &MainWindow::closeWindow);
-
-    QMenu *window = menuBar()->addMenu(tr("&Window"));
-    // Cmd+Shift+[ and ] on macOS, as in other apps. One sequence for each
-    // key: if two sequences of an action matched the same keys, Qt would
-    // find them ambiguous and do nothing.
-    QAction *previous = window->addAction(tr("Show &Previous Tab"));
-    QAction *next = window->addAction(tr("Show Ne&xt Tab"));
-    QList<QKeySequence> previousKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketLeft)};
-    QList<QKeySequence> nextKeys{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketRight)};
-#ifndef Q_OS_MACOS
-    // Not Ctrl+Shift+Backtab: on Windows, Shift+Tab does not give that.
-    previousKeys.append(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
-    nextKeys.append(QKeySequence(Qt::CTRL | Qt::Key_Tab));
-#endif
-    previous->setShortcuts(previousKeys);
-    next->setShortcuts(nextKeys);
-    connect(previous, &QAction::triggered, this, &MainWindow::showPreviousTab);
-    connect(next, &QAction::triggered, this, &MainWindow::showNextTab);
-    window->addSeparator();
-    QAction *moveToNewWindow = window->addAction(tr("&Move Tab to New Window"));
-    connect(moveToNewWindow, &QAction::triggered, this,
-            [this] { moveTabToNewWindow(currentWorkspace()); });
-    m_tabActions = {previous, next, moveToNewWindow};
-}
-
 Workspace *MainWindow::addWorkspace(const Workspace::Locations &start, int index)
 {
     auto *workspace = new Workspace(m_core, start);
@@ -241,10 +159,12 @@ Workspace *MainWindow::addWorkspace(const Workspace::Locations &start, int index
 void MainWindow::insertWorkspace(Workspace *workspace, int index)
 {
     connect(workspace, &Workspace::titleChanged, this, [this, workspace] { updateTab(workspace); });
-    connect(workspace, &Workspace::editorChanged, this, [this, workspace] {
-        if (workspace == currentWorkspace())
-            updateActions();
-    });
+    for (const auto signal : {&Workspace::editorChanged, &Workspace::modeChanged}) {
+        connect(workspace, signal, this, [this, workspace] {
+            if (workspace == currentWorkspace())
+                updateActions();
+        });
+    }
     connect(workspace, &Workspace::readyToClose, this, [this, workspace] {
         if (m_closing)
             close();
@@ -613,16 +533,6 @@ void MainWindow::onCurrentChanged()
     updateActions();
     if (Workspace *workspace = currentWorkspace())
         workspace->restoreFocus();
-}
-
-void MainWindow::updateActions()
-{
-    const Workspace *workspace = currentWorkspace();
-    const bool editing = workspace && workspace->editorView();
-    for (QAction *action : std::as_const(m_panelActions))
-        action->setEnabled(!editing);
-    for (QAction *action : std::as_const(m_tabActions))
-        action->setEnabled(m_tabs->count() > 1);
 }
 
 } // namespace dirhatch

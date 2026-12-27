@@ -87,6 +87,9 @@ public:
     // in scrollback are not touched. Called while output is being processed,
     // it takes effect when the current write() ends.
     void eraseLines(qint64 from, qint64 to);
+    // Drops the scrollback and the screen lines above the cursor's line, as
+    // Cmd+K in Terminal.app does. Does nothing on the alternate screen.
+    void clear();
 
 signals:
     // Bytes to send to the shell.

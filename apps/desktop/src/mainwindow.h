@@ -4,6 +4,7 @@
 
 #include "workspace.h"
 
+#include <QKeySequence>
 #include <QList>
 #include <QMainWindow>
 #include <QPointer>
@@ -25,21 +26,33 @@ class CoreClient;
 // above the panels and shows from two tabs on; when the tabs do not fit,
 // buttons at its left and right ends scroll it.
 //
+// Every command is in a menu, with its keys: File, Edit, Mark, View, Go,
+// Terminal, Editor, and Window (menus.cpp). The keys follow
+// internal/planning/keyboard-shortcuts.md: F-keys from Midnight Commander and
+// Total Commander, Ctrl keys (Cmd on macOS) from Finder, Explorer, and text
+// editors. A command works only where it belongs: panel commands while the
+// keyboard is in the panels, terminal commands in the terminal, editor
+// commands while the viewer or editor is open. So one key can do one thing
+// in the panels and another in the editor (F4 edits a file; in the editor
+// it replaces). Cmd+W (Ctrl+W) closes the editor while one is open, else
+// the tab.
+//
 // File menu: New Window (Ctrl+N, Cmd+N on macOS) and New Tab (Ctrl+T) open
-// the home folder in both panels. New Window with Current Tabs
-// (Ctrl+Shift+N) opens this window's tabs again in a new window, and New
-// Tab with Current Panels (Ctrl+Shift+T) this tab's folders in a new tab,
-// on servers too. Close Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask
-// first, unless the user chose "Don't ask again"; the menu item Ask Before
-// Closing Tabs and Windows turns the question on again. Closing the last
-// tab closes the window.
+// the home folder in both panels. New Window with Current Tabs opens this
+// window's tabs again in a new window, and New Tab with Current Panels
+// (Ctrl+Shift+T) this tab's folders in a new tab, on servers too. Close
+// Tab (Ctrl+W) and Close Window (Ctrl+Shift+W) ask first, unless the user
+// chose "Don't ask again"; the menu item Ask Before Closing Tabs and
+// Windows turns the question on again. Closing the last tab closes the
+// window.
 //
 // Window menu: Show Previous Tab and Show Next Tab (Cmd+Shift+[ and
 // Cmd+Shift+] on macOS; Ctrl+Shift+[ and ], or Ctrl+Shift+Tab and Ctrl+Tab
-// elsewhere), and Move Tab to New Window. A tab moves to another window
-// with everything in it (shells, connections, copies, the editor): with
-// that command, or by dragging it out of the tab bar onto another window,
-// or outside all windows for a new one (Esc cancels).
+// elsewhere), Show Tab 1…9 (Cmd+1…9, Ctrl+1…9), and Move Tab to New
+// Window. A tab moves to another window with everything in it (shells,
+// connections, copies, the editor): with that command, or by dragging it
+// out of the tab bar onto another window, or outside all windows for a new
+// one (Esc cancels).
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -118,10 +131,31 @@ private:
 
     CoreClient *m_core;
     QTabWidget *m_tabs;
-    // They act on the active panel: off while the viewer or editor covers it.
+    // Where the menus' commands work; updateActions() turns them on and off.
+    // The panels have the keyboard (the viewer and editor are closed).
     QList<QAction *> m_panelActions;
+    // The terminal has the keyboard.
+    QList<QAction *> m_terminalActions;
+    // The viewer or editor is open; only the viewer; only the editor.
+    QList<QAction *> m_editorActions;
+    QList<QAction *> m_viewerActions;
+    QList<QAction *> m_editingActions;
+    // The viewer and editor are closed.
+    QList<QAction *> m_noEditorActions;
     // Off with one tab.
     QList<QAction *> m_tabActions;
+    // Show Tab 1…9.
+    QList<QAction *> m_goToTabActions;
+    QAction *m_closeTab = nullptr;
+    QAction *m_terminalFull = nullptr;
+    // Editor commands with other keys in the viewer.
+    struct ContextKeys
+    {
+        QAction *action;
+        QList<QKeySequence> viewer;
+        QList<QKeySequence> editing;
+    };
+    QList<ContextKeys> m_contextKeys;
     // The window closes once the editors with unsaved changes have closed.
     bool m_closing = false;
 

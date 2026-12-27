@@ -375,6 +375,16 @@ void TerminalScreen::eraseLines(qint64 from, qint64 to)
     d->damaged = true;
 }
 
+void TerminalScreen::clear()
+{
+    if (d->altScreen || d->writing)
+        return;
+    d->scrollback.clear();
+    d->damaged = true;
+    eraseLines(screenTopLine(), cursorLine());
+    d->flushChanged();
+}
+
 void TerminalScreen::resize(int rows, int cols)
 {
     rows = std::max(rows, 1);

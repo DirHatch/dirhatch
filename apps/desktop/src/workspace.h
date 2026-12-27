@@ -36,10 +36,11 @@ class TerminalWidget;
 
 // One tab of a window (see MainWindow): two file panels, their terminals,
 // the command line, and a status bar. Workspaces are independent: each has
-// its own SSH connections, shells, copies, and root mode.
+// its own SSH connections, shells, copies, and root mode. The window's menus
+// run the commands below on the current tab; their keys are in MainWindow.
 //
-// A workspace has two modes; Ctrl+O switches between them (Control+O on
-// macOS).
+// A workspace has two modes; toggleMode() (Ctrl+O, Control+O on macOS)
+// switches between them.
 //
 // Panels mode: the terminal is hidden and a command line sits under the
 // panels. Arrows, Tab, and Enter on an empty line work in the panels (Home
@@ -47,26 +48,18 @@ class TerminalWidget;
 // typed text goes to the command line, and Enter runs it in the hidden shell of
 // the active panel's location. If the command still runs after a second
 // (an editor, a password prompt), the terminal opens until it is done.
-// Ctrl+Enter adds the name under the cursor to the line.
+// While the line has text, the keys that edit it (letters, + and -, Delete,
+// Ctrl+A, Ctrl+U, ...) go to the line, not to the menus' commands. On an
+// empty line, +, -, and * mark files by a mask, unmark them, and invert the
+// marks, as in Midnight Commander.
 //
 // Terminal mode: the terminal is shown under the panels or, with the button
-// in its corner, in the whole window. Ctrl+` moves between the panels and
-// the terminal.
+// in its corner or setTerminalFull(), in the whole window.
+// toggleTerminalFocus() (Ctrl+`) moves between the panels and the terminal.
 //
-// F5 copies and F6 moves the marked entries (or the one under the cursor)
-// from the active panel to the other one, after asking for the destination.
-// Shift+F5 copies and Shift+F6 renames the entry under the cursor in the
-// same folder, after asking for the new name.
-// Alt+O (Option+O on macOS) opens the folder under the cursor in the other
-// panel; Alt+I opens the active panel's folder there. The keyboard stays
-// in the active panel.
-// F3 views and F4 edits the file under the cursor in the built-in viewer
-// and editor, which cover the panels until closed (ADR-0015). Shift+F4 asks
-// for a name and edits that file; a new file is created when it is saved.
-// F7 creates a folder. F8 deletes after asking: local entries go to the
-// Trash, Shift+F8 deletes them for good; servers have no trash.
-// Each copy has a progress window; its Background button hides it, and a
-// button in the status bar shows it again.
+// The viewer and editor (ADR-0015) cover the panels until closed. Each copy
+// has a progress window; its Background button hides it, and a button in
+// the status bar shows it again.
 //
 // A plain `ssh host` in the local shell opens the server in the active
 // panel, and the terminal shows DirHatch's shell there. `exit` in a
@@ -119,6 +112,10 @@ public:
 
     Mode mode() const { return m_mode; }
     void setMode(Mode mode);
+    void toggleMode();
+    // Moves the keyboard between the terminal and the active panel; in
+    // panels mode, shows the terminal first.
+    void toggleTerminalFocus();
     // Terminal mode: true if the terminal fills the window.
     bool isTerminalFull() const { return m_terminalFull || m_autoShown; }
     void setTerminalFull(bool full);
@@ -156,6 +153,63 @@ public:
 
     // Asks for a server and opens it in the active panel.
     void showConnectDialog();
+
+    // Commands on the active panel's selection: the marked entries, or else
+    // the entry under the cursor. They ask first where needed.
+    // F5 (move false) or F6 (move true): to the other panel.
+    void startCopy(bool move);
+    // Shift+F5 (move false) or Shift+F6 (move true): a new name in the same
+    // folder.
+    void startCopyInPlace(bool move);
+    void startMakeDir();
+    // Shift+F4: asks for a name and edits that file.
+    void startNewFile();
+    // F8: local entries go to the Trash; permanent (Shift+F8) deletes them
+    // for good. Servers have no trash.
+    void startDelete(bool permanent);
+    // Puts the entries on the clipboard. cut: pasting moves them.
+    void copyFilesToClipboard(bool cut);
+    // Pastes files from the clipboard into the active panel's folder (move:
+    // moves them, as after cut). Without files on the clipboard, or while
+    // the command line has text, the text goes to the command line (panels
+    // mode only).
+    void paste(bool move);
+    // Copies the full paths as text: user@host:/path for servers.
+    void copyFullPath();
+    // Types the name under the cursor (or with fullPath its full path),
+    // quoted for the shell, into the command line, or in terminal mode into
+    // the terminal.
+    void insertCurrentName(bool fullPath);
+    // Opens the entry under the cursor with the system's app. A file on a
+    // server is copied to a temporary folder first.
+    void openWithSystemApp();
+    // Shows the entry under the cursor in Finder, Explorer, or the desktop's
+    // file manager. Local entries only.
+    void revealInFileManager();
+
+    // Marking in the active panel. Mark by mask asks for the mask, and
+    // whether folders are marked too (marksFolders()); invert follows that
+    // choice.
+    void startMarkByMask(bool mark);
+    void invertMarks();
+    // A setting for all panels, off by default: only files are marked, as in
+    // Midnight Commander.
+    static bool marksFolders();
+    static void setMarksFolders(bool folders);
+    void markAll(bool mark);
+    // Marks the files that are missing in the other panel or newer there
+    // than in it, in both panels (folders only by name).
+    void compareFolders();
+    // Each panel opens the other one's folder; the keyboard goes with the
+    // active panel's folder.
+    void swapPanels();
+    void setShowHidden(bool show);
+    // A setting for all panels, on by default.
+    static bool showsHiddenFiles();
+    static void setShowsHiddenFiles(bool show);
+    // The viewer shows the next (step 1) or previous (-1) file of the
+    // active panel's folder.
+    void viewSiblingFile(int step);
     // Gives the keyboard focus to the widget that had it last here, or else
     // to the editor, the terminal, or the active panel.
     void restoreFocus();
@@ -170,8 +224,10 @@ signals:
     void trashFinished();
     // title() or description() changed.
     void titleChanged();
-    // The viewer or editor opened or closed.
+    // The viewer or editor opened, closed, or the viewer started editing.
     void editorChanged();
+    // The mode changed, or the terminal filled the window or stopped.
+    void modeChanged();
     // After prepareClose(): the editor has closed.
     void readyToClose();
     // After prepareClose(): the user kept the editor open.
@@ -182,28 +238,24 @@ protected:
 
 private:
     void applyLayout();
-    void toggleMode();
     bool handleCommandLineKey(QKeyEvent *event);
     void runCommandLine();
     void updatePrompt();
     void openServer(const QString &destination);
-    void startCopy(bool move);
-    void startCopyInPlace(bool move);
     // Splits a location typed in a dialog like FilePanel::parseLocation, but
     // a panel's location as shown (user@host:port) gives that panel's
     // destination, so its connection is shared.
     bool parseTypedLocation(const QString &text, QString *destination, QString *path) const;
-    void startMakeDir();
-    void startNewFile();
     // Opens name in the active panel's folder in the editor (or the viewer).
     void openFile(const QString &name, bool edit, bool create);
-    void startDelete(bool permanent);
+    // The full path of name in panel's folder ("" for the folder itself), as
+    // the shell there sees it; with location, user@host:/path for servers.
+    QString fullPath(const FilePanel *panel, const QString &name, bool location) const;
     void moveToTrash(FilePanel *panel, const QStringList &names);
     CopyJob *startJob(const CopyJob::Spec &spec);
     void onCopyFinished(CopyJob *job);
     void onShellExited(TerminalSession *session);
     void updateCoreStatus();
-    void toggleTerminalFocus();
     void followTerminal(TerminalSession *session, const QString &path);
     TerminalSession *sessionFor(const QString &destination);
     void showTerminalFor(FilePanel *panel);
