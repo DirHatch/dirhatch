@@ -42,8 +42,9 @@ type Connection struct {
 	copyAgentChannels map[ssh.Channel]struct{}
 	// hostKey is the server's key, as checked when connecting.
 	hostKey ssh.PublicKey
-	// trusted: see Trusted.
-	trusted []uint32
+	// trusted, trustedGroups: see Trusted and TrustedGroups.
+	trusted       []uint32
+	trustedGroups []uint32
 }
 
 // SFTP returns the SFTP client.

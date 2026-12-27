@@ -258,6 +258,40 @@ func TestCheckLend(t *testing.T) {
 	}
 }
 
+func TestPrivateGroup(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/bash\n# comment\n\n" +
+		"tester:x:1000:1000:Tester:/home/tester:/bin/bash\n" +
+		"other:x:1001:1001::/home/other:/bin/sh\n" +
+		"team:x:1002:100::/home/team:/bin/sh\n"
+	const group = "root:x:0:\nusers:x:100:tester,other\ntester:x:1000:\nother:x:1001:\n"
+	if gid, ok := privateGroup(passwd, group, 1000); !ok || gid != 1000 {
+		t.Fatalf("private group: %d, %v", gid, ok)
+	}
+	if gid, ok := privateGroup(passwd, "tester:x:1000:tester\n", 1000); !ok || gid != 1000 {
+		t.Fatalf("group that lists only the user: %d, %v", gid, ok)
+	}
+	for name, tc := range map[string]struct {
+		passwd, group string
+		uid           uint32
+	}{
+		"user not in passwd":       {passwd, group, 1005},
+		"primary group is shared":  {passwd, group, 1002},
+		"primary group is root":    {passwd, group, 0},
+		"group lists another user": {passwd, "tester:x:1000:other\n", 1000},
+		"group has another name":   {passwd, "staff:x:1000:\n", 1000},
+		"group not in group":       {passwd, "root:x:0:\n", 1000},
+		"group twice":              {passwd, group + "tester2:x:1000:\n", 1000},
+		"another user with gid":    {passwd + "guest:x:1003:1000::/:/bin/sh\n", group, 1000},
+		"uid twice":                {passwd + "alias:x:1000:1000::/:/bin/sh\n", group, 1000},
+		"NIS entries":              {passwd, group + "+::::\n", 1000},
+		"broken line":              {passwd + "broken\n", group, 1000},
+	} {
+		if gid, ok := privateGroup(tc.passwd, tc.group, tc.uid); ok {
+			t.Errorf("%s: got private group %d", name, gid)
+		}
+	}
+}
+
 // TestRootLend runs lend.sh as root, where sudo works without a password
 // (CI): the whole way from the root shell's hooks to a root panel. To run it
 // by hand, start lend.sh with sudo yourself and pass what it printed:

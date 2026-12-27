@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,6 +71,9 @@ func TestJobsThroughTree(t *testing.T) {
 // before entries are removed from it or created in it: they could swap a
 // folder in it for a link.
 func TestGuardAsksAboutFoldersOthersCanChange(t *testing.T) {
+	// Copied folders get the source mode minus the umask; with umask 002
+	// the copy of "open" would be group-writable and asked about too.
+	defer syscall.Umask(syscall.Umask(0o022))
 	me := uint32(os.Getuid())
 	for _, action := range []Action{Skip, Continue} {
 		src, dst := dirs(t)

@@ -97,7 +97,9 @@ func guard(fsys vfs.FS, conn *remote.Connection) *vfs.Guard {
 	if conn == nil || !conn.IsLend() {
 		return nil
 	}
-	return vfs.NewGuard(fsys, conn.Trusted()...)
+	g := vfs.NewGuard(fsys, conn.Trusted()...)
+	g.TrustGroups(conn.TrustedGroups()...)
+	return g
 }
 
 func (s *Server) deleteFiles(ctx context.Context, id uint64, req *ipcpb.DeleteRequest,
