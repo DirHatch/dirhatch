@@ -110,6 +110,18 @@ class TestRemote : public QObject
 {
     Q_OBJECT
 
+    // Reads the folder again, now. The panel does that itself after a copy,
+    // and refresh() does nothing while it still reads.
+    static void refresh(FilePanel *panel)
+    {
+        const auto loaded = [panel] {
+            return panel->model()->state() == DirectoryModel::State::Loaded;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(loaded(), 15s);
+        panel->refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(loaded(), 15s);
+    }
+
 private slots:
     void initTestCase()
     {
@@ -525,7 +537,7 @@ private slots:
 
         // A copy on one server: the server copies the data itself.
         writeFile(server + QStringLiteral("/same.txt"), QByteArray(300000, 's'));
-        right->refresh();
+        refresh(right);
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
         press(right->view(), Qt::Key_End);
         CopyJob *same =
@@ -539,7 +551,7 @@ private slots:
         QCOMPARE(readFile(server + QStringLiteral("/same (2).txt")), QByteArray(300000, 's'));
         QVERIFY(QFile::remove(server + QStringLiteral("/same.txt")) &&
                 QFile::remove(server + QStringLiteral("/same (2).txt")));
-        right->refresh();
+        refresh(right);
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
 
         // "Copy directly" is offered only for another server.
@@ -560,7 +572,7 @@ private slots:
             });
         };
         writeFile(server + QStringLiteral("/direct.txt"), "d");
-        right->refresh();
+        refresh(right);
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 2, 15s);
         press(right->view(), Qt::Key_End);
         const QString other = QStringLiteral("ssh://alice@127.0.0.1:%1%2").arg(m_port).arg(local);
@@ -601,7 +613,7 @@ private slots:
             qPrintable(error));
         QVERIFY(!QFileInfo::exists(local + QStringLiteral("/direct.txt")));
         QFile::remove(server + QStringLiteral("/direct.txt"));
-        right->refresh();
+        refresh(right);
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
 
         // New folder and delete on the server: no trash there.
