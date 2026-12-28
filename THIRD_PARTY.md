@@ -21,6 +21,7 @@ GPL, AGPL, and "source available" or non-commercial licenses are not allowed.
 | [u-root termios](https://github.com/u-root/u-root) | Core (terminal, macOS and Linux) | BSD-3-Clause | |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | Core | BSD-3-Clause | |
 | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | Core (SSH, terminal) | BSD-3-Clause | |
+| [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) | Core (compares versions for the update check) | BSD-3-Clause | |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | Core (text encodings for the editor) | BSD-3-Clause | |
 | [pkg/sftp](https://github.com/pkg/sftp) | Core (servers) | BSD-2-Clause | |
 | [kr/fs](https://github.com/kr/fs) | Core (servers, used by pkg/sftp) | BSD-3-Clause | |

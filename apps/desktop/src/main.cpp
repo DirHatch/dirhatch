@@ -3,6 +3,7 @@
 #include "buildinfo.h"
 #include "coreclient.h"
 #include "mainwindow.h"
+#include "updatechecker.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -30,6 +31,12 @@ int main(int argc, char *argv[])
     window->resize(1100, 700);
     window->show();
     core.start();
+
+    dirhatch::UpdateChecker *updates = dirhatch::UpdateChecker::instance();
+    updates->setCore(&core);
+    QObject::connect(updates, &dirhatch::UpdateChecker::found, &app,
+                     &dirhatch::MainWindow::announceUpdate);
+    updates->start();
 
     const int code = app.exec();
     // Windows closed when the app quits are not deleted yet: the event loop

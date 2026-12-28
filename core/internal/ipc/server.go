@@ -18,6 +18,7 @@ import (
 	"github.com/DirHatch/dirhatch/core/internal/remote"
 	"github.com/DirHatch/dirhatch/core/internal/terminal"
 	"github.com/DirHatch/dirhatch/core/internal/transfer"
+	"github.com/DirHatch/dirhatch/core/internal/update"
 )
 
 // Error codes sent in ipcpb.Error.
@@ -35,6 +36,7 @@ type Server struct {
 	log     *slog.Logger
 	buildID string
 	version string
+	updates *update.Checker
 
 	writeMu sync.Mutex
 
@@ -60,6 +62,7 @@ func NewServer(in io.Reader, out io.Writer, log *slog.Logger, buildID, version s
 		log:         log,
 		buildID:     buildID,
 		version:     version,
+		updates:     update.NewChecker(),
 		inflight:    make(map[uint64]context.CancelFunc),
 		terminals:   make(map[uint64]terminal.Shell),
 		connections: make(map[uint64]*remote.Connection),
@@ -198,6 +201,8 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 		return s.fileRead(ctx, body.FileRead, emit)
 	case *ipcpb.Request_FileWrite:
 		return s.fileWrite(ctx, id, body.FileWrite, emit)
+	case *ipcpb.Request_CheckUpdate:
+		return s.checkUpdate(ctx)
 	default:
 		return errorResponse(CodeUnsupported, "unknown request")
 	}

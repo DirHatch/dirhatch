@@ -50,6 +50,7 @@ message Request {
     FileReadRequest file_read = 17;
     FileWriteRequest file_write = 18;
     FileWriteDataRequest file_write_data = 19;
+    CheckUpdateRequest check_update = 20;
   }
 }
 
@@ -83,6 +84,7 @@ message Response {
     Ack ack = 8;
     CopyResponse copy = 9;
     FileWriteResponse file_write = 10;
+    CheckUpdateResponse check_update = 11;
     Error error = 15;
   }
 }
@@ -546,6 +548,20 @@ message FileWriteResponse {
   int64 modified_unix_ms = 2;
   // As FileReadStarted.file_id, for the next save.
   string file_id = 3;
+}
+
+// CheckUpdateRequest asks GitHub for a version of DirHatch newer than this
+// one. A check that fails (no network, for example) ends with the error
+// "update_check_failed".
+message CheckUpdateRequest {}
+
+message CheckUpdateResponse {
+  // The newest version, without the "v" of its tag. Empty if this is it.
+  string version = 1;
+  // The release's page on GitHub.
+  string url = 2;
+  // The release notes, in Markdown.
+  string notes = 3;
 }
 
 // Ack answers requests that return nothing.

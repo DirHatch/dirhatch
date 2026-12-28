@@ -721,6 +721,31 @@ keeps running in the background while the other location is shown.
   host on the command line, a remote command, input that is not a terminal)
   runs the real ssh, as does `command ssh`.
 
+## Update check
+
+DirHatch tells about a new version; the user downloads and installs it. It
+cannot install updates itself while its packages are not signed.
+
+- The core (`core/internal/update`) reads the list of releases from GitHub's
+  public API. Drafts are not in that list, so publishing a release on GitHub
+  is all it takes to tell users. A pre-release version hears of every newer
+  version, a stable one only of stable ones.
+- GitHub sees the IP address and the DirHatch version (`User-Agent`), and
+  nothing else. The link to the release is made from its tag, not taken from
+  the answer.
+- The app (`UpdateChecker`, one for all windows) asks 10 seconds after the
+  start and then once an hour whether a day has passed since the last check
+  that worked. A failed automatic check shows no message.
+- `UpdateDialog` shows the release notes and opens the release's page in the
+  browser. If the check was automatic, the dialog does not take the keyboard,
+  and it does not open over a question. The status bar shows the version
+  until the user skips it or DirHatch quits.
+- Help menu: Check for Updates, and Check for Updates Automatically (setting
+  `updates/automatic`, on by default). Skip This Version is
+  `updates/skipped`; Check for Updates still shows that version.
+- The core takes a proxy only from the environment (`HTTPS_PROXY`), not from
+  the system's settings.
+
 ## Repository layout
 
 | Path | Contents |
@@ -733,6 +758,7 @@ keeps running in the background while the other location is shown.
 | `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
 | `core/internal/transfer/` | Copying and moving between any two locations |
 | `core/internal/textfile/` | Reading and saving files for the viewer and editor, with encodings |
+| `core/internal/update/` | Looking for a newer version on GitHub |
 | `core/internal/testsshd/` | Test SSH server (not shipped) |
 | `third_party/` | Copies of small libraries with their licenses (libvterm, Scintilla, Lexilla) |
 | `proto/` | Protobuf schemas shared by C++ and Go |

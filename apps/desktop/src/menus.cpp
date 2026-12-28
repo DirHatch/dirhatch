@@ -11,6 +11,7 @@
 #include "filepanel.h"
 #include "keys.h"
 #include "terminalwidget.h"
+#include "updatechecker.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -462,6 +463,18 @@ void MainWindow::createMenus()
     window->addSeparator();
     m_tabActions += add(window, tr("&Move Tab to New Window"), {},
                         [this] { moveTabToNewWindow(currentWorkspace()); });
+
+    // Help
+    QMenu *help = menuBar()->addMenu(tr("&Help"));
+    add(help, tr("Check for &Updates…"), {}, [this] { checkForUpdates(); });
+    QAction *automatic = add(help, tr("Check for Updates &Automatically"), {}, [](bool on) {
+        UpdateChecker::instance()->setChecksAutomatically(on);
+    });
+    automatic->setCheckable(true);
+    automatic->setChecked(UpdateChecker::checksAutomatically());
+    // Another window or the update dialog may have changed the setting.
+    connect(help, &QMenu::aboutToShow, automatic,
+            [automatic] { automatic->setChecked(UpdateChecker::checksAutomatically()); });
 }
 
 void MainWindow::updateActions()

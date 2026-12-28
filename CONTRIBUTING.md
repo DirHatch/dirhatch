@@ -116,7 +116,9 @@ The version is in `version.txt`. To make a release, a maintainer:
    `SHA256SUMS` and GitHub attestations, and creates a draft GitHub Release.
    Versions with a suffix (`-alpha.1`, `-beta.1`, `-rc.1`) are marked as
    pre-releases.
-4. The maintainer edits the release notes and publishes the draft.
+4. The maintainer edits the release notes and publishes the draft. From then
+   on, DirHatch tells its users about the new version (once a day) and shows
+   them these notes.
 
 Anyone can check that a file was built by our CI from this repository:
 `gh attestation verify <file> -R DirHatch/dirhatch`. The files are not

@@ -16,6 +16,8 @@
 #include "terminalwidget.h"
 #include "themedwidgets.h"
 #include "thememanager.h"
+#include "updatechecker.h"
+#include "updatedialog.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -108,6 +110,7 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     , m_connections(new ConnectionManager(core, this))
     , m_pages(new QStackedWidget(this))
     , m_statusBar(new ThemedStatusBar(this))
+    , m_updateButton(new QPushButton(this))
     , m_start(start)
     , m_promptHandler(std::make_unique<DialogPromptHandler>(this))
     , m_left(new FilePanel(core, m_connections, this))
@@ -217,8 +220,18 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     statusBar()->addPermanentWidget(m_syncStatus);
     statusBar()->addPermanentWidget(m_enableSync);
     statusBar()->addPermanentWidget(m_restartCore);
+    statusBar()->addPermanentWidget(m_updateButton);
+    m_updateButton->setObjectName(QStringLiteral("updateButton"));
+    m_updateButton->setFocusPolicy(Qt::NoFocus);
+    connect(m_updateButton, &QPushButton::clicked, this, [this] {
+        if (const std::optional<Update> update = UpdateChecker::instance()->available())
+            UpdateDialog::present(*update, window(), true);
+    });
+    connect(UpdateChecker::instance(), &UpdateChecker::changed, this,
+            &Workspace::showAvailableUpdate);
+    showAvailableUpdate();
     // Without this, the status bar is as high as a dialog's buttons on macOS.
-    for (QPushButton *button : {m_enableSync, m_restartCore})
+    for (QPushButton *button : {m_enableSync, m_restartCore, m_updateButton})
         button->setAttribute(Qt::WA_MacSmallSize);
     m_shellUser->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
 
@@ -1270,6 +1283,14 @@ void Workspace::applyTheme()
                  themes->color(ThemeColor::WindowBorder).name(),
                  themes->color(ThemeColor::WindowText).name()));
     updateSyncStatus();
+}
+
+void Workspace::showAvailableUpdate()
+{
+    const std::optional<Update> &update = UpdateChecker::instance()->available();
+    if (update)
+        m_updateButton->setText(tr("Update available: %1").arg(update->version));
+    m_updateButton->setVisible(update.has_value());
 }
 
 void Workspace::updateSyncStatus()

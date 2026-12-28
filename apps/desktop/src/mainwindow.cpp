@@ -8,6 +8,8 @@
 #include "themedwidgets.h"
 #include "themeimport.h"
 #include "thememanager.h"
+#include "updatechecker.h"
+#include "updatedialog.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -688,6 +690,56 @@ void MainWindow::showThemeProblem()
         currentWorkspace()->statusBar()->clearMessage();
     else
         currentWorkspace()->statusBar()->showMessage(problems.first(), 15000);
+}
+
+void MainWindow::checkForUpdates()
+{
+    if (m_checkingForUpdates)
+        return;
+    m_checkingForUpdates = true;
+    Workspace *tab = currentWorkspace();
+    tab->statusBar()->showMessage(tr("Checking for updates…"), 20000);
+    UpdateChecker::instance()->checkNow([window = QPointer(this),
+                                         tab = QPointer(tab)](const UpdateChecker::Result &result) {
+        if (tab)
+            tab->statusBar()->clearMessage();
+        if (!window)
+            return;
+        window->m_checkingForUpdates = false;
+        if (result.update) {
+            UpdateDialog::present(*result.update, window, true);
+            return;
+        }
+        const bool failed = !result.error.isEmpty();
+        auto *box = new QMessageBox(failed ? QMessageBox::Warning : QMessageBox::Information,
+                                    tr("Software Update"),
+                                    failed ? tr("Could not check for updates.")
+                                           : tr("You have the latest version of DirHatch."),
+                                    QMessageBox::Ok, window);
+        box->setTextFormat(Qt::PlainText);
+        box->setInformativeText(
+            failed ? result.error : tr("Version %1").arg(QCoreApplication::applicationVersion()));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    });
+}
+
+void MainWindow::announceUpdate()
+{
+    const std::optional<Update> &update = UpdateChecker::instance()->available();
+    // A question is open, and the user could not use the dialog. The status
+    // bar tells about the update too.
+    if (!update || QApplication::activeModalWidget())
+        return;
+    auto *window = qobject_cast<MainWindow *>(QApplication::activeWindow());
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        if (window)
+            break;
+        if (widget->isVisible() && !widget->isMinimized())
+            window = qobject_cast<MainWindow *>(widget);
+    }
+    if (window)
+        UpdateDialog::present(*update, window, false);
 }
 
 void MainWindow::onCurrentChanged()

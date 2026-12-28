@@ -28,7 +28,7 @@ struct ThemeSourceInfo;
 // buttons at its left and right ends scroll it.
 //
 // Every command is in a menu, with its keys: File, Edit, Mark, View, Go,
-// Terminal, Editor, and Window (menus.cpp). The keys follow
+// Terminal, Editor, Window, and Help (menus.cpp). The keys follow
 // internal/planning/keyboard-shortcuts.md: F-keys from Midnight Commander and
 // Total Commander, Ctrl keys (Cmd on macOS) from Finder, Explorer, and text
 // editors. A command works only where it belongs: panel commands while the
@@ -54,6 +54,9 @@ struct ThemeSourceInfo;
 // connections, copies, the editor): with that command, or by dragging it
 // out of the tab bar onto another window, or outside all windows for a new
 // one (Esc cancels).
+//
+// Help menu: Check for Updates, and whether DirHatch does that by itself
+// once a day (UpdateChecker).
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -98,6 +101,11 @@ public:
 
     // Makes a DirHatch theme from a file of another program and chooses it.
     void importTheme(const ThemeSourceInfo &source, const QString &path);
+
+    // Asks for a newer version of DirHatch and shows the answer.
+    void checkForUpdates();
+    // Shows the update that an automatic check found, over the window in use.
+    static void announceUpdate();
 
 protected:
     // The title bar's close button asks like Close Window; close() called
@@ -169,6 +177,7 @@ private:
     QList<ContextKeys> m_contextKeys;
     // The window closes once the editors with unsaved changes have closed.
     bool m_closing = false;
+    bool m_checkingForUpdates = false;
 
     // A tab being dragged with the mouse: QTabBar moves it within the bar,
     // this window takes over once it leaves the bar.
