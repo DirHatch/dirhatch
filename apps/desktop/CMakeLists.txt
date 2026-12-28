@@ -44,6 +44,8 @@ qt_add_library(dirhatch_desktop STATIC
     src/mainwindow.cpp
     src/mainwindow.h
     src/menus.cpp
+    src/propertiesdialog.cpp
+    src/propertiesdialog.h
     src/shellquote.cpp
     src/shellquote.h
     src/syntax.cpp

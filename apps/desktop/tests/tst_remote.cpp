@@ -8,6 +8,7 @@
 #include "filepanel.h"
 #include "ipc.qpb.h"
 #include "mainwindow.h"
+#include "propertiesdialog.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
 #include "workspace.h"
@@ -633,6 +634,47 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
         QVERIFY(!QFileInfo::exists(server + QStringLiteral("/on")));
         QTRY_COMPARE_WITH_TIMEOUT(right->model()->rowCount(), 1, 15s);
+    }
+
+    void changesPermissionsOnTheServer()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The test server has no Unix permissions here");
+#endif
+        MainWindow window(&m_core);
+        Workspace *tab = window.currentWorkspace();
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        tab->connections()->setPromptHandler(&prompts);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const QString folder = QDir(m_root.path()).canonicalPath() + QStringLiteral("/modes");
+        QVERIFY(QDir().mkpath(folder));
+        const QString file = folder + QStringLiteral("/f.txt");
+        writeFile(file, "12345");
+        QVERIFY(QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner));
+
+        FilePanel *panel = tab->leftPanel();
+        // The home folder opens first.
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+        panel->view()->setFocus();
+        panel->model()->openAt(QStringLiteral("test"), folder);
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->rowCount(), 2, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+        press(panel->view(), Qt::Key_End);
+        tab->startProperties();
+        auto *dialog = tab->findChild<dirhatch::PropertiesDialog *>();
+        QVERIFY(dialog);
+        auto *octal = dialog->findChild<QLineEdit *>(QStringLiteral("octal"));
+        QTRY_COMPARE_WITH_TIMEOUT(octal->text(), QStringLiteral("600"), 15s);
+        octal->selectAll();
+        QTest::keyClicks(octal, QStringLiteral("640"));
+        QTest::keyClick(octal, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::permissions(file) & QFile::ReadGroup, 15s);
+        QTRY_VERIFY_WITH_TIMEOUT(tab->copyJobs().isEmpty(), 15s);
+        // The panel's connection was used.
+        QCOMPARE(prompts.asked.count(dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD), 1);
     }
 
     void remembersTheForwardAgentAnswer()

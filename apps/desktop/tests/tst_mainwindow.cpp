@@ -10,6 +10,7 @@
 #include "filepanel.h"
 #include "keys.h"
 #include "mainwindow.h"
+#include "propertiesdialog.h"
 #include "shellquote.h"
 #include "syntax.h"
 #include "terminalsession.h"
@@ -33,6 +34,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -57,6 +59,10 @@
 
 #include <memory>
 
+#ifndef Q_OS_WIN
+#include <sys/stat.h>
+#endif
+
 using dirhatch::CommandLine;
 using dirhatch::CopyJob;
 using dirhatch::CoreClient;
@@ -64,6 +70,7 @@ using dirhatch::DirectoryModel;
 using dirhatch::EditorView;
 using dirhatch::FilePanel;
 using dirhatch::MainWindow;
+using dirhatch::PropertiesDialog;
 using dirhatch::TerminalSession;
 using dirhatch::TerminalWidget;
 using dirhatch::Theme;
@@ -251,6 +258,8 @@ private slots:
             return line.takesKey(&event);
         };
         QVERIFY(takes(Qt::Key_Return, Qt::ShiftModifier, QStringLiteral("\r")));
+        // Alt+Enter is Properties, also then.
+        QVERIFY(!takes(Qt::Key_Return, Qt::AltModifier, QStringLiteral("\r")));
         QVERIFY(takes(Qt::Key_Plus, Qt::ShiftModifier, QStringLiteral("+")));
         QVERIFY(takes(Qt::Key_Delete, {}));
         QVERIFY(takes(Qt::Key_A, dirhatch::PhysicalControl));
@@ -694,6 +703,242 @@ private slots:
         QVERIFY(!QFileInfo::exists(m_dir + QStringLiteral("/alpha")));
         QVERIFY(QFileInfo::exists(m_dir + QStringLiteral("/data/Trash/files/alpha")));
 #endif
+    }
+
+    void writesPermissionsLikeChmod()
+    {
+        using dirhatch::symbolicMode;
+        QCOMPARE(symbolicMode(0777, 0755, false), QStringLiteral("u+rwx,go+rx-w"));
+        QCOMPARE(symbolicMode(0777, 0755, true), QStringLiteral("u+rwX,go+rX-w"));
+        QCOMPARE(symbolicMode(0022, 0, false), QStringLiteral("go-w"));
+        QCOMPARE(symbolicMode(0111, 0, true), QStringLiteral("ugo-x"));
+        QCOMPARE(symbolicMode(07000, 05000, false), QStringLiteral("u+s,g-s,+t"));
+        QVERIFY(symbolicMode(0, 0777, false).isEmpty());
+    }
+
+    void showsAndChangesProperties()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        const QString notes = m_dir + QStringLiteral("/notes.txt");
+        const QString inner = m_dir + QStringLiteral("/alpha/inner.txt");
+        writeFile(notes, QByteArray(2000, 'n'));
+        writeFile(inner, QByteArray(500, 'i'));
+        const QFile::Permissions rw = QFile::ReadOwner | QFile::WriteOwner;
+        QVERIFY(QFile::setPermissions(notes, rw));
+        QVERIFY(QFile::setPermissions(inner, rw | QFile::ReadGroup));
+        QVERIFY(QFile::setPermissions(m_dir + QStringLiteral("/alpha"), rw | QFile::ExeOwner));
+        openWindow(window, core);
+        FilePanel *panel = tab->leftPanel();
+        QTableView *view = panel->view();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->model()->rowCount() == 7, 15s);
+
+        // Opens the dialog with its key and waits until it has read all.
+        const auto open = [&]() -> PropertiesDialog * {
+#ifdef Q_OS_MACOS
+            press(view, Qt::Key_I, Qt::ControlModifier);
+#else
+            press(view, Qt::Key_Return, Qt::AltModifier);
+#endif
+            auto *dialog = tab->findChild<PropertiesDialog *>();
+            if (!dialog)
+                return nullptr;
+            const auto ready = [dialog] {
+                auto *size = dialog->findChild<QLabel *>(QStringLiteral("size"));
+                return size && !size->text().contains(QStringLiteral("Counting"));
+            };
+            return QTest::qWaitFor(ready, 15s) ? dialog : nullptr;
+        };
+        const auto size = [](PropertiesDialog *dialog) {
+            return dialog->findChild<QLabel *>(QStringLiteral("size"))->text();
+        };
+        const auto closed = [tab] { return !tab->findChild<PropertiesDialog *>(); };
+
+        // On "..": the folder itself, with everything in it. It opens with
+        // text in the command line too, and does not run it.
+        press(view, Qt::Key_Home);
+        QTest::keyClicks(view, QStringLiteral("xyz"));
+        PropertiesDialog *dialog = open();
+        QVERIFY(dialog);
+        QCOMPARE(tab->commandLine()->text(), QStringLiteral("xyz"));
+        QVERIFY2(size(dialog).contains(QLocale().toString(2500)), qPrintable(size(dialog)));
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(closed(), 5s);
+        press(view, Qt::Key_Escape);
+
+        press(view, Qt::Key_End); // notes.txt
+        // While the panel reads its folder again, there is a moment without
+        // entries. That does not mean the folder.
+        bool wasEmpty = false;
+        connect(
+            panel->model(), &DirectoryModel::modelReset, tab,
+            [&] {
+                wasEmpty = panel->selectedNames().isEmpty();
+                tab->startProperties();
+            },
+            Qt::SingleShotConnection);
+        panel->refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(wasEmpty, 15s);
+        QVERIFY(closed());
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("notes.txt"), 15s);
+        dialog = open();
+        QVERIFY(dialog);
+        QVERIFY2(size(dialog).contains(QLocale().toString(2000)), qPrintable(size(dialog)));
+        const auto box = [&dialog](const char *name) {
+            return dialog->findChild<QCheckBox *>(QLatin1String(name));
+        };
+        auto *octal = dialog->findChild<QLineEdit *>(QStringLiteral("octal"));
+        auto *apply = dialog->findChild<QPushButton *>(QStringLiteral("apply"));
+#ifdef Q_OS_WIN
+        // No Unix permissions here.
+        QVERIFY(!octal->isVisible());
+        QVERIFY(!apply->isVisible());
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(closed(), 5s);
+#else
+        QCOMPARE(octal->text(), QStringLiteral("600"));
+        QVERIFY(apply->isVisible());
+        QVERIFY(!apply->isEnabled());
+        QVERIFY(!dialog->findChild<QCheckBox *>(QStringLiteral("recursive"))->isVisible());
+        // The boxes and the number follow each other.
+        box("mode0040")->click();
+        QCOMPARE(octal->text(), QStringLiteral("640"));
+        QCOMPARE(dialog->changes().modeMask, 0040u);
+        octal->selectAll();
+        QTest::keyClicks(octal, QStringLiteral("64"));
+        QVERIFY(!apply->isEnabled());
+        QTest::keyClicks(octal, QStringLiteral("4"));
+        QVERIFY(box("mode0004")->isChecked());
+        // Enter in an unfinished number does not apply the old one.
+        for (int deleted = 1; deleted <= 3; ++deleted) {
+            octal->end(false);
+            for (int i = 0; i < deleted; ++i)
+                QTest::keyClick(octal, Qt::Key_Backspace);
+            QVERIFY(!apply->isEnabled());
+            QTest::keyClick(octal, Qt::Key_Return);
+            QVERIFY(dialog->isVisible());
+            QCOMPARE(octal->text(), QStringLiteral("644"));
+        }
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(closed() && tab->copyJobs().isEmpty(), 15s);
+        QVERIFY(QFile::permissions(notes) & QFile::ReadOther);
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(currentName(panel), QStringLiteral("notes.txt"), 15s);
+
+        // Several: what differs stays, also inside the folder.
+        panel->model()->markNames({QStringLiteral("alpha"), QStringLiteral("notes.txt")});
+        dialog = open();
+        QVERIFY(dialog);
+        QVERIFY2(size(dialog).contains(QLocale().toString(2500)), qPrintable(size(dialog)));
+        octal = dialog->findChild<QLineEdit *>(QStringLiteral("octal"));
+        apply = dialog->findChild<QPushButton *>(QStringLiteral("apply"));
+        QCOMPARE(box("mode0040")->checkState(), Qt::PartiallyChecked);
+        QCOMPARE(box("mode0400")->checkState(), Qt::Checked);
+        QVERIFY(octal->text().isEmpty());
+        dialog->findChild<QCheckBox *>(QStringLiteral("recursive"))->click();
+        box("mode0020")->click();
+        box("mode0010")->click(); // only for the folder
+        const dirhatch::AttributeChanges changes = dialog->changes();
+        QCOMPARE(changes.modeMask, 0030u);
+        QCOMPARE(changes.mode, 0030u);
+        QVERIFY(changes.recursive && changes.executeIfAny);
+        QVERIFY(changes.user.isEmpty() && changes.group.isEmpty());
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(closed() && tab->copyJobs().isEmpty(), 15s);
+        const auto mode = [](const QString &path) {
+            return QFile::permissions(path) &
+                   (QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther);
+        };
+        QCOMPARE(mode(inner), QFile::ReadGroup | QFile::WriteGroup);
+        QCOMPARE(mode(m_dir + QStringLiteral("/alpha")), QFile::WriteGroup | QFile::ExeGroup);
+        QCOMPARE(mode(notes), QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther);
+
+        // A group that does not exist is reported.
+        QTRY_COMPARE_WITH_TIMEOUT(panel->model()->state(), DirectoryModel::State::Loaded, 15s);
+        press(view, Qt::Key_End);
+        dialog = open();
+        QVERIFY(dialog);
+        auto *group = dialog->findChild<QLineEdit *>(QStringLiteral("group"));
+        group->selectAll();
+        QTest::keyClicks(group, QStringLiteral("no-such-group"));
+        dialog->findChild<QPushButton *>(QStringLiteral("apply"))->click();
+        QMessageBox *message = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((message = tab->findChild<QMessageBox *>()), 15s);
+        QVERIFY2(message->text().contains(QStringLiteral("no-such-group")),
+                 qPrintable(message->text()));
+        message->close();
+#endif
+    }
+
+    // A new owner takes setuid away, unless the user sets it again.
+    void propertiesOfASetuidProgram()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("no Unix permissions here");
+#else
+        const QString program = m_dir + QStringLiteral("/program");
+        writeFile(program, "x");
+        QCOMPARE(::chmod(QFile::encodeName(program).constData(), 04755), 0);
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        core.start();
+        QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 15s);
+        PropertiesDialog::Target target;
+        target.dir = m_dir;
+        target.names = {QStringLiteral("program")};
+        auto *dialog = new PropertiesDialog(&core, nullptr, target);
+        const auto cleanup = qScopeGuard([dialog] { delete dialog; });
+        dialog->show();
+        auto *octal = dialog->findChild<QLineEdit *>(QStringLiteral("octal"));
+        QTRY_COMPARE_WITH_TIMEOUT(octal->text(), QStringLiteral("4755"), 15s);
+        auto *setuid = dialog->findChild<QCheckBox *>(QStringLiteral("mode4000"));
+        auto *group = dialog->findChild<QLineEdit *>(QStringLiteral("group"));
+        const auto warns = [dialog] {
+            return dialog->findChild<QLabel *>(QStringLiteral("summary"))
+                ->text()
+                .contains(QStringLiteral("Set user ID"));
+        };
+        setuid->click();
+        setuid->click();
+        QCOMPARE(dialog->changes().modeMask, 0u);
+        group->selectAll();
+        QTest::keyClicks(group, QStringLiteral("other"));
+        QCOMPARE(dialog->changes().modeMask, 04000u);
+        QCOMPARE(dialog->changes().mode, 04000u);
+        QVERIFY(!warns());
+
+        auto *untouched = new PropertiesDialog(&core, nullptr, target);
+        const auto cleanup2 = qScopeGuard([untouched] { delete untouched; });
+        untouched->show();
+        octal = untouched->findChild<QLineEdit *>(QStringLiteral("octal"));
+        QTRY_COMPARE_WITH_TIMEOUT(octal->text(), QStringLiteral("4755"), 15s);
+        group = untouched->findChild<QLineEdit *>(QStringLiteral("group"));
+        auto *summary = untouched->findChild<QLabel *>(QStringLiteral("summary"));
+        QVERIFY(!summary->text().contains(QStringLiteral("Set user ID")));
+        group->selectAll();
+        QTest::keyClicks(group, QStringLiteral("other"));
+        QCOMPARE(untouched->changes().modeMask, 0u);
+        QVERIFY2(summary->text().contains(QStringLiteral("Set user ID")),
+                 qPrintable(summary->text()));
+#endif
+    }
+
+    void propertiesOfAMissingFile()
+    {
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        core.start();
+        QTRY_COMPARE_WITH_TIMEOUT(core.state(), CoreClient::State::Ready, 15s);
+        PropertiesDialog::Target target;
+        target.dir = m_dir;
+        target.names = {QStringLiteral("gone.txt")};
+        auto *dialog = new PropertiesDialog(&core, nullptr, target);
+        const auto cleanup = qScopeGuard([dialog] { delete dialog; });
+        dialog->show();
+        auto *hint = dialog->findChild<QLabel *>(QStringLiteral("hint"));
+        QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible(), 15s);
+        QCOMPARE(hint->text(), QStringLiteral("This does not exist any more."));
     }
 
     void copiesAndRenamesInTheSameFolder()

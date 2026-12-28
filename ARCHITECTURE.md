@@ -389,6 +389,46 @@ runs the copy on the source server:
     all for entries that fail, pausing, and cancelling. Links are removed,
     not followed; a folder stays if something in it could not be deleted.
 
+## Properties (Cmd+I, Alt+Enter)
+
+`PropertiesDialog` shows the size, owner, and permissions of the marked
+entries, or the one under the cursor (on `..`: the panel's folder), and
+changes them. It works the same for local files, files on a server, and root
+panels. Local files on Windows have no Unix owner or permissions: there it
+shows only the name, type, size, and time.
+
+- `properties` reads the entries. For several, the answer has the permission
+  bits that all of them have and those that any has, so the dialog can show
+  "some of them" and change only the bits the user clicks. It also says what
+  the user may change: the permissions and group as the owner or root, the
+  user only as root.
+- Names of users and groups come from the system on this computer (also in
+  its root panels, because macOS does not list users in `/etc/passwd`), and
+  from the server's `/etc/passwd` and `/etc/group` over SFTP. Others (LDAP)
+  show as numbers. If the server does not list the user there, the core
+  cannot tell who owns what, and lets the user try.
+- `measure` counts what is in the folders while the dialog is open, without
+  following links; closing the dialog cancels it.
+- `change_attributes` is a job like a delete (`CopyJob`, `transfer.Change`):
+  progress, pausing, Retry/Skip, and cancelling. The progress window opens
+  only after half a second. For each entry:
+  - The owner changes before the mode, because a new owner clears setuid and
+    setgid. They stay cleared unless the user sets them again (a user's setuid
+    program must not become root's by accident); the dialog says so. A folder
+    comes after what is in it, unless its new mode is what lets us read it.
+  - Links are never followed. Their permissions stay; their owner changes on
+    this computer, but not on servers, where SFTP would change the file they
+    point to.
+  - "Execute only for folders and programs" is `X` in `chmod`.
+  - The core reads the first changed entry of each folder again: FAT and
+    some servers say that it worked and change nothing.
+- SFTP follows a link that somebody puts in the place of an entry. So the
+  core looks at each entry again just before it changes or enters it. In a
+  root panel, and on a server signed in as root, it also checks who can
+  replace entries in each folder (`Guard.CheckEntry`), and asks
+  (`KIND_UNSAFE`), also for a single file. In a sticky folder like `/tmp`
+  that includes the entry's new owner.
+
 ## Viewer and editor (F3, F4)
 
 F3 views and F4 edits the file under the cursor, with Scintilla (the editing
@@ -754,11 +794,12 @@ cannot install updates itself while its packages are not signed.
 |---|---|
 | `apps/desktop/` | Qt Widgets desktop app (C++) and its tests |
 | `core/` | Go core; the program is `core/cmd/dirhatch-core` |
+| `core/internal/accounts/` | Names of users and groups |
 | `core/internal/localfs/` | Reading folders on the local disk |
 | `core/internal/terminal/` | Running a shell in a pseudo-terminal, and the shell hooks (`shellintegration/`, also for sudo and su) |
 | `core/internal/remote/` | SSH connections, SFTP folders, copies on one server, and root shells' lends |
 | `core/internal/vfs/` | File operations on the local disk or a server, behind one interface |
-| `core/internal/transfer/` | Copying and moving between any two locations |
+| `core/internal/transfer/` | Copying and moving between any two locations, deleting, and changing permissions and owners |
 | `core/internal/textfile/` | Reading and saving files for the viewer and editor, with encodings |
 | `core/internal/update/` | Looking for a newer version on GitHub |
 | `core/internal/testsshd/` | Test SSH server (not shipped) |

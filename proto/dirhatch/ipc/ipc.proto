@@ -51,6 +51,9 @@ message Request {
     FileWriteRequest file_write = 18;
     FileWriteDataRequest file_write_data = 19;
     CheckUpdateRequest check_update = 20;
+    PropertiesRequest properties = 21;
+    MeasureRequest measure = 22;
+    ChangeAttributesRequest change_attributes = 23;
   }
 }
 
@@ -67,6 +70,7 @@ message Event {
     FileReadStarted file_read_started = 8;
     FileReadPage file_read_page = 9;
     FileWriteNeed file_write_need = 10;
+    MeasureProgress measure_progress = 11;
   }
 }
 
@@ -85,6 +89,8 @@ message Response {
     CopyResponse copy = 9;
     FileWriteResponse file_write = 10;
     CheckUpdateResponse check_update = 11;
+    PropertiesResponse properties = 12;
+    MeasureProgress measure = 13;
     Error error = 15;
   }
 }
@@ -440,6 +446,112 @@ message DeleteRequest {
 message MakeDirRequest {
   uint64 connection_id = 1;
   string path = 2;
+}
+
+// PropertiesRequest reads the details of entries of one folder: their
+// owner and permissions, and what the user may change. Links are not
+// followed. Errors: "not_found", "permission_denied".
+message PropertiesRequest {
+  uint64 connection_id = 1;
+  string dir = 2;
+  // Entries of dir. Empty: dir itself.
+  repeated string names = 3;
+}
+
+message PropertiesResponse {
+  // The folder that holds the entries, and their number.
+  string location = 1;
+  uint64 count = 2;
+
+  // Only for one entry.
+  string name = 3;
+  DirEntry.Type type = 4;
+  // A link: what it points to (TYPE_UNSPECIFIED if that is missing), and
+  // its text.
+  DirEntry.Type target_type = 5;
+  string link_target = 6;
+  int64 modified_unix_ms = 7;
+
+  // How many of the entries are folders and links, and the size of the
+  // files. MeasureRequest counts what is in the folders.
+  uint64 folders = 8;
+  uint64 links = 9;
+  uint64 size = 10;
+
+  // Unix permissions, with setuid (04000), setgid (02000), and sticky
+  // (01000): the bits that all entries have, and those that any has. Links
+  // do not count: their permissions mean nothing. False if there are none
+  // (local files on Windows, or only links).
+  bool has_mode = 11;
+  uint32 mode_all = 12;
+  uint32 mode_any = 13;
+
+  // The entries' owner and group; same_* is false if they differ. The names
+  // are empty if they are not known.
+  bool has_owner = 14;
+  bool same_user = 15;
+  uint32 uid = 16;
+  string user = 17;
+  bool same_group = 18;
+  uint32 gid = 19;
+  string group = 20;
+
+  // What ChangeAttributesRequest may be able to change: the mode and group
+  // as an owner of all entries or root, the owner only as root. True if the
+  // core cannot tell who the user is on a server.
+  bool can_change_mode = 21;
+  bool can_change_user = 22;
+  bool can_change_group = 23;
+}
+
+// MeasureRequest counts entries of one folder and everything in them.
+// MeasureProgress events report the numbers so far; the response is the
+// last one. Links are counted, not followed.
+message MeasureRequest {
+  uint64 connection_id = 1;
+  string dir = 2;
+  // Entries of dir. Empty: dir itself.
+  repeated string names = 3;
+}
+
+message MeasureProgress {
+  // Everything that is not a folder.
+  uint64 files = 1;
+  // Folders, with those named in the request.
+  uint64 folders = 2;
+  // Size of the regular files.
+  uint64 bytes = 3;
+  // Folders that could not be read.
+  uint64 unreadable = 4;
+}
+
+// ChangeAttributesRequest changes the permissions, owner, or group of
+// entries of one folder. It works like DeleteRequest: CopyProgress events
+// (files_* count all entries), CopyQuestion events of KIND_FAILED and
+// KIND_UNSAFE, CopyPauseRequest, and cancelling. The response is a
+// CopyResponse: files counts the changed entries and those that were right
+// already, skipped the links left as they are. Errors: "unknown_user",
+// "unknown_group", "unsupported".
+//
+// Links are never followed. Their permissions stay, and on servers their
+// owner too (SFTP would change the file they point to).
+message ChangeAttributesRequest {
+  uint64 connection_id = 1;
+  string dir = 2;
+  // Entries of dir. Empty: dir itself.
+  repeated string names = 3;
+  // Only the bits in mode_mask change, to those in mode. As in
+  // PropertiesResponse.mode_all.
+  uint32 mode_mask = 4;
+  uint32 mode = 5;
+  // A name or a number. Empty: keep it.
+  string user = 6;
+  string group = 7;
+  // Also everything in the folders.
+  bool recursive = 8;
+  // Execute bits are only added to folders, and to files that somebody can
+  // execute already (X in chmod).
+  bool execute_if_any = 9;
 }
 
 message CopyResponse {

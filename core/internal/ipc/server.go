@@ -201,6 +201,12 @@ func (s *Server) dispatch(ctx context.Context, id uint64, req *ipcpb.Request, em
 		return s.fileRead(ctx, body.FileRead, emit)
 	case *ipcpb.Request_FileWrite:
 		return s.fileWrite(ctx, id, body.FileWrite, emit)
+	case *ipcpb.Request_Properties:
+		return s.properties(ctx, body.Properties)
+	case *ipcpb.Request_Measure:
+		return s.measure(ctx, body.Measure, emit)
+	case *ipcpb.Request_ChangeAttributes:
+		return s.changeAttributes(ctx, id, body.ChangeAttributes, emit)
 	case *ipcpb.Request_CheckUpdate:
 		return s.checkUpdate(ctx)
 	default:

@@ -144,6 +144,18 @@ func (f sftpFS) Chmod(p string, mode fs.FileMode) error  { return f.c.sftp.Chmod
 func (f sftpFS) Chtimes(p string, mtime time.Time) error { return f.c.sftp.Chtimes(p, mtime, mtime) }
 func (f sftpFS) Remove(p string) error                   { return f.c.sftp.Remove(p) }
 
+// Lchown refuses links: SFTP would change the file they point to.
+func (f sftpFS) Lchown(p string, uid, gid uint32) error {
+	info, err := f.c.sftp.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return &fs.PathError{Op: "chown", Path: p, Err: errors.ErrUnsupported}
+	}
+	return f.c.sftp.Chown(p, int(uid), int(gid))
+}
+
 func (f sftpFS) Rename(oldpath, newpath string) error {
 	err := f.c.sftp.PosixRename(oldpath, newpath)
 	var status *sftp.StatusError

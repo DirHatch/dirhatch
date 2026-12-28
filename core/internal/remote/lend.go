@@ -18,6 +18,7 @@ import (
 
 	"github.com/pkg/sftp"
 
+	"github.com/DirHatch/dirhatch/core/internal/accounts"
 	"github.com/DirHatch/dirhatch/core/internal/terminal"
 )
 
@@ -167,10 +168,15 @@ func openLocalLend(ctx context.Context, l Lend) (*Connection, error) {
 	}
 	host, _ := os.Hostname()
 	target := Target{Alias: host, Host: host, Port: 22, User: "root"}
-	return newLend(ctx, target, out, in, l, func() {
+	lend, err := newLend(ctx, target, out, in, l, func() {
 		in.Close()
 		out.Close()
 	})
+	if err != nil {
+		return nil, err
+	}
+	lend.localLend = true
+	return lend, nil
 }
 
 // openLocalPipes opens "in" for writing and "out" for reading. The server
@@ -300,9 +306,8 @@ func (c *Connection) TrustedGroups() []uint32 { return c.trustedGroups }
 // maxAccountFile limits how much of /etc/passwd or /etc/group is read.
 const maxAccountFile = 4 << 20
 
-// lendGroups reads the server's account files as root and returns the
-// private group of uid, if it has one.
-func lendGroups(client *sftp.Client, uid uint32) []uint32 {
+// accountFiles reads a server's /etc/passwd and /etc/group.
+func accountFiles(client *sftp.Client) (passwd, group string, ok bool) {
 	read := func(name string) (string, bool) {
 		f, err := client.Open(name)
 		if err != nil {
@@ -312,11 +317,27 @@ func lendGroups(client *sftp.Client, uid uint32) []uint32 {
 		b, err := io.ReadAll(io.LimitReader(f, maxAccountFile+1))
 		return string(b), err == nil && len(b) <= maxAccountFile
 	}
-	passwd, ok := read("/etc/passwd")
-	if !ok {
-		return nil
+	if passwd, ok = read("/etc/passwd"); !ok {
+		return "", "", false
 	}
-	group, ok := read("/etc/group")
+	group, ok = read("/etc/group")
+	return passwd, group, ok
+}
+
+// Accounts returns the names of the users and groups where c's files are.
+// It reads the server's account files each time, because they change.
+func (c *Connection) Accounts() accounts.Accounts {
+	if c.localLend {
+		return accounts.Local{}
+	}
+	passwd, group, _ := accountFiles(c.sftp)
+	return accounts.Parse(passwd, group)
+}
+
+// lendGroups reads the server's account files as root and returns the
+// private group of uid, if it has one.
+func lendGroups(client *sftp.Client, uid uint32) []uint32 {
+	passwd, group, ok := accountFiles(client)
 	if !ok {
 		return nil
 	}

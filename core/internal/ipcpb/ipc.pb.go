@@ -482,6 +482,9 @@ type Request struct {
 	//	*Request_FileWrite
 	//	*Request_FileWriteData
 	//	*Request_CheckUpdate
+	//	*Request_Properties
+	//	*Request_Measure
+	//	*Request_ChangeAttributes
 	Body          isRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -704,6 +707,33 @@ func (x *Request) GetCheckUpdate() *CheckUpdateRequest {
 	return nil
 }
 
+func (x *Request) GetProperties() *PropertiesRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_Properties); ok {
+			return x.Properties
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetMeasure() *MeasureRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_Measure); ok {
+			return x.Measure
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetChangeAttributes() *ChangeAttributesRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Request_ChangeAttributes); ok {
+			return x.ChangeAttributes
+		}
+	}
+	return nil
+}
+
 type isRequest_Body interface {
 	isRequest_Body()
 }
@@ -788,6 +818,18 @@ type Request_CheckUpdate struct {
 	CheckUpdate *CheckUpdateRequest `protobuf:"bytes,20,opt,name=check_update,json=checkUpdate,proto3,oneof"`
 }
 
+type Request_Properties struct {
+	Properties *PropertiesRequest `protobuf:"bytes,21,opt,name=properties,proto3,oneof"`
+}
+
+type Request_Measure struct {
+	Measure *MeasureRequest `protobuf:"bytes,22,opt,name=measure,proto3,oneof"`
+}
+
+type Request_ChangeAttributes struct {
+	ChangeAttributes *ChangeAttributesRequest `protobuf:"bytes,23,opt,name=change_attributes,json=changeAttributes,proto3,oneof"`
+}
+
 func (*Request_Hello) isRequest_Body() {}
 
 func (*Request_Ping) isRequest_Body() {}
@@ -828,6 +870,12 @@ func (*Request_FileWriteData) isRequest_Body() {}
 
 func (*Request_CheckUpdate) isRequest_Body() {}
 
+func (*Request_Properties) isRequest_Body() {}
+
+func (*Request_Measure) isRequest_Body() {}
+
+func (*Request_ChangeAttributes) isRequest_Body() {}
+
 // Event is sent by the core while a request runs, before its response.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -843,6 +891,7 @@ type Event struct {
 	//	*Event_FileReadStarted
 	//	*Event_FileReadPage
 	//	*Event_FileWriteNeed
+	//	*Event_MeasureProgress
 	Body          isEvent_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -975,6 +1024,15 @@ func (x *Event) GetFileWriteNeed() *FileWriteNeed {
 	return nil
 }
 
+func (x *Event) GetMeasureProgress() *MeasureProgress {
+	if x != nil {
+		if x, ok := x.Body.(*Event_MeasureProgress); ok {
+			return x.MeasureProgress
+		}
+	}
+	return nil
+}
+
 type isEvent_Body interface {
 	isEvent_Body()
 }
@@ -1019,6 +1077,10 @@ type Event_FileWriteNeed struct {
 	FileWriteNeed *FileWriteNeed `protobuf:"bytes,10,opt,name=file_write_need,json=fileWriteNeed,proto3,oneof"`
 }
 
+type Event_MeasureProgress struct {
+	MeasureProgress *MeasureProgress `protobuf:"bytes,11,opt,name=measure_progress,json=measureProgress,proto3,oneof"`
+}
+
 func (*Event_ListDirStarted) isEvent_Body() {}
 
 func (*Event_ListDirPage) isEvent_Body() {}
@@ -1039,6 +1101,8 @@ func (*Event_FileReadPage) isEvent_Body() {}
 
 func (*Event_FileWriteNeed) isEvent_Body() {}
 
+func (*Event_MeasureProgress) isEvent_Body() {}
+
 // Response is sent by the core, exactly once per request, after all of the
 // request's events.
 type Response struct {
@@ -1056,6 +1120,8 @@ type Response struct {
 	//	*Response_Copy
 	//	*Response_FileWrite
 	//	*Response_CheckUpdate
+	//	*Response_Properties
+	//	*Response_Measure
 	//	*Response_Error
 	Body          isResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
@@ -1198,6 +1264,24 @@ func (x *Response) GetCheckUpdate() *CheckUpdateResponse {
 	return nil
 }
 
+func (x *Response) GetProperties() *PropertiesResponse {
+	if x != nil {
+		if x, ok := x.Body.(*Response_Properties); ok {
+			return x.Properties
+		}
+	}
+	return nil
+}
+
+func (x *Response) GetMeasure() *MeasureProgress {
+	if x != nil {
+		if x, ok := x.Body.(*Response_Measure); ok {
+			return x.Measure
+		}
+	}
+	return nil
+}
+
 func (x *Response) GetError() *Error {
 	if x != nil {
 		if x, ok := x.Body.(*Response_Error); ok {
@@ -1255,6 +1339,14 @@ type Response_CheckUpdate struct {
 	CheckUpdate *CheckUpdateResponse `protobuf:"bytes,11,opt,name=check_update,json=checkUpdate,proto3,oneof"`
 }
 
+type Response_Properties struct {
+	Properties *PropertiesResponse `protobuf:"bytes,12,opt,name=properties,proto3,oneof"`
+}
+
+type Response_Measure struct {
+	Measure *MeasureProgress `protobuf:"bytes,13,opt,name=measure,proto3,oneof"`
+}
+
 type Response_Error struct {
 	Error *Error `protobuf:"bytes,15,opt,name=error,proto3,oneof"`
 }
@@ -1280,6 +1372,10 @@ func (*Response_Copy) isResponse_Body() {}
 func (*Response_FileWrite) isResponse_Body() {}
 
 func (*Response_CheckUpdate) isResponse_Body() {}
+
+func (*Response_Properties) isResponse_Body() {}
+
+func (*Response_Measure) isResponse_Body() {}
 
 func (*Response_Error) isResponse_Body() {}
 
@@ -3282,6 +3378,566 @@ func (x *MakeDirRequest) GetPath() string {
 	return ""
 }
 
+// PropertiesRequest reads the details of entries of one folder: their
+// owner and permissions, and what the user may change. Links are not
+// followed. Errors: "not_found", "permission_denied".
+type PropertiesRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Dir          string                 `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	// Entries of dir. Empty: dir itself.
+	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PropertiesRequest) Reset() {
+	*x = PropertiesRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PropertiesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PropertiesRequest) ProtoMessage() {}
+
+func (x *PropertiesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PropertiesRequest.ProtoReflect.Descriptor instead.
+func (*PropertiesRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *PropertiesRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *PropertiesRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *PropertiesRequest) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+type PropertiesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The folder that holds the entries, and their number.
+	Location string `protobuf:"bytes,1,opt,name=location,proto3" json:"location,omitempty"`
+	Count    uint64 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Only for one entry.
+	Name string        `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Type DirEntry_Type `protobuf:"varint,4,opt,name=type,proto3,enum=dirhatch.ipc.DirEntry_Type" json:"type,omitempty"`
+	// A link: what it points to (TYPE_UNSPECIFIED if that is missing), and
+	// its text.
+	TargetType     DirEntry_Type `protobuf:"varint,5,opt,name=target_type,json=targetType,proto3,enum=dirhatch.ipc.DirEntry_Type" json:"target_type,omitempty"`
+	LinkTarget     string        `protobuf:"bytes,6,opt,name=link_target,json=linkTarget,proto3" json:"link_target,omitempty"`
+	ModifiedUnixMs int64         `protobuf:"varint,7,opt,name=modified_unix_ms,json=modifiedUnixMs,proto3" json:"modified_unix_ms,omitempty"`
+	// How many of the entries are folders and links, and the size of the
+	// files. MeasureRequest counts what is in the folders.
+	Folders uint64 `protobuf:"varint,8,opt,name=folders,proto3" json:"folders,omitempty"`
+	Links   uint64 `protobuf:"varint,9,opt,name=links,proto3" json:"links,omitempty"`
+	Size    uint64 `protobuf:"varint,10,opt,name=size,proto3" json:"size,omitempty"`
+	// Unix permissions, with setuid (04000), setgid (02000), and sticky
+	// (01000): the bits that all entries have, and those that any has. Links
+	// do not count: their permissions mean nothing. False if there are none
+	// (local files on Windows, or only links).
+	HasMode bool   `protobuf:"varint,11,opt,name=has_mode,json=hasMode,proto3" json:"has_mode,omitempty"`
+	ModeAll uint32 `protobuf:"varint,12,opt,name=mode_all,json=modeAll,proto3" json:"mode_all,omitempty"`
+	ModeAny uint32 `protobuf:"varint,13,opt,name=mode_any,json=modeAny,proto3" json:"mode_any,omitempty"`
+	// The entries' owner and group; same_* is false if they differ. The names
+	// are empty if they are not known.
+	HasOwner  bool   `protobuf:"varint,14,opt,name=has_owner,json=hasOwner,proto3" json:"has_owner,omitempty"`
+	SameUser  bool   `protobuf:"varint,15,opt,name=same_user,json=sameUser,proto3" json:"same_user,omitempty"`
+	Uid       uint32 `protobuf:"varint,16,opt,name=uid,proto3" json:"uid,omitempty"`
+	User      string `protobuf:"bytes,17,opt,name=user,proto3" json:"user,omitempty"`
+	SameGroup bool   `protobuf:"varint,18,opt,name=same_group,json=sameGroup,proto3" json:"same_group,omitempty"`
+	Gid       uint32 `protobuf:"varint,19,opt,name=gid,proto3" json:"gid,omitempty"`
+	Group     string `protobuf:"bytes,20,opt,name=group,proto3" json:"group,omitempty"`
+	// What ChangeAttributesRequest may be able to change: the mode and group
+	// as an owner of all entries or root, the owner only as root. True if the
+	// core cannot tell who the user is on a server.
+	CanChangeMode  bool `protobuf:"varint,21,opt,name=can_change_mode,json=canChangeMode,proto3" json:"can_change_mode,omitempty"`
+	CanChangeUser  bool `protobuf:"varint,22,opt,name=can_change_user,json=canChangeUser,proto3" json:"can_change_user,omitempty"`
+	CanChangeGroup bool `protobuf:"varint,23,opt,name=can_change_group,json=canChangeGroup,proto3" json:"can_change_group,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PropertiesResponse) Reset() {
+	*x = PropertiesResponse{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PropertiesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PropertiesResponse) ProtoMessage() {}
+
+func (x *PropertiesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PropertiesResponse.ProtoReflect.Descriptor instead.
+func (*PropertiesResponse) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *PropertiesResponse) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *PropertiesResponse) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PropertiesResponse) GetType() DirEntry_Type {
+	if x != nil {
+		return x.Type
+	}
+	return DirEntry_TYPE_UNSPECIFIED
+}
+
+func (x *PropertiesResponse) GetTargetType() DirEntry_Type {
+	if x != nil {
+		return x.TargetType
+	}
+	return DirEntry_TYPE_UNSPECIFIED
+}
+
+func (x *PropertiesResponse) GetLinkTarget() string {
+	if x != nil {
+		return x.LinkTarget
+	}
+	return ""
+}
+
+func (x *PropertiesResponse) GetModifiedUnixMs() int64 {
+	if x != nil {
+		return x.ModifiedUnixMs
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetFolders() uint64 {
+	if x != nil {
+		return x.Folders
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetLinks() uint64 {
+	if x != nil {
+		return x.Links
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetHasMode() bool {
+	if x != nil {
+		return x.HasMode
+	}
+	return false
+}
+
+func (x *PropertiesResponse) GetModeAll() uint32 {
+	if x != nil {
+		return x.ModeAll
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetModeAny() uint32 {
+	if x != nil {
+		return x.ModeAny
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetHasOwner() bool {
+	if x != nil {
+		return x.HasOwner
+	}
+	return false
+}
+
+func (x *PropertiesResponse) GetSameUser() bool {
+	if x != nil {
+		return x.SameUser
+	}
+	return false
+}
+
+func (x *PropertiesResponse) GetUid() uint32 {
+	if x != nil {
+		return x.Uid
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *PropertiesResponse) GetSameGroup() bool {
+	if x != nil {
+		return x.SameGroup
+	}
+	return false
+}
+
+func (x *PropertiesResponse) GetGid() uint32 {
+	if x != nil {
+		return x.Gid
+	}
+	return 0
+}
+
+func (x *PropertiesResponse) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *PropertiesResponse) GetCanChangeMode() bool {
+	if x != nil {
+		return x.CanChangeMode
+	}
+	return false
+}
+
+func (x *PropertiesResponse) GetCanChangeUser() bool {
+	if x != nil {
+		return x.CanChangeUser
+	}
+	return false
+}
+
+func (x *PropertiesResponse) GetCanChangeGroup() bool {
+	if x != nil {
+		return x.CanChangeGroup
+	}
+	return false
+}
+
+// MeasureRequest counts entries of one folder and everything in them.
+// MeasureProgress events report the numbers so far; the response is the
+// last one. Links are counted, not followed.
+type MeasureRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Dir          string                 `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	// Entries of dir. Empty: dir itself.
+	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeasureRequest) Reset() {
+	*x = MeasureRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeasureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeasureRequest) ProtoMessage() {}
+
+func (x *MeasureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeasureRequest.ProtoReflect.Descriptor instead.
+func (*MeasureRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *MeasureRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *MeasureRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *MeasureRequest) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+type MeasureProgress struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Everything that is not a folder.
+	Files uint64 `protobuf:"varint,1,opt,name=files,proto3" json:"files,omitempty"`
+	// Folders, with those named in the request.
+	Folders uint64 `protobuf:"varint,2,opt,name=folders,proto3" json:"folders,omitempty"`
+	// Size of the regular files.
+	Bytes uint64 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// Folders that could not be read.
+	Unreadable    uint64 `protobuf:"varint,4,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeasureProgress) Reset() {
+	*x = MeasureProgress{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeasureProgress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeasureProgress) ProtoMessage() {}
+
+func (x *MeasureProgress) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeasureProgress.ProtoReflect.Descriptor instead.
+func (*MeasureProgress) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *MeasureProgress) GetFiles() uint64 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
+func (x *MeasureProgress) GetFolders() uint64 {
+	if x != nil {
+		return x.Folders
+	}
+	return 0
+}
+
+func (x *MeasureProgress) GetBytes() uint64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *MeasureProgress) GetUnreadable() uint64 {
+	if x != nil {
+		return x.Unreadable
+	}
+	return 0
+}
+
+// ChangeAttributesRequest changes the permissions, owner, or group of
+// entries of one folder. It works like DeleteRequest: CopyProgress events
+// (files_* count all entries), CopyQuestion events of KIND_FAILED and
+// KIND_UNSAFE, CopyPauseRequest, and cancelling. The response is a
+// CopyResponse: files counts the changed entries and those that were right
+// already, skipped the links left as they are. Errors: "unknown_user",
+// "unknown_group", "unsupported".
+//
+// Links are never followed. Their permissions stay, and on servers their
+// owner too (SFTP would change the file they point to).
+type ChangeAttributesRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId uint64                 `protobuf:"varint,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Dir          string                 `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	// Entries of dir. Empty: dir itself.
+	Names []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	// Only the bits in mode_mask change, to those in mode. As in
+	// PropertiesResponse.mode_all.
+	ModeMask uint32 `protobuf:"varint,4,opt,name=mode_mask,json=modeMask,proto3" json:"mode_mask,omitempty"`
+	Mode     uint32 `protobuf:"varint,5,opt,name=mode,proto3" json:"mode,omitempty"`
+	// A name or a number. Empty: keep it.
+	User  string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
+	Group string `protobuf:"bytes,7,opt,name=group,proto3" json:"group,omitempty"`
+	// Also everything in the folders.
+	Recursive bool `protobuf:"varint,8,opt,name=recursive,proto3" json:"recursive,omitempty"`
+	// Execute bits are only added to folders, and to files that somebody can
+	// execute already (X in chmod).
+	ExecuteIfAny  bool `protobuf:"varint,9,opt,name=execute_if_any,json=executeIfAny,proto3" json:"execute_if_any,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangeAttributesRequest) Reset() {
+	*x = ChangeAttributesRequest{}
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeAttributesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeAttributesRequest) ProtoMessage() {}
+
+func (x *ChangeAttributesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeAttributesRequest.ProtoReflect.Descriptor instead.
+func (*ChangeAttributesRequest) Descriptor() ([]byte, []int) {
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *ChangeAttributesRequest) GetConnectionId() uint64 {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return 0
+}
+
+func (x *ChangeAttributesRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *ChangeAttributesRequest) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *ChangeAttributesRequest) GetModeMask() uint32 {
+	if x != nil {
+		return x.ModeMask
+	}
+	return 0
+}
+
+func (x *ChangeAttributesRequest) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+func (x *ChangeAttributesRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *ChangeAttributesRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *ChangeAttributesRequest) GetRecursive() bool {
+	if x != nil {
+		return x.Recursive
+	}
+	return false
+}
+
+func (x *ChangeAttributesRequest) GetExecuteIfAny() bool {
+	if x != nil {
+		return x.ExecuteIfAny
+	}
+	return false
+}
+
 type CopyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Files int64                  `protobuf:"varint,1,opt,name=files,proto3" json:"files,omitempty"`
@@ -3296,7 +3952,7 @@ type CopyResponse struct {
 
 func (x *CopyResponse) Reset() {
 	*x = CopyResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3308,7 +3964,7 @@ func (x *CopyResponse) String() string {
 func (*CopyResponse) ProtoMessage() {}
 
 func (x *CopyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[36]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3321,7 +3977,7 @@ func (x *CopyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyResponse.ProtoReflect.Descriptor instead.
 func (*CopyResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{36}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *CopyResponse) GetFiles() int64 {
@@ -3377,7 +4033,7 @@ type FileReadRequest struct {
 
 func (x *FileReadRequest) Reset() {
 	*x = FileReadRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3389,7 +4045,7 @@ func (x *FileReadRequest) String() string {
 func (*FileReadRequest) ProtoMessage() {}
 
 func (x *FileReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[37]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3402,7 +4058,7 @@ func (x *FileReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileReadRequest.ProtoReflect.Descriptor instead.
 func (*FileReadRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{37}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *FileReadRequest) GetConnectionId() uint64 {
@@ -3469,7 +4125,7 @@ type FileReadStarted struct {
 
 func (x *FileReadStarted) Reset() {
 	*x = FileReadStarted{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[38]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3481,7 +4137,7 @@ func (x *FileReadStarted) String() string {
 func (*FileReadStarted) ProtoMessage() {}
 
 func (x *FileReadStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[38]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3494,7 +4150,7 @@ func (x *FileReadStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileReadStarted.ProtoReflect.Descriptor instead.
 func (*FileReadStarted) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{38}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *FileReadStarted) GetPath() string {
@@ -3555,7 +4211,7 @@ type FileReadPage struct {
 
 func (x *FileReadPage) Reset() {
 	*x = FileReadPage{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[39]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3567,7 +4223,7 @@ func (x *FileReadPage) String() string {
 func (*FileReadPage) ProtoMessage() {}
 
 func (x *FileReadPage) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[39]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3580,7 +4236,7 @@ func (x *FileReadPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileReadPage.ProtoReflect.Descriptor instead.
 func (*FileReadPage) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{39}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *FileReadPage) GetData() []byte {
@@ -3635,7 +4291,7 @@ type FileWriteRequest struct {
 
 func (x *FileWriteRequest) Reset() {
 	*x = FileWriteRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[40]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3647,7 +4303,7 @@ func (x *FileWriteRequest) String() string {
 func (*FileWriteRequest) ProtoMessage() {}
 
 func (x *FileWriteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[40]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3660,7 +4316,7 @@ func (x *FileWriteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileWriteRequest.ProtoReflect.Descriptor instead.
 func (*FileWriteRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{40}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *FileWriteRequest) GetConnectionId() uint64 {
@@ -3749,7 +4405,7 @@ type FileWriteNeed struct {
 
 func (x *FileWriteNeed) Reset() {
 	*x = FileWriteNeed{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[41]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3761,7 +4417,7 @@ func (x *FileWriteNeed) String() string {
 func (*FileWriteNeed) ProtoMessage() {}
 
 func (x *FileWriteNeed) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[41]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3774,7 +4430,7 @@ func (x *FileWriteNeed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileWriteNeed.ProtoReflect.Descriptor instead.
 func (*FileWriteNeed) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{41}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{46}
 }
 
 // FileWriteDataRequest answers FileWriteNeed. Up to 4 MiB each.
@@ -3789,7 +4445,7 @@ type FileWriteDataRequest struct {
 
 func (x *FileWriteDataRequest) Reset() {
 	*x = FileWriteDataRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[42]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3801,7 +4457,7 @@ func (x *FileWriteDataRequest) String() string {
 func (*FileWriteDataRequest) ProtoMessage() {}
 
 func (x *FileWriteDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[42]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3814,7 +4470,7 @@ func (x *FileWriteDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileWriteDataRequest.ProtoReflect.Descriptor instead.
 func (*FileWriteDataRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{42}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *FileWriteDataRequest) GetWriteId() uint64 {
@@ -3844,7 +4500,7 @@ type FileWriteResponse struct {
 
 func (x *FileWriteResponse) Reset() {
 	*x = FileWriteResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[43]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3856,7 +4512,7 @@ func (x *FileWriteResponse) String() string {
 func (*FileWriteResponse) ProtoMessage() {}
 
 func (x *FileWriteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[43]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3869,7 +4525,7 @@ func (x *FileWriteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileWriteResponse.ProtoReflect.Descriptor instead.
 func (*FileWriteResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{43}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *FileWriteResponse) GetSize() uint64 {
@@ -3904,7 +4560,7 @@ type CheckUpdateRequest struct {
 
 func (x *CheckUpdateRequest) Reset() {
 	*x = CheckUpdateRequest{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[44]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3916,7 +4572,7 @@ func (x *CheckUpdateRequest) String() string {
 func (*CheckUpdateRequest) ProtoMessage() {}
 
 func (x *CheckUpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[44]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3929,7 +4585,7 @@ func (x *CheckUpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckUpdateRequest.ProtoReflect.Descriptor instead.
 func (*CheckUpdateRequest) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{44}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{49}
 }
 
 type CheckUpdateResponse struct {
@@ -3946,7 +4602,7 @@ type CheckUpdateResponse struct {
 
 func (x *CheckUpdateResponse) Reset() {
 	*x = CheckUpdateResponse{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[45]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3958,7 +4614,7 @@ func (x *CheckUpdateResponse) String() string {
 func (*CheckUpdateResponse) ProtoMessage() {}
 
 func (x *CheckUpdateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[45]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3971,7 +4627,7 @@ func (x *CheckUpdateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckUpdateResponse.ProtoReflect.Descriptor instead.
 func (*CheckUpdateResponse) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{45}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CheckUpdateResponse) GetVersion() string {
@@ -4004,7 +4660,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[46]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4016,7 +4672,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[46]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4029,7 +4685,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{46}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{51}
 }
 
 type Error struct {
@@ -4044,7 +4700,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[47]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4056,7 +4712,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[47]
+	mi := &file_dirhatch_ipc_ipc_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4069,7 +4725,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{47}
+	return file_dirhatch_ipc_ipc_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Error) GetCode() string {
@@ -4097,8 +4753,7 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\bresponse\x18\x03 \x01(\v2\x16.dirhatch.ipc.ResponseH\x00R\bresponse\x12.\n" +
 	"\x06cancel\x18\x04 \x01(\v2\x14.dirhatch.ipc.CancelH\x00R\x06cancel\x12+\n" +
 	"\x05event\x18\x05 \x01(\v2\x13.dirhatch.ipc.EventH\x00R\x05eventB\x06\n" +
-	"\x04kind\"\xb2\n" +
-	"\n" +
+	"\x04kind\"\x85\f\n" +
 	"\aRequest\x122\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1a.dirhatch.ipc.HelloRequestH\x00R\x05hello\x12/\n" +
 	"\x04ping\x18\x02 \x01(\v2\x19.dirhatch.ipc.PingRequestH\x00R\x04ping\x129\n" +
@@ -4125,8 +4780,13 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\n" +
 	"file_write\x18\x12 \x01(\v2\x1e.dirhatch.ipc.FileWriteRequestH\x00R\tfileWrite\x12L\n" +
 	"\x0ffile_write_data\x18\x13 \x01(\v2\".dirhatch.ipc.FileWriteDataRequestH\x00R\rfileWriteData\x12E\n" +
-	"\fcheck_update\x18\x14 \x01(\v2 .dirhatch.ipc.CheckUpdateRequestH\x00R\vcheckUpdateB\x06\n" +
-	"\x04body\"\xd3\x05\n" +
+	"\fcheck_update\x18\x14 \x01(\v2 .dirhatch.ipc.CheckUpdateRequestH\x00R\vcheckUpdate\x12A\n" +
+	"\n" +
+	"properties\x18\x15 \x01(\v2\x1f.dirhatch.ipc.PropertiesRequestH\x00R\n" +
+	"properties\x128\n" +
+	"\ameasure\x18\x16 \x01(\v2\x1c.dirhatch.ipc.MeasureRequestH\x00R\ameasure\x12T\n" +
+	"\x11change_attributes\x18\x17 \x01(\v2%.dirhatch.ipc.ChangeAttributesRequestH\x00R\x10changeAttributesB\x06\n" +
+	"\x04body\"\x9f\x06\n" +
 	"\x05Event\x12H\n" +
 	"\x10list_dir_started\x18\x01 \x01(\v2\x1c.dirhatch.ipc.ListDirStartedH\x00R\x0elistDirStarted\x12?\n" +
 	"\rlist_dir_page\x18\x02 \x01(\v2\x19.dirhatch.ipc.ListDirPageH\x00R\vlistDirPage\x12J\n" +
@@ -4138,8 +4798,9 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x11file_read_started\x18\b \x01(\v2\x1d.dirhatch.ipc.FileReadStartedH\x00R\x0ffileReadStarted\x12B\n" +
 	"\x0efile_read_page\x18\t \x01(\v2\x1a.dirhatch.ipc.FileReadPageH\x00R\ffileReadPage\x12E\n" +
 	"\x0ffile_write_need\x18\n" +
-	" \x01(\v2\x1b.dirhatch.ipc.FileWriteNeedH\x00R\rfileWriteNeedB\x06\n" +
-	"\x04body\"\xd5\x05\n" +
+	" \x01(\v2\x1b.dirhatch.ipc.FileWriteNeedH\x00R\rfileWriteNeed\x12J\n" +
+	"\x10measure_progress\x18\v \x01(\v2\x1d.dirhatch.ipc.MeasureProgressH\x00R\x0fmeasureProgressB\x06\n" +
+	"\x04body\"\xd4\x06\n" +
 	"\bResponse\x123\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1b.dirhatch.ipc.HelloResponseH\x00R\x05hello\x120\n" +
 	"\x04ping\x18\x02 \x01(\v2\x1a.dirhatch.ipc.PingResponseH\x00R\x04ping\x12:\n" +
@@ -4153,7 +4814,11 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\n" +
 	"file_write\x18\n" +
 	" \x01(\v2\x1f.dirhatch.ipc.FileWriteResponseH\x00R\tfileWrite\x12F\n" +
-	"\fcheck_update\x18\v \x01(\v2!.dirhatch.ipc.CheckUpdateResponseH\x00R\vcheckUpdate\x12+\n" +
+	"\fcheck_update\x18\v \x01(\v2!.dirhatch.ipc.CheckUpdateResponseH\x00R\vcheckUpdate\x12B\n" +
+	"\n" +
+	"properties\x18\f \x01(\v2 .dirhatch.ipc.PropertiesResponseH\x00R\n" +
+	"properties\x129\n" +
+	"\ameasure\x18\r \x01(\v2\x1d.dirhatch.ipc.MeasureProgressH\x00R\ameasure\x12+\n" +
 	"\x05error\x18\x0f \x01(\v2\x13.dirhatch.ipc.ErrorH\x00R\x05errorB\x06\n" +
 	"\x04body\"\b\n" +
 	"\x06Cancel\")\n" +
@@ -4324,7 +4989,60 @@ const file_dirhatch_ipc_ipc_proto_rawDesc = "" +
 	"\x05names\x18\x03 \x03(\tR\x05names\"I\n" +
 	"\x0eMakeDirRequest\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"l\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"`\n" +
+	"\x11PropertiesRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\x12\x14\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\"\xca\x05\n" +
+	"\x12PropertiesResponse\x12\x1a\n" +
+	"\blocation\x18\x01 \x01(\tR\blocation\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x04R\x05count\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12/\n" +
+	"\x04type\x18\x04 \x01(\x0e2\x1b.dirhatch.ipc.DirEntry.TypeR\x04type\x12<\n" +
+	"\vtarget_type\x18\x05 \x01(\x0e2\x1b.dirhatch.ipc.DirEntry.TypeR\n" +
+	"targetType\x12\x1f\n" +
+	"\vlink_target\x18\x06 \x01(\tR\n" +
+	"linkTarget\x12(\n" +
+	"\x10modified_unix_ms\x18\a \x01(\x03R\x0emodifiedUnixMs\x12\x18\n" +
+	"\afolders\x18\b \x01(\x04R\afolders\x12\x14\n" +
+	"\x05links\x18\t \x01(\x04R\x05links\x12\x12\n" +
+	"\x04size\x18\n" +
+	" \x01(\x04R\x04size\x12\x19\n" +
+	"\bhas_mode\x18\v \x01(\bR\ahasMode\x12\x19\n" +
+	"\bmode_all\x18\f \x01(\rR\amodeAll\x12\x19\n" +
+	"\bmode_any\x18\r \x01(\rR\amodeAny\x12\x1b\n" +
+	"\thas_owner\x18\x0e \x01(\bR\bhasOwner\x12\x1b\n" +
+	"\tsame_user\x18\x0f \x01(\bR\bsameUser\x12\x10\n" +
+	"\x03uid\x18\x10 \x01(\rR\x03uid\x12\x12\n" +
+	"\x04user\x18\x11 \x01(\tR\x04user\x12\x1d\n" +
+	"\n" +
+	"same_group\x18\x12 \x01(\bR\tsameGroup\x12\x10\n" +
+	"\x03gid\x18\x13 \x01(\rR\x03gid\x12\x14\n" +
+	"\x05group\x18\x14 \x01(\tR\x05group\x12&\n" +
+	"\x0fcan_change_mode\x18\x15 \x01(\bR\rcanChangeMode\x12&\n" +
+	"\x0fcan_change_user\x18\x16 \x01(\bR\rcanChangeUser\x12(\n" +
+	"\x10can_change_group\x18\x17 \x01(\bR\x0ecanChangeGroup\"]\n" +
+	"\x0eMeasureRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\x12\x14\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\"w\n" +
+	"\x0fMeasureProgress\x12\x14\n" +
+	"\x05files\x18\x01 \x01(\x04R\x05files\x12\x18\n" +
+	"\afolders\x18\x02 \x01(\x04R\afolders\x12\x14\n" +
+	"\x05bytes\x18\x03 \x01(\x04R\x05bytes\x12\x1e\n" +
+	"\n" +
+	"unreadable\x18\x04 \x01(\x04R\n" +
+	"unreadable\"\x85\x02\n" +
+	"\x17ChangeAttributesRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\x04R\fconnectionId\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\x12\x14\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\x12\x1b\n" +
+	"\tmode_mask\x18\x04 \x01(\rR\bmodeMask\x12\x12\n" +
+	"\x04mode\x18\x05 \x01(\rR\x04mode\x12\x12\n" +
+	"\x04user\x18\x06 \x01(\tR\x04user\x12\x14\n" +
+	"\x05group\x18\a \x01(\tR\x05group\x12\x1c\n" +
+	"\trecursive\x18\b \x01(\bR\trecursive\x12$\n" +
+	"\x0eexecute_if_any\x18\t \x01(\bR\fexecuteIfAny\"l\n" +
 	"\fCopyResponse\x12\x14\n" +
 	"\x05files\x18\x01 \x01(\x03R\x05files\x12\x14\n" +
 	"\x05bytes\x18\x02 \x01(\x03R\x05bytes\x12\x18\n" +
@@ -4392,7 +5110,7 @@ func file_dirhatch_ipc_ipc_proto_rawDescGZIP() []byte {
 }
 
 var file_dirhatch_ipc_ipc_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_dirhatch_ipc_ipc_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(DirEntry_Type)(0),               // 0: dirhatch.ipc.DirEntry.Type
 	(ConnectRequest_ForwardAgent)(0), // 1: dirhatch.ipc.ConnectRequest.ForwardAgent
@@ -4435,18 +5153,23 @@ var file_dirhatch_ipc_ipc_proto_goTypes = []any{
 	(*CopyPauseRequest)(nil),         // 38: dirhatch.ipc.CopyPauseRequest
 	(*DeleteRequest)(nil),            // 39: dirhatch.ipc.DeleteRequest
 	(*MakeDirRequest)(nil),           // 40: dirhatch.ipc.MakeDirRequest
-	(*CopyResponse)(nil),             // 41: dirhatch.ipc.CopyResponse
-	(*FileReadRequest)(nil),          // 42: dirhatch.ipc.FileReadRequest
-	(*FileReadStarted)(nil),          // 43: dirhatch.ipc.FileReadStarted
-	(*FileReadPage)(nil),             // 44: dirhatch.ipc.FileReadPage
-	(*FileWriteRequest)(nil),         // 45: dirhatch.ipc.FileWriteRequest
-	(*FileWriteNeed)(nil),            // 46: dirhatch.ipc.FileWriteNeed
-	(*FileWriteDataRequest)(nil),     // 47: dirhatch.ipc.FileWriteDataRequest
-	(*FileWriteResponse)(nil),        // 48: dirhatch.ipc.FileWriteResponse
-	(*CheckUpdateRequest)(nil),       // 49: dirhatch.ipc.CheckUpdateRequest
-	(*CheckUpdateResponse)(nil),      // 50: dirhatch.ipc.CheckUpdateResponse
-	(*Ack)(nil),                      // 51: dirhatch.ipc.Ack
-	(*Error)(nil),                    // 52: dirhatch.ipc.Error
+	(*PropertiesRequest)(nil),        // 41: dirhatch.ipc.PropertiesRequest
+	(*PropertiesResponse)(nil),       // 42: dirhatch.ipc.PropertiesResponse
+	(*MeasureRequest)(nil),           // 43: dirhatch.ipc.MeasureRequest
+	(*MeasureProgress)(nil),          // 44: dirhatch.ipc.MeasureProgress
+	(*ChangeAttributesRequest)(nil),  // 45: dirhatch.ipc.ChangeAttributesRequest
+	(*CopyResponse)(nil),             // 46: dirhatch.ipc.CopyResponse
+	(*FileReadRequest)(nil),          // 47: dirhatch.ipc.FileReadRequest
+	(*FileReadStarted)(nil),          // 48: dirhatch.ipc.FileReadStarted
+	(*FileReadPage)(nil),             // 49: dirhatch.ipc.FileReadPage
+	(*FileWriteRequest)(nil),         // 50: dirhatch.ipc.FileWriteRequest
+	(*FileWriteNeed)(nil),            // 51: dirhatch.ipc.FileWriteNeed
+	(*FileWriteDataRequest)(nil),     // 52: dirhatch.ipc.FileWriteDataRequest
+	(*FileWriteResponse)(nil),        // 53: dirhatch.ipc.FileWriteResponse
+	(*CheckUpdateRequest)(nil),       // 54: dirhatch.ipc.CheckUpdateRequest
+	(*CheckUpdateResponse)(nil),      // 55: dirhatch.ipc.CheckUpdateResponse
+	(*Ack)(nil),                      // 56: dirhatch.ipc.Ack
+	(*Error)(nil),                    // 57: dirhatch.ipc.Error
 }
 var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	6,  // 0: dirhatch.ipc.Envelope.request:type_name -> dirhatch.ipc.Request
@@ -4469,44 +5192,52 @@ var file_dirhatch_ipc_ipc_proto_depIdxs = []int32{
 	39, // 17: dirhatch.ipc.Request.delete_files:type_name -> dirhatch.ipc.DeleteRequest
 	40, // 18: dirhatch.ipc.Request.make_dir:type_name -> dirhatch.ipc.MakeDirRequest
 	31, // 19: dirhatch.ipc.Request.lend_open:type_name -> dirhatch.ipc.LendOpenRequest
-	42, // 20: dirhatch.ipc.Request.file_read:type_name -> dirhatch.ipc.FileReadRequest
-	45, // 21: dirhatch.ipc.Request.file_write:type_name -> dirhatch.ipc.FileWriteRequest
-	47, // 22: dirhatch.ipc.Request.file_write_data:type_name -> dirhatch.ipc.FileWriteDataRequest
-	49, // 23: dirhatch.ipc.Request.check_update:type_name -> dirhatch.ipc.CheckUpdateRequest
-	15, // 24: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
-	16, // 25: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
-	22, // 26: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
-	23, // 27: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
-	27, // 28: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
-	35, // 29: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
-	36, // 30: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
-	43, // 31: dirhatch.ipc.Event.file_read_started:type_name -> dirhatch.ipc.FileReadStarted
-	44, // 32: dirhatch.ipc.Event.file_read_page:type_name -> dirhatch.ipc.FileReadPage
-	46, // 33: dirhatch.ipc.Event.file_write_need:type_name -> dirhatch.ipc.FileWriteNeed
-	11, // 34: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
-	13, // 35: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
-	17, // 36: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
-	24, // 37: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
-	25, // 38: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
-	29, // 39: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
-	33, // 40: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
-	51, // 41: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
-	41, // 42: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
-	48, // 43: dirhatch.ipc.Response.file_write:type_name -> dirhatch.ipc.FileWriteResponse
-	50, // 44: dirhatch.ipc.Response.check_update:type_name -> dirhatch.ipc.CheckUpdateResponse
-	52, // 45: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
-	18, // 46: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
-	0,  // 47: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
-	0,  // 48: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
-	1,  // 49: dirhatch.ipc.ConnectRequest.forward_agent:type_name -> dirhatch.ipc.ConnectRequest.ForwardAgent
-	2,  // 50: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
-	3,  // 51: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
-	4,  // 52: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
-	53, // [53:53] is the sub-list for method output_type
-	53, // [53:53] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	47, // 20: dirhatch.ipc.Request.file_read:type_name -> dirhatch.ipc.FileReadRequest
+	50, // 21: dirhatch.ipc.Request.file_write:type_name -> dirhatch.ipc.FileWriteRequest
+	52, // 22: dirhatch.ipc.Request.file_write_data:type_name -> dirhatch.ipc.FileWriteDataRequest
+	54, // 23: dirhatch.ipc.Request.check_update:type_name -> dirhatch.ipc.CheckUpdateRequest
+	41, // 24: dirhatch.ipc.Request.properties:type_name -> dirhatch.ipc.PropertiesRequest
+	43, // 25: dirhatch.ipc.Request.measure:type_name -> dirhatch.ipc.MeasureRequest
+	45, // 26: dirhatch.ipc.Request.change_attributes:type_name -> dirhatch.ipc.ChangeAttributesRequest
+	15, // 27: dirhatch.ipc.Event.list_dir_started:type_name -> dirhatch.ipc.ListDirStarted
+	16, // 28: dirhatch.ipc.Event.list_dir_page:type_name -> dirhatch.ipc.ListDirPage
+	22, // 29: dirhatch.ipc.Event.terminal_started:type_name -> dirhatch.ipc.TerminalStarted
+	23, // 30: dirhatch.ipc.Event.terminal_output:type_name -> dirhatch.ipc.TerminalOutput
+	27, // 31: dirhatch.ipc.Event.connect_prompt:type_name -> dirhatch.ipc.ConnectPrompt
+	35, // 32: dirhatch.ipc.Event.copy_progress:type_name -> dirhatch.ipc.CopyProgress
+	36, // 33: dirhatch.ipc.Event.copy_question:type_name -> dirhatch.ipc.CopyQuestion
+	48, // 34: dirhatch.ipc.Event.file_read_started:type_name -> dirhatch.ipc.FileReadStarted
+	49, // 35: dirhatch.ipc.Event.file_read_page:type_name -> dirhatch.ipc.FileReadPage
+	51, // 36: dirhatch.ipc.Event.file_write_need:type_name -> dirhatch.ipc.FileWriteNeed
+	44, // 37: dirhatch.ipc.Event.measure_progress:type_name -> dirhatch.ipc.MeasureProgress
+	11, // 38: dirhatch.ipc.Response.hello:type_name -> dirhatch.ipc.HelloResponse
+	13, // 39: dirhatch.ipc.Response.ping:type_name -> dirhatch.ipc.PingResponse
+	17, // 40: dirhatch.ipc.Response.list_dir:type_name -> dirhatch.ipc.ListDirResponse
+	24, // 41: dirhatch.ipc.Response.terminal_exited:type_name -> dirhatch.ipc.TerminalExited
+	25, // 42: dirhatch.ipc.Response.terminal_ack:type_name -> dirhatch.ipc.TerminalAck
+	29, // 43: dirhatch.ipc.Response.connect:type_name -> dirhatch.ipc.ConnectResponse
+	33, // 44: dirhatch.ipc.Response.list_ssh_hosts:type_name -> dirhatch.ipc.ListSshHostsResponse
+	56, // 45: dirhatch.ipc.Response.ack:type_name -> dirhatch.ipc.Ack
+	46, // 46: dirhatch.ipc.Response.copy:type_name -> dirhatch.ipc.CopyResponse
+	53, // 47: dirhatch.ipc.Response.file_write:type_name -> dirhatch.ipc.FileWriteResponse
+	55, // 48: dirhatch.ipc.Response.check_update:type_name -> dirhatch.ipc.CheckUpdateResponse
+	42, // 49: dirhatch.ipc.Response.properties:type_name -> dirhatch.ipc.PropertiesResponse
+	44, // 50: dirhatch.ipc.Response.measure:type_name -> dirhatch.ipc.MeasureProgress
+	57, // 51: dirhatch.ipc.Response.error:type_name -> dirhatch.ipc.Error
+	18, // 52: dirhatch.ipc.ListDirPage.entries:type_name -> dirhatch.ipc.DirEntry
+	0,  // 53: dirhatch.ipc.DirEntry.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 54: dirhatch.ipc.DirEntry.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	1,  // 55: dirhatch.ipc.ConnectRequest.forward_agent:type_name -> dirhatch.ipc.ConnectRequest.ForwardAgent
+	2,  // 56: dirhatch.ipc.ConnectPrompt.kind:type_name -> dirhatch.ipc.ConnectPrompt.Kind
+	3,  // 57: dirhatch.ipc.CopyQuestion.kind:type_name -> dirhatch.ipc.CopyQuestion.Kind
+	4,  // 58: dirhatch.ipc.CopyAnswerRequest.action:type_name -> dirhatch.ipc.CopyAnswerRequest.Action
+	0,  // 59: dirhatch.ipc.PropertiesResponse.type:type_name -> dirhatch.ipc.DirEntry.Type
+	0,  // 60: dirhatch.ipc.PropertiesResponse.target_type:type_name -> dirhatch.ipc.DirEntry.Type
+	61, // [61:61] is the sub-list for method output_type
+	61, // [61:61] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_dirhatch_ipc_ipc_proto_init() }
@@ -4541,6 +5272,9 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Request_FileWrite)(nil),
 		(*Request_FileWriteData)(nil),
 		(*Request_CheckUpdate)(nil),
+		(*Request_Properties)(nil),
+		(*Request_Measure)(nil),
+		(*Request_ChangeAttributes)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_ListDirStarted)(nil),
@@ -4553,6 +5287,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Event_FileReadStarted)(nil),
 		(*Event_FileReadPage)(nil),
 		(*Event_FileWriteNeed)(nil),
+		(*Event_MeasureProgress)(nil),
 	}
 	file_dirhatch_ipc_ipc_proto_msgTypes[3].OneofWrappers = []any{
 		(*Response_Hello)(nil),
@@ -4566,6 +5301,8 @@ func file_dirhatch_ipc_ipc_proto_init() {
 		(*Response_Copy)(nil),
 		(*Response_FileWrite)(nil),
 		(*Response_CheckUpdate)(nil),
+		(*Response_Properties)(nil),
+		(*Response_Measure)(nil),
 		(*Response_Error)(nil),
 	}
 	type x struct{}
@@ -4574,7 +5311,7 @@ func file_dirhatch_ipc_ipc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dirhatch_ipc_ipc_proto_rawDesc), len(file_dirhatch_ipc_ipc_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   48,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

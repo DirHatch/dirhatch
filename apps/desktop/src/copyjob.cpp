@@ -94,7 +94,23 @@ void CopyJob::connectNext()
 
 void CopyJob::sendRequest()
 {
-    if (m_spec.remove) {
+    if (m_spec.kind == Kind::Attributes) {
+        ipc::ChangeAttributesRequest change;
+        change.setConnectionId(m_srcConnection);
+        change.setDir(m_spec.srcDir);
+        change.setNames(m_spec.names);
+        change.setModeMask(m_spec.attributes.modeMask);
+        change.setMode(m_spec.attributes.mode);
+        change.setUser(m_spec.attributes.user);
+        change.setGroup(m_spec.attributes.group);
+        change.setRecursive(m_spec.attributes.recursive);
+        change.setExecuteIfAny(m_spec.attributes.executeIfAny);
+        ipc::Request request;
+        request.setChangeAttributes(change);
+        run(request);
+        return;
+    }
+    if (m_spec.kind == Kind::Delete) {
         ipc::DeleteRequest remove;
         remove.setConnectionId(m_srcConnection);
         remove.setDir(m_spec.srcDir);
@@ -110,7 +126,7 @@ void CopyJob::sendRequest()
     copy.setNames(m_spec.names);
     copy.setDstConnectionId(m_dstConnection);
     copy.setDest(m_spec.dest);
-    copy.setMove(m_spec.move);
+    copy.setMove(m_spec.kind == Kind::Move);
     copy.setDirect(m_spec.direct);
     ipc::Request request;
     request.setCopy(copy);
@@ -222,7 +238,8 @@ void CopyJob::onFinished(const ipc::Response &response)
     const bool own =
         code == QLatin1String("into_itself") || code == QLatin1String("same_file") ||
         code == QLatin1String("not_a_folder") || code == QLatin1String("transfer_failed") ||
-        code == QLatin1String("invalid_name") || code == QLatin1String("direct_failed");
+        code == QLatin1String("invalid_name") || code == QLatin1String("direct_failed") ||
+        code == QLatin1String("unknown_user") || code == QLatin1String("unknown_group");
     QString message = own ? response.error().message()
                           : ConnectionManager::errorText(code, response.error().message());
     if (!message.isEmpty())

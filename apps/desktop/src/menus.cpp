@@ -110,6 +110,9 @@ void MainWindow::createMenus()
             keys({Qt::ALT | Qt::CTRL | Qt::Key_R}, {Qt::SHIFT | Qt::ALT | Qt::Key_R},
                  {Qt::CTRL | Qt::ALT | Qt::Key_R}),
             [tab] { tab()->revealInFileManager(); }),
+        add(file, IsMac ? tr("Get Info…") : tr("P&roperties…"),
+            keys({Qt::CTRL | Qt::Key_I}, enterKeys(Qt::AltModifier)),
+            [tab] { tab()->startProperties(); }),
     };
     file->addSeparator();
 #ifdef Q_OS_WIN

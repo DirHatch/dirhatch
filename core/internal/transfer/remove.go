@@ -23,21 +23,8 @@ const (
 // about like when copying; a folder stays if anything in it does.
 // Result.Files counts the removed entries, folders included.
 func Remove(ctx context.Context, opts Options) (Result, error) {
-	j := &job{Options: opts, ctx: ctx}
-	if j.Pause == nil {
-		j.Pause = &Gate{}
-	}
-	err := j.remove()
-	j.progress.Current = ""
-	j.report(true)
-	if err != nil && (errors.Is(err, ErrCancelled) || ctx.Err() != nil) {
-		return j.result, &Error{Code: CodeCancelled, Err: errors.New("cancelled")}
-	}
-	var fatal *Error
-	if err != nil && !errors.As(err, &fatal) {
-		err = &Error{Code: CodeFailed, Err: err}
-	}
-	return j.result, err
+	j := newJob(ctx, opts)
+	return j.finish(j.remove())
 }
 
 func (j *job) remove() error {

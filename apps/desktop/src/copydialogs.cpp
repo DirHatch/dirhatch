@@ -56,6 +56,22 @@ QString fileName(const QString &path)
     return path.mid(cut + 1);
 }
 
+// What a job does, for window titles and the status bar.
+QString activity(const CopyJob *job)
+{
+    switch (job->spec().kind) {
+    case CopyJob::Kind::Copy:
+        break;
+    case CopyJob::Kind::Move:
+        return CopyProgressDialog::tr("Moving");
+    case CopyJob::Kind::Delete:
+        return CopyProgressDialog::tr("Deleting");
+    case CopyJob::Kind::Attributes:
+        return CopyProgressDialog::tr("Changing");
+    }
+    return CopyProgressDialog::tr("Copying");
+}
+
 } // namespace
 
 bool askCopyDestination(QWidget *parent, bool move, const QStringList &names, QString *dest,
@@ -157,11 +173,15 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
         const quint32 id = question.questionId();
         const bool exists = question.kind() == ipc::CopyQuestion::Kind::KIND_EXISTS;
         const bool unsafe = question.kind() == ipc::CopyQuestion::Kind::KIND_UNSAFE;
+        const CopyJob::Kind kind = target->spec().kind;
 
         QDialog dialog(owner);
         dialog.setWindowTitle(exists   ? QDialog::tr("File Exists")
                               : unsafe ? QDialog::tr("Folder Others Can Change")
-                                       : QDialog::tr("Copy Error"));
+                              : kind == CopyJob::Kind::Move       ? QDialog::tr("Move Error")
+                              : kind == CopyJob::Kind::Delete     ? QDialog::tr("Delete Error")
+                              : kind == CopyJob::Kind::Attributes ? QDialog::tr("Properties Error")
+                                                                  : QDialog::tr("Copy Error"));
         auto *layout = new QVBoxLayout(&dialog);
         // Names and errors come from the disk or a server: not rich text.
         const auto plain = [&dialog](const QString &text) {
@@ -194,17 +214,21 @@ void askCopyQuestion(QWidget *parent, CopyJob *job, const ipc::CopyQuestion &que
             path->setTextInteractionFlags(Qt::TextSelectableByMouse);
             layout->addWidget(path);
         } else if (unsafe) {
-            auto *text = plain(
-                QDialog::tr("This panel works as root, and %1. They could swap a folder there "
-                            "for a link, and DirHatch would change other files as root.\n\n"
-                            "Continue only if you trust them.\n\nFolder: %2")
-                    .arg(question.error(), question.src()));
+            auto *text =
+                plain(QDialog::tr("This panel works as root, and %1. They could swap an item there "
+                                  "for a link, and DirHatch would change other files as root.\n\n"
+                                  "Continue only if you trust them.\n\nFolder: %2")
+                          .arg(question.error(), question.src()));
             text->setWordWrap(true);
             text->setTextInteractionFlags(Qt::TextSelectableByMouse);
             layout->addWidget(text);
         } else {
-            auto *text = plain(QDialog::tr("Could not copy “%1”:\n%2")
-                                   .arg(fileName(question.src()), question.error()));
+            const QString failed =
+                kind == CopyJob::Kind::Move         ? QDialog::tr("Could not move “%1”:\n%2")
+                : kind == CopyJob::Kind::Delete     ? QDialog::tr("Could not delete “%1”:\n%2")
+                : kind == CopyJob::Kind::Attributes ? QDialog::tr("Could not change “%1”:\n%2")
+                                                    : QDialog::tr("Could not copy “%1”:\n%2");
+            auto *text = plain(failed.arg(fileName(question.src()), question.error()));
             text->setWordWrap(true);
             text->setTextInteractionFlags(Qt::TextSelectableByMouse);
             layout->addWidget(text);
@@ -278,9 +302,7 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
     , m_speed(new QLabel(this))
     , m_pause(new QPushButton(this))
 {
-    setWindowTitle(job->spec().remove ? tr("Deleting")
-                   : job->spec().move ? tr("Moving")
-                                      : tr("Copying"));
+    setWindowTitle(activity(job));
     m_baseTitle = windowTitle();
     setMinimumWidth(520);
     m_title->setTextFormat(Qt::PlainText);
@@ -288,7 +310,7 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
     m_bar->setRange(0, 1000);
 
     auto *background = new QPushButton(tr("Background"), this);
-    background->setToolTip(tr("Hide this window; the copy goes on. Click its button in the "
+    background->setToolTip(tr("Hide this window; the work goes on. Click its button in the "
                               "status bar to show it again."));
     auto *cancel = new QPushButton(tr("Cancel"), this);
     connect(background, &QPushButton::clicked, this, &QDialog::hide);
@@ -316,7 +338,7 @@ CopyProgressDialog::CopyProgressDialog(CopyJob *job, QWidget *parent)
 QString CopyProgressDialog::method(const CopyJob *job)
 {
     const CopyJob::Spec &spec = job->spec();
-    if (spec.remove)
+    if (spec.inPlace())
         return {};
     if (!job->progress().method.isEmpty())
         return job->progress().method;
@@ -332,9 +354,7 @@ QString CopyProgressDialog::method(const CopyJob *job)
 QString CopyProgressDialog::summary(const CopyJob *job)
 {
     const CopyJob::Progress &p = job->progress();
-    const QString verb = job->spec().remove ? tr("Deleting")
-                         : job->spec().move ? tr("Moving")
-                                            : tr("Copying");
+    const QString verb = activity(job);
     const int percent = p.bytesTotal > 0   ? int(p.bytesDone * 100 / p.bytesTotal)
                         : p.filesTotal > 0 ? int(p.filesDone * 100 / p.filesTotal)
                                            : 0;
@@ -353,28 +373,30 @@ void CopyProgressDialog::update()
     const CopyJob::Progress &p = m_job->progress();
     const QString what = spec.names.size() == 1 ? QStringLiteral("“%1”").arg(spec.names.first())
                                                 : tr("%n item(s)", nullptr, int(spec.names.size()));
-    if (spec.remove)
-        m_title->setText(tr("Deleting %1 in %2")
-                             .arg(what, spec.srcDestination.isEmpty()
-                                            ? spec.srcDir
-                                            : spec.srcDestination + u':' + spec.srcDir));
+    const bool move = spec.kind == CopyJob::Kind::Move;
+    if (spec.inPlace())
+        m_title->setText(
+            (spec.kind == CopyJob::Kind::Delete ? tr("Deleting %1 in %2") : tr("Changing %1 in %2"))
+                .arg(what, spec.srcDestination.isEmpty()
+                               ? spec.srcDir
+                               : spec.srcDestination + u':' + spec.srcDir));
     else if (spec.direct)
-        m_title->setText((spec.move ? tr("Moving %1 directly from %2 to %3 with %4")
-                                    : tr("Copying %1 directly from %2 to %3 with %4"))
+        m_title->setText((move ? tr("Moving %1 directly from %2 to %3 with %4")
+                               : tr("Copying %1 directly from %2 to %3 with %4"))
                              .arg(what, spec.srcDestination, spec.dstDestination + u':' + spec.dest,
                                   method(m_job)));
     else if (p.onServer)
         m_title->setText(
-            (spec.move ? tr("Moving %1 to %2 on the server") : tr("Copying %1 to %2 on the server"))
+            (move ? tr("Moving %1 to %2 on the server") : tr("Copying %1 to %2 on the server"))
                 .arg(what, spec.dstDestination + u':' + spec.dest));
     else if (!spec.srcDestination.isEmpty() && !spec.dstDestination.isEmpty() &&
              spec.srcDestination != spec.dstDestination)
         m_title->setText(
-            (spec.move ? tr("Moving %1 from %2 to %3 through this computer (SFTP)")
-                       : tr("Copying %1 from %2 to %3 through this computer (SFTP)"))
+            (move ? tr("Moving %1 from %2 to %3 through this computer (SFTP)")
+                  : tr("Copying %1 from %2 to %3 through this computer (SFTP)"))
                 .arg(what, spec.srcDestination, spec.dstDestination + u':' + spec.dest));
     else
-        m_title->setText((spec.move ? tr("Moving %1 to %2") : tr("Copying %1 to %2"))
+        m_title->setText((move ? tr("Moving %1 to %2") : tr("Copying %1 to %2"))
                              .arg(what, spec.dstDestination.isEmpty()
                                             ? spec.dest
                                             : spec.dstDestination + u':' + spec.dest));
@@ -385,9 +407,10 @@ void CopyProgressDialog::update()
     if (m_job->state() == CopyJob::State::Connecting || p.scanning) {
         m_bar->setRange(0, 0); // busy
         m_counts->setText(m_job->state() == CopyJob::State::Connecting ? tr("Connecting…")
-                          : spec.remove ? tr("Counting… %n item(s)", nullptr, int(p.filesTotal))
-                                        : tr("Counting… %n file(s), %1", nullptr, int(p.filesTotal))
-                                              .arg(dataSize(p.bytesTotal)));
+                          : spec.inPlace()
+                              ? tr("Counting… %n item(s)", nullptr, int(p.filesTotal))
+                              : tr("Counting… %n file(s), %1", nullptr, int(p.filesTotal))
+                                    .arg(dataSize(p.bytesTotal)));
         m_speed->clear();
     } else {
         m_bar->setRange(0, 1000);
@@ -395,7 +418,7 @@ void CopyProgressDialog::update()
                             : p.filesTotal > 0 ? double(p.filesDone) / double(p.filesTotal)
                                                : 0.0;
         m_bar->setValue(int(part * 1000));
-        if (spec.remove)
+        if (spec.inPlace())
             m_counts->setText(tr("%1 of %n item(s)", nullptr, int(p.filesTotal)).arg(p.filesDone));
         else
             m_counts->setText(tr("%1 of %n file(s), %2 of %3", nullptr, int(p.filesTotal))

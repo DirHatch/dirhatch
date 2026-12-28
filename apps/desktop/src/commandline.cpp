@@ -138,9 +138,10 @@ bool CommandLine::takesKey(const QKeyEvent *event) const
         return true;
     if (event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))
         return false;
-    // Enter runs the line, also with Shift still held.
+    // Enter runs the line, also with Shift still held. Alt+Enter does not:
+    // it is Properties.
     if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
-        return true;
+        return !(event->modifiers() & Qt::AltModifier);
     switch (event->key()) {
     case Qt::Key_Backspace:
     case Qt::Key_Delete:
