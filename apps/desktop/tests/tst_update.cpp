@@ -20,6 +20,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QTest>
 #include <QTextBrowser>
 
@@ -44,6 +45,15 @@ class TestUpdate : public QObject
             ++m_checks;
             done(result);
         });
+    }
+
+    // The next checks wait, and the test answers them: m_pending holds one
+    // Done for each request.
+    void answerLater()
+    {
+        m_pending.clear();
+        UpdateChecker::instance()->setFetch(
+            [this](const UpdateChecker::Done &done) { m_pending.append(done); });
     }
 
     static QPointer<UpdateDialog> dialog()
@@ -78,6 +88,7 @@ class TestUpdate : public QObject
 
     int m_checks = 0;
     QList<QUrl> m_opened;
+    QList<UpdateChecker::Done> m_pending;
 
 public slots:
     void openUrl(const QUrl &url) { m_opened.append(url); }
@@ -178,6 +189,101 @@ private slots:
         nextDay();
         QCOMPARE(found.size(), 2);
         QCOMPARE(checker->available()->version, QStringLiteral("0.5.0"));
+    }
+
+    void sharesARunningCheck()
+    {
+        UpdateChecker *checker = UpdateChecker::instance();
+        CoreClient core(QStringLiteral("not started"));
+        MainWindow window(&core);
+        window.show();
+        connect(checker, &UpdateChecker::found, &window, &MainWindow::announceUpdate);
+        QSignalSpy found(checker, &UpdateChecker::found);
+        const UpdateChecker::Result newer{{}, update(QStringLiteral("0.4.0"))};
+        // The user asks during an automatic check, for a version they skipped.
+        checker->skip(QStringLiteral("0.4.0"));
+        answerLater();
+        checker->checkIfDue();
+        window.checkForUpdates();
+        QCOMPARE(m_pending.size(), 1);
+        m_pending.first()(newer);
+        QPointer<UpdateDialog> shown = dialog();
+        QVERIFY(shown);
+        QVERIFY(!shown->testAttribute(Qt::WA_ShowWithoutActivating));
+        QVERIFY(checker->available());
+        // Dismissed: nothing opens it again.
+        click(shown, QStringLiteral("Remind Me Later"));
+        QTRY_VERIFY(!shown);
+        checker->checkIfDue();
+        QCOMPARE(m_pending.size(), 1);
+        QCOMPARE(found.size(), 0);
+        QVERIFY(!dialog());
+
+        // The other way round: an automatic check falls due during the user's.
+        QSettings().clear();
+        answerLater();
+        int answers = 0;
+        const auto count = [&answers](const UpdateChecker::Result &) { ++answers; };
+        checker->checkNow(count);
+        checker->checkIfDue();
+        checker->checkNow(count);
+        QCOMPARE(m_pending.size(), 1);
+        m_pending.first()(newer);
+        QCOMPARE(answers, 2);
+        QCOMPARE(found.size(), 0);
+
+        // A failure reaches the user too, and the next check asks again.
+        answerLater();
+        checker->checkNow(count);
+        m_pending.first()({QStringLiteral("no network"), {}});
+        QCOMPARE(answers, 3);
+        checker->checkNow(count);
+        QCOMPARE(m_pending.size(), 2);
+        m_pending.last()({});
+        QCOMPARE(answers, 4);
+    }
+
+    void automaticSwitchesAgree()
+    {
+        UpdateChecker *checker = UpdateChecker::instance();
+        CoreClient core(QStringLiteral("not started"));
+        MainWindow first(&core);
+        MainWindow second(&core);
+        const QString text = QStringLiteral("Check for Updates &Automatically");
+        QAction *inFirst = action(first, text);
+        QAction *inSecond = action(second, text);
+        QVERIFY(inFirst && inSecond);
+        QPointer<UpdateDialog> shown =
+            UpdateDialog::present(update(QStringLiteral("0.4.0")), &first, true);
+        auto *inDialog = shown->findChild<QCheckBox *>();
+        QSignalSpy changes(checker, &UpdateChecker::checksAutomaticallyChanged);
+
+        inFirst->trigger();
+        QVERIFY(!UpdateChecker::checksAutomatically());
+        QVERIFY(!inFirst->isChecked() && !inSecond->isChecked() && !inDialog->isChecked());
+        inDialog->click();
+        QVERIFY(UpdateChecker::checksAutomatically());
+        QVERIFY(inFirst->isChecked() && inSecond->isChecked() && inDialog->isChecked());
+        QCOMPARE(changes.size(), 2);
+    }
+
+    void keepsOtherMessages()
+    {
+        CoreClient core(QStringLiteral("not started"));
+        MainWindow window(&core);
+        QStatusBar *bar = window.currentWorkspace()->statusBar();
+        answerLater();
+        window.checkForUpdates();
+        QVERIFY(!bar->currentMessage().isEmpty());
+        m_pending.first()({});
+        QCOMPARE(bar->currentMessage(), QString());
+
+        window.checkForUpdates();
+        QCOMPARE(m_pending.size(), 2);
+        const QString error = QStringLiteral("Could not copy a.txt");
+        bar->showMessage(error);
+        m_pending.last()({});
+        QCOMPARE(bar->currentMessage(), error);
     }
 
     void announcesInTheWindow()

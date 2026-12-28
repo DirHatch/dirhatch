@@ -727,15 +727,17 @@ DirHatch tells about a new version; the user downloads and installs it. It
 cannot install updates itself while its packages are not signed.
 
 - The core (`core/internal/update`) reads the list of releases from GitHub's
-  public API. Drafts are not in that list, so publishing a release on GitHub
-  is all it takes to tell users. A pre-release version hears of every newer
-  version, a stable one only of stable ones.
+  public API, all pages of it. Drafts are not in that list, so publishing a
+  release on GitHub is all it takes to tell users. A pre-release version
+  hears of every newer version, a stable one only of stable ones.
 - GitHub sees the IP address and the DirHatch version (`User-Agent`), and
   nothing else. The link to the release is made from its tag, not taken from
   the answer.
 - The app (`UpdateChecker`, one for all windows) asks 10 seconds after the
   start and then once an hour whether a day has passed since the last check
-  that worked. A failed automatic check shows no message.
+  that worked. A failed automatic check shows no message. Only one check runs
+  at a time: if the user asks during an automatic one, its answer is shown as
+  the answer to the user.
 - `UpdateDialog` shows the release notes and opens the release's page in the
   browser. If the check was automatic, the dialog does not take the keyboard,
   and it does not open over a question. The status bar shows the version

@@ -698,10 +698,12 @@ void MainWindow::checkForUpdates()
         return;
     m_checkingForUpdates = true;
     Workspace *tab = currentWorkspace();
-    tab->statusBar()->showMessage(tr("Checking for updates…"), 20000);
-    UpdateChecker::instance()->checkNow([window = QPointer(this),
-                                         tab = QPointer(tab)](const UpdateChecker::Result &result) {
-        if (tab)
+    const QString checking = tr("Checking for updates…");
+    tab->statusBar()->showMessage(checking, 20000);
+    UpdateChecker::instance()->checkNow([window = QPointer(this), tab = QPointer(tab),
+                                         checking](const UpdateChecker::Result &result) {
+        // Not a message that came meanwhile, such as a failed copy.
+        if (tab && tab->statusBar()->currentMessage() == checking)
             tab->statusBar()->clearMessage();
         if (!window)
             return;

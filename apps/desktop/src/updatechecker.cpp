@@ -10,6 +10,7 @@
 #include <QSettings>
 
 #include <chrono>
+#include <utility>
 
 using namespace std::chrono_literals;
 
@@ -99,43 +100,50 @@ void UpdateChecker::checkIfDue()
     // A last check in the future: the clock was wrong.
     if (last.isValid() && last <= now && last.addDuration(Interval) > now)
         return;
-    m_checking = true;
-    check([this](const Result &result) {
-        m_checking = false;
-        // Turned off meanwhile. A failed check is not worth a message.
-        if (!result.error.isEmpty() || !checksAutomatically())
-            return;
-        std::optional<Update> update = result.update;
-        if (update && update->version == QSettings().value(skippedKey()).toString())
-            update.reset();
-        setAvailable(update);
-        if (update)
-            emit found();
-    });
+    check();
 }
 
 void UpdateChecker::checkNow(const Done &done)
 {
-    check([this, done](const Result &result) {
-        if (result.error.isEmpty())
-            setAvailable(result.update);
-        done(result);
-    });
+    m_waiting.append(done);
+    check();
 }
 
-void UpdateChecker::check(const Done &done)
+void UpdateChecker::check()
 {
-    if (!m_fetch) {
-        done({tr("The DirHatch core is not running."), {}});
+    if (m_checking)
         return;
+    m_checking = true;
+    const Done done = [self = QPointer(this)](const Result &result) {
+        if (self)
+            self->finish(result);
+    };
+    if (m_fetch)
+        m_fetch(done);
+    else
+        done({tr("The DirHatch core is not running."), {}});
+}
+
+void UpdateChecker::finish(const Result &result)
+{
+    m_checking = false;
+    const QList<Done> waiting = std::exchange(m_waiting, {});
+    if (result.error.isEmpty()) {
+        QSettings().setValue(lastCheckKey(), QDateTime::currentDateTimeUtc());
+        if (!waiting.isEmpty()) {
+            setAvailable(result.update);
+        } else if (checksAutomatically()) { // else turned off meanwhile
+            std::optional<Update> update = result.update;
+            if (update && update->version == QSettings().value(skippedKey()).toString())
+                update.reset();
+            setAvailable(update);
+            if (update)
+                emit found();
+        }
     }
-    m_fetch([self = QPointer(this), done](const Result &result) {
-        if (!self)
-            return;
-        if (result.error.isEmpty())
-            QSettings().setValue(lastCheckKey(), QDateTime::currentDateTimeUtc());
+    // A failed automatic check is not worth a message.
+    for (const Done &done : waiting)
         done(result);
-    });
 }
 
 void UpdateChecker::skip(const QString &version)
@@ -160,10 +168,13 @@ bool UpdateChecker::checksAutomatically()
 
 void UpdateChecker::setChecksAutomatically(bool automatic)
 {
+    if (automatic == checksAutomatically())
+        return;
     QSettings().setValue(automaticKey(), automatic);
     // Not at once: the user may only be trying the switch.
     if (automatic && m_timer.isActive())
         m_timer.start(FirstLook);
+    emit checksAutomaticallyChanged(automatic);
 }
 
 } // namespace dirhatch

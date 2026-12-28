@@ -133,6 +133,9 @@ UpdateDialog::UpdateDialog(const Update &update, QWidget *parent)
     automatic->setChecked(UpdateChecker::checksAutomatically());
     connect(automatic, &QCheckBox::toggled, UpdateChecker::instance(),
             &UpdateChecker::setChecksAutomatically);
+    // The Help menu has the same switch.
+    connect(UpdateChecker::instance(), &UpdateChecker::checksAutomaticallyChanged, automatic,
+            &QCheckBox::setChecked);
 
     auto *skip = new QPushButton(tr("Skip This Version"), this);
     skip->setAutoDefault(false);

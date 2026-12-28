@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -66,6 +67,79 @@ func TestNewer(t *testing.T) {
 				t.Errorf("got %q, want %q", version, tt.want)
 			}
 		})
+	}
+}
+
+// servePages serves the pages at ?page=1, 2, and so on, linked like GitHub's.
+func servePages(t *testing.T, pages ...string) *Checker {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		_, _ = fmt.Sscan(r.URL.Query().Get("page"), &page)
+		if page > len(pages) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if page < len(pages) || pages[page-1] == "" {
+			w.Header().Set("Link", fmt.Sprintf(
+				`<http://%[1]s/?page=1>; rel="first", <http://%[1]s/?page=%[2]d>; rel="next", <http://%[1]s/?page=%[3]d>; rel="last"`,
+				r.Host, page+1, len(pages)))
+		}
+		_, _ = w.Write([]byte("[" + pages[page-1] + "]"))
+	}))
+	t.Cleanup(srv.Close)
+	return NewCheckerFor(srv.URL)
+}
+
+func TestNewerReadsAllPages(t *testing.T) {
+	var alphas []string
+	for i := 30; i > 0; i-- {
+		alphas = append(alphas, fmt.Sprintf(`{"tag_name": "v2.0.0-alpha.%d", "prerelease": true}`, i))
+	}
+	c := servePages(t, strings.Join(alphas, ","),
+		`{"tag_name": "v1.1.1"}, {"tag_name": "v1.2.0"}`, `{"tag_name": "v1.1.0"}`)
+	for current, want := range map[string]string{"1.0.0": "1.2.0", "1.0.0-rc.1": "2.0.0-alpha.30"} {
+		got, err := c.Newer(context.Background(), current)
+		if err != nil || got == nil || got.Version != want {
+			t.Errorf("%s: got %+v, %v, want %s", current, got, err, want)
+		}
+	}
+}
+
+func TestNewerFailsWithoutAllPages(t *testing.T) {
+	// The empty page links to one that fails.
+	got, err := servePages(t, `{"tag_name": "v1.1.0"}`, "").Newer(context.Background(), "1.0.0")
+	if err == nil {
+		t.Errorf("got %+v, want an error", got)
+	}
+}
+
+func TestNewerStaysOnTheServer(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("asked another server")
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Link", "<"+other.URL+`>; rel="next"`)
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	if _, err := NewCheckerFor(srv.URL).Newer(context.Background(), "1.0.0"); err == nil {
+		t.Error("no error")
+	}
+}
+
+func TestNewerStopsReading(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Link", `</>; rel="next"`)
+		_, _ = w.Write([]byte(`[{"tag_name": "v1.1.0"}]`))
+	}))
+	defer srv.Close()
+	got, err := NewCheckerFor(srv.URL).Newer(context.Background(), "1.0.0")
+	if err != nil || got == nil || requests != maxPages {
+		t.Errorf("got %+v, %v after %d requests", got, err, requests)
 	}
 }
 
