@@ -62,6 +62,10 @@ qt_add_library(dirhatch_desktop STATIC
     src/terminalsession.h
     src/terminalwidget.cpp
     src/terminalwidget.h
+    src/updatechecker.cpp
+    src/updatechecker.h
+    src/updatedialog.cpp
+    src/updatedialog.h
     src/workspace.cpp
     src/workspace.h)
 # The built-in themes. They have the format of the user's own theme files.

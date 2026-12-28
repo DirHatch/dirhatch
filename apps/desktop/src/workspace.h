@@ -262,6 +262,7 @@ private:
     void onPanelFolderOpened(FilePanel *panel);
     void onCoreReady();
     void updateSyncStatus();
+    void showAvailableUpdate();
     void applyTheme();
     // Makes panel the active one.
     void setLastPanel(FilePanel *panel);
@@ -276,6 +277,8 @@ private:
     // Page 0: panels, terminal, and command line. Page 1: the editor.
     QStackedWidget *m_pages;
     QStatusBar *m_statusBar;
+    // Tells about a newer version of DirHatch; hidden without one.
+    QPushButton *m_updateButton;
     EditorView *m_editorView = nullptr;
     // The workspace closes once the editor has closed.
     bool m_closeAfterEditor = false;
