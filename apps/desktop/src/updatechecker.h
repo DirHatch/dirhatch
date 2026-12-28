@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -59,6 +60,8 @@ public:
     // Checks if it is time to.
     void checkIfDue();
     // Checks at once, because the user asked. A skipped version counts too.
+    // If a check is already running, done gets its answer; an automatic check
+    // then counts as the user's, and found() stays silent.
     void checkNow(const Done &done);
 
     // The newer version that the windows tell about.
@@ -74,14 +77,20 @@ signals:
     void changed();
     // An automatic check found a newer version.
     void found();
+    // The setting changed, in the Help menu or the update dialog.
+    void checksAutomaticallyChanged(bool automatic);
 
 private:
-    void check(const Done &done);
+    // Asks, unless an answer is on its way.
+    void check();
+    void finish(const Result &result);
     void setAvailable(const std::optional<Update> &update);
 
     Fetch m_fetch;
     QTimer m_timer;
-    bool m_checking = false; // automatically
+    bool m_checking = false;
+    // The user's checks that wait for the answer.
+    QList<Done> m_waiting;
     std::optional<Update> m_available;
 };
 

@@ -472,7 +472,10 @@ void MainWindow::createMenus()
     });
     automatic->setCheckable(true);
     automatic->setChecked(UpdateChecker::checksAutomatically());
-    // Another window or the update dialog may have changed the setting.
+    // Another window or the update dialog changed the setting.
+    connect(UpdateChecker::instance(), &UpdateChecker::checksAutomaticallyChanged, automatic,
+            &QAction::setChecked);
+    // Another running DirHatch may have changed it too.
     connect(help, &QMenu::aboutToShow, automatic,
             [automatic] { automatic->setChecked(UpdateChecker::checksAutomatically()); });
 }
