@@ -87,6 +87,7 @@ func (Local) Readlink(path string) (string, error)       { return os.Readlink(pa
 func (Local) RealPath(path string) (string, error)       { return filepath.EvalSymlinks(path) }
 func (Local) Symlink(target, path string) error          { return os.Symlink(target, path) }
 func (Local) Chmod(path string, mode fs.FileMode) error  { return os.Chmod(path, mode) }
+func (Local) Lchown(path string, uid, gid uint32) error  { return os.Lchown(path, int(uid), int(gid)) }
 func (Local) Chtimes(path string, mtime time.Time) error { return os.Chtimes(path, mtime, mtime) }
 func (Local) Rename(oldpath, newpath string) error       { return os.Rename(oldpath, newpath) }
 func (Local) Remove(path string) error                   { return os.Remove(path) }

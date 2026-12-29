@@ -18,6 +18,44 @@ func Owner(info fs.FileInfo) (uid, gid uint32, ok bool) {
 	return osOwner(info)
 }
 
+// Unix permission bits above fs.ModePerm.
+const (
+	modeSetuid = 0o4000
+	modeSetgid = 0o2000
+	modeSticky = 0o1000
+)
+
+// UnixMode returns the permissions in mode as Unix has them: with setuid,
+// setgid, and sticky as 04000, 02000, and 01000.
+func UnixMode(mode fs.FileMode) uint32 {
+	bits := uint32(mode.Perm())
+	if mode&fs.ModeSetuid != 0 {
+		bits |= modeSetuid
+	}
+	if mode&fs.ModeSetgid != 0 {
+		bits |= modeSetgid
+	}
+	if mode&fs.ModeSticky != 0 {
+		bits |= modeSticky
+	}
+	return bits
+}
+
+// FileMode is the reverse of UnixMode, for FS.Chmod.
+func FileMode(bits uint32) fs.FileMode {
+	mode := fs.FileMode(bits) & fs.ModePerm
+	if bits&modeSetuid != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if bits&modeSetgid != 0 {
+		mode |= fs.ModeSetgid
+	}
+	if bits&modeSticky != 0 {
+		mode |= fs.ModeSticky
+	}
+	return mode
+}
+
 // Links returns the number of hard links to the file at path, with info
 // from Stat, if known. SFTP does not report it.
 func Links(fsys FS, path string, info fs.FileInfo) (uint64, bool) {

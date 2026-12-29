@@ -129,9 +129,13 @@ func (t *Tree) child(dir *os.Root, path, name string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if after, err := r.Stat("."); err != nil || !os.SameFile(before, after) {
+	after, err := r.Stat(".")
+	if err == nil && !os.SameFile(before, after) {
+		err = &fs.PathError{Op: "open", Path: path, Err: errReplaced}
+	}
+	if err != nil { // for example a folder that can be read but not entered
 		_ = r.Close()
-		return nil, &fs.PathError{Op: "open", Path: path, Err: errReplaced}
+		return nil, err
 	}
 	t.open[path] = r
 	return r, nil
@@ -300,12 +304,28 @@ func (t *Tree) Chmod(p string, mode fs.FileMode) error {
 	}
 	if info, err := dir.Lstat(name); err == nil && info.IsDir() {
 		r, _, err := t.folder(p)
+		if errors.Is(err, fs.ErrPermission) {
+			// It cannot be opened: this may be to change that. A link put in
+			// its place can only lead to another entry of dir.
+			return dir.Chmod(name, mode)
+		}
 		if err != nil {
 			return err
 		}
 		return r.Chmod(".", mode)
 	}
 	return dir.Chmod(name, mode)
+}
+
+func (t *Tree) Lchown(p string, uid, gid uint32) error {
+	dir, name, ok, err := t.parent(p)
+	if !ok {
+		return t.Local.Lchown(p, uid, gid)
+	}
+	if err != nil {
+		return err
+	}
+	return dir.Lchown(name, int(uid), int(gid))
 }
 
 func (t *Tree) Chtimes(p string, mtime time.Time) error {

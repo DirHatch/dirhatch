@@ -11,6 +11,7 @@
 #include "fileclipboard.h"
 #include "filepanel.h"
 #include "keys.h"
+#include "propertiesdialog.h"
 #include "shellquote.h"
 #include "terminalsession.h"
 #include "terminalwidget.h"
@@ -732,8 +733,12 @@ CopyJob *Workspace::copyInPlace(bool move, const QString &newName)
     const QString dest =
         model->isLocal() ? QDir(dir).filePath(newName)
                          : dir + (dir.endsWith(u'/') ? QString() : QStringLiteral("/")) + newName;
-    CopyJob *job = startJob(CopyJob::Spec{
-        model->destination(), dir, {name}, model->destination(), dest, move, false, false});
+    CopyJob *job = startJob(CopyJob::Spec{model->destination(),
+                                          dir,
+                                          {name},
+                                          model->destination(),
+                                          dest,
+                                          move ? CopyJob::Kind::Move : CopyJob::Kind::Copy});
     // Put the cursor on the new name once it is there.
     const QString destination = model->destination();
     connect(job, &CopyJob::finished, panel, [job, panel, destination, dir, newName] {
@@ -806,6 +811,26 @@ void Workspace::makeDir(const QString &name)
             });
 }
 
+void Workspace::startProperties()
+{
+    const DirectoryModel *model = m_lastPanel->model();
+    if (model->path().isEmpty())
+        return;
+    // Without names (on ".."): the panel's folder. While the panel reads it,
+    // there are no names either, but the user means the entry that was there.
+    const QStringList names = m_lastPanel->selectedNames();
+    if (names.isEmpty() && model->state() != DirectoryModel::State::Loaded) {
+        statusBar()->showMessage(tr("Wait until the panel has read its folder."), 5000);
+        return;
+    }
+    auto *dialog = new PropertiesDialog(
+        m_core, m_connections,
+        PropertiesDialog::Target{model->destination(), model->connectionId(), model->path(), names},
+        this);
+    connect(dialog, &PropertiesDialog::changeRequested, this, &Workspace::startJob);
+    dialog->open();
+}
+
 void Workspace::startDelete(bool permanent)
 {
     FilePanel *panel = m_lastPanel;
@@ -859,8 +884,12 @@ void Workspace::startDelete(bool permanent)
     if (trash)
         moveToTrash(panel, names);
     else
-        startJob(CopyJob::Spec{
-            panel->model()->destination(), panel->model()->path(), names, {}, {}, false, true});
+        startJob(CopyJob::Spec{panel->model()->destination(),
+                               panel->model()->path(),
+                               names,
+                               {},
+                               {},
+                               CopyJob::Kind::Delete});
 }
 
 void Workspace::moveToTrash(FilePanel *panel, const QStringList &names)
@@ -932,8 +961,7 @@ CopyJob *Workspace::copy(bool move, const QString &dest, bool direct)
                        names,
                        destination,
                        path,
-                       move,
-                       false,
+                       move ? CopyJob::Kind::Move : CopyJob::Kind::Copy,
                        direct};
     return startJob(spec);
 }
@@ -980,7 +1008,12 @@ CopyJob *Workspace::startJob(const CopyJob::Spec &spec)
         onCopyFinished(job);
     });
     m_jobs.append(job);
-    dialog->show();
+    // Changing the permissions of a few files takes a moment: no window for
+    // that. The dialog is gone if the job is done by then.
+    if (spec.kind == CopyJob::Kind::Attributes)
+        QTimer::singleShot(500, dialog, &QWidget::show);
+    else
+        dialog->show();
     job->start();
     return job;
 }
@@ -992,22 +1025,46 @@ void Workspace::onCopyFinished(CopyJob *job)
     // Show the result in both panels where it changed something.
     for (FilePanel *panel : {m_left, m_right}) {
         const QString at = panel->model()->destination();
-        if ((!spec.remove && at == spec.dstDestination) ||
-            ((spec.move || spec.remove) && at == spec.srcDestination))
+        if ((!spec.inPlace() && at == spec.dstDestination) ||
+            (spec.kind != CopyJob::Kind::Copy && at == spec.srcDestination))
             panel->refresh();
     }
-    const QString verb = spec.move ? tr("Moved") : tr("Copied");
-    const QString title = spec.remove ? tr("Delete") : spec.move ? tr("Move") : tr("Copy");
+    const int done = int(job->filesDone());
+    const int failed = int(job->errors());
+    QString title;
+    QString result;
+    QString errors;
+    switch (spec.kind) {
+    case CopyJob::Kind::Copy:
+        title = tr("Copy");
+        result = tr("%1 %n file(s)", nullptr, done).arg(tr("Copied"));
+        errors = tr(", %n not copied because of errors", nullptr, failed);
+        break;
+    case CopyJob::Kind::Move:
+        title = tr("Move");
+        result = tr("%1 %n file(s)", nullptr, done).arg(tr("Moved"));
+        errors = tr(", %n not copied because of errors", nullptr, failed);
+        break;
+    case CopyJob::Kind::Delete:
+        title = tr("Delete");
+        result = tr("Deleted %n item(s)", nullptr, done);
+        errors = tr(", %n not deleted because of errors", nullptr, failed);
+        break;
+    case CopyJob::Kind::Attributes:
+        title = tr("Properties");
+        result = tr("Changed %n item(s)", nullptr, done);
+        errors = tr(", %n not changed because of errors", nullptr, failed);
+        break;
+    }
     switch (job->state()) {
     case CopyJob::State::Finished: {
-        QString text = spec.remove ? tr("Deleted %n item(s)", nullptr, int(job->filesDone()))
-                                   : tr("%1 %n file(s)", nullptr, int(job->filesDone())).arg(verb);
+        QString text = result;
         if (job->skipped() > 0)
-            text += tr(", %n skipped", nullptr, int(job->skipped()));
-        if (job->errors() > 0)
-            text += spec.remove
-                        ? tr(", %n not deleted because of errors", nullptr, int(job->errors()))
-                        : tr(", %n not copied because of errors", nullptr, int(job->errors()));
+            text += spec.kind == CopyJob::Kind::Attributes
+                        ? tr(", %n link(s) left as they are", nullptr, int(job->skipped()))
+                        : tr(", %n skipped", nullptr, int(job->skipped()));
+        if (failed > 0)
+            text += errors;
         statusBar()->showMessage(text, 10000);
         break;
     }
@@ -1589,12 +1646,12 @@ void Workspace::paste(bool move)
                     model->isLocal()
                         ? QDir(folder).filePath(copy)
                         : folder + (folder.endsWith(u'/') ? QString() : QStringLiteral("/")) + copy;
-                startJob(CopyJob::Spec{here, folder, {name}, here, dest, false, false, false});
+                startJob(CopyJob::Spec{here, folder, {name}, here, dest});
             }
             continue;
         }
-        startJob(CopyJob::Spec{group.destination, group.dir, group.names, here, folder, move, false,
-                               false});
+        startJob(CopyJob::Spec{group.destination, group.dir, group.names, here, folder,
+                               move ? CopyJob::Kind::Move : CopyJob::Kind::Copy});
     }
     // Like Explorer: what was cut is gone from the clipboard once moved.
     if (files.cut)
@@ -1657,8 +1714,8 @@ void Workspace::openWithSystemApp()
     // The app may read the file after DirHatch quits: the folder stays.
     temp.setAutoRemove(false);
     const QString local = QDir(temp.path()).filePath(name);
-    CopyJob *job = startJob(CopyJob::Spec{
-        model->destination(), model->path(), {name}, {}, temp.path(), false, false, false});
+    CopyJob *job =
+        startJob(CopyJob::Spec{model->destination(), model->path(), {name}, {}, temp.path()});
     connect(job, &CopyJob::finished, this, [job, local] {
         if (job->state() == CopyJob::State::Finished && QFileInfo::exists(local))
             QDesktopServices::openUrl(QUrl::fromLocalFile(local));

@@ -19,13 +19,19 @@ type Guard struct {
 	groups   []uint32
 	checked  map[string]error
 	accepted map[string]bool
-	all      bool
+	// Folders whose entries may be replaced (Accept after CheckEntry).
+	acceptedEntries map[string]bool
+	// The folder of the last CheckEntry.
+	entryDir     string
+	entryDirInfo fs.FileInfo
+	all          bool
 }
 
 // NewGuard returns a guard for fsys that trusts the users trusted, for
 // example root and the user who started the root shell.
 func NewGuard(fsys FS, trusted ...uint32) *Guard {
-	return &Guard{fsys: fsys, trusted: trusted, checked: map[string]error{}, accepted: map[string]bool{}}
+	return &Guard{fsys: fsys, trusted: trusted, checked: map[string]error{},
+		accepted: map[string]bool{}, acceptedEntries: map[string]bool{}}
 }
 
 // TrustGroups also trusts the groups gids: groups that only trusted users
@@ -42,6 +48,8 @@ type UnsafeError struct {
 	Who string
 	// Err is set if the folder could not be checked.
 	Err error
+	// entries: from CheckEntry, about the entries of Path.
+	entries bool
 }
 
 func (e *UnsafeError) Error() string {
@@ -74,11 +82,49 @@ func (g *Guard) Check(dir string) error {
 	return err
 }
 
-// Accept treats the folder of err (from Check) as safe, so that Check goes
-// on to the folders below it.
+// CheckEntry returns an *UnsafeError unless only trusted users can replace
+// entry (from Lstat) in the folder dir, or make dir another folder. Changing
+// the mode or owner over SFTP needs this: it follows a link at the end of a
+// path, so nobody may put one in the entry's place. If the entry changes again
+// after it got a new owner, that is newOwner (else nil): in a sticky folder,
+// the owner can replace it.
+func (g *Guard) CheckEntry(dir string, entry fs.FileInfo, newOwner *uint32) error {
+	if g.all {
+		return nil
+	}
+	if err := g.Check(dir); err != nil {
+		return err
+	}
+	// Whoever can make dir another folder can replace its entries too, so one
+	// answer is enough for both.
+	if g.acceptedEntries[dir] || g.accepted[dir] {
+		return nil
+	}
+	if g.entryDirInfo == nil || g.entryDir != dir {
+		info, err := g.fsys.Stat(dir)
+		if err != nil {
+			return &UnsafeError{Path: dir, Err: err, entries: true}
+		}
+		g.entryDir, g.entryDirInfo = dir, info
+	}
+	if newOwner != nil && !slices.Contains(g.trusted, *newOwner) {
+		entry = nil // like an entry that anybody may make
+	}
+	if who := g.changer(g.entryDirInfo, entry); who != "" {
+		return &UnsafeError{Path: dir, Who: who, entries: true}
+	}
+	return nil
+}
+
+// Accept treats the folder of err (from Check or CheckEntry) as safe, so
+// that the check goes on to what is in it.
 func (g *Guard) Accept(err error) {
 	var unsafe *UnsafeError
 	if errors.As(err, &unsafe) {
+		if unsafe.entries {
+			g.acceptedEntries[unsafe.Path] = true
+			return
+		}
 		g.accepted[unsafe.Path] = true
 		clear(g.checked)
 	}

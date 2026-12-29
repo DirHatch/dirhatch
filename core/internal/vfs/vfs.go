@@ -41,6 +41,10 @@ type FS interface {
 	Readlink(path string) (string, error)
 	Symlink(target, path string) error
 	Chmod(path string, mode fs.FileMode) error
+	// Lchown changes the owner and group of path. It does not follow a link
+	// at the end of path: it changes the link itself, or returns
+	// errors.ErrUnsupported where that is not possible (on servers).
+	Lchown(path string, uid, gid uint32) error
 	Chtimes(path string, mtime time.Time) error
 	// Rename replaces newpath if it is a file.
 	Rename(oldpath, newpath string) error

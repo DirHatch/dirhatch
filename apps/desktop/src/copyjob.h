@@ -23,7 +23,19 @@ class ConnectionManager;
 class CoreCall;
 class CoreClient;
 
-// One copy, move, or permanent delete, run by the core. It connects to the servers involved
+// See ipc::ChangeAttributesRequest.
+struct AttributeChanges
+{
+    quint32 modeMask = 0;
+    quint32 mode = 0;
+    QString user;
+    QString group;
+    bool recursive = false;
+    bool executeIfAny = false;
+};
+
+// One copy, move, permanent delete, or change of permissions and owners, run
+// by the core. It connects to the servers involved
 // (sharing open connections), keeps them open while it runs, and reports
 // progress. Questions (an existing destination, a failed entry) go to the
 // question handler, which answers them with answer().
@@ -32,20 +44,32 @@ class CopyJob : public QObject
     Q_OBJECT
 
 public:
+    enum class Kind {
+        Copy,
+        Move,
+        // Delete names in srcDir for good.
+        Delete,
+        // Change the permissions, owner, or group of names in srcDir.
+        Attributes,
+    };
+
     struct Spec
     {
         QString srcDestination; // "" for the local disk
         QString srcDir;
         QStringList names;
+        // Copy and Move only.
         QString dstDestination;
         // Folder to copy into, or the new name for one entry.
         QString dest;
-        bool move = false;
-        // Delete names in srcDir for good (dst and move are not used).
-        bool remove = false;
+        Kind kind = Kind::Copy;
         // Run rsync or scp on the source server, sending straight to the
         // destination server.
         bool direct = false;
+        AttributeChanges attributes = {};
+
+        // It only changes the source: there is no destination.
+        bool inPlace() const { return kind == Kind::Delete || kind == Kind::Attributes; }
     };
 
     struct Progress

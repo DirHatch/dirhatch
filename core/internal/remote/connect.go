@@ -45,6 +45,8 @@ type Connection struct {
 	// trusted, trustedGroups: see Trusted and TrustedGroups.
 	trusted       []uint32
 	trustedGroups []uint32
+	// localLend: a lend from a root shell on this computer.
+	localLend bool
 }
 
 // SFTP returns the SFTP client.

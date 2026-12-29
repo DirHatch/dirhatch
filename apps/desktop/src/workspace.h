@@ -164,6 +164,9 @@ public:
     void startMakeDir();
     // Shift+F4: asks for a name and edits that file.
     void startNewFile();
+    // Shows the size, owner, and permissions of the entries (on "..", of
+    // the panel's folder), and changes them.
+    void startProperties();
     // F8: local entries go to the Trash; permanent (Shift+F8) deletes them
     // for good. Servers have no trash.
     void startDelete(bool permanent);

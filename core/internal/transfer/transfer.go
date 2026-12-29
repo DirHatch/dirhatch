@@ -163,14 +163,24 @@ type job struct {
 
 // Run copies or moves Names from SrcDir to Dest.
 func Run(ctx context.Context, opts Options) (Result, error) {
+	j := newJob(ctx, opts)
+	return j.finish(j.run())
+}
+
+func newJob(ctx context.Context, opts Options) *job {
 	j := &job{Options: opts, ctx: ctx}
 	if j.Pause == nil {
 		j.Pause = &Gate{}
 	}
-	err := j.run()
+	return j
+}
+
+// finish reports the last progress and returns the result of a job that
+// ended with err.
+func (j *job) finish(err error) (Result, error) {
 	j.progress.Current = ""
 	j.report(true)
-	if err != nil && (errors.Is(err, ErrCancelled) || ctx.Err() != nil) {
+	if err != nil && (errors.Is(err, ErrCancelled) || j.ctx.Err() != nil) {
 		return j.result, &Error{Code: CodeCancelled, Err: errors.New("cancelled")}
 	}
 	var fatal *Error
@@ -605,9 +615,15 @@ func (j *job) safe(g *vfs.Guard, dir string) (bool, error) {
 	if g == nil {
 		return true, nil
 	}
+	return j.askUnsafe(g, dir, func() error { return g.Check(dir) })
+}
+
+// askUnsafe runs check, one of g's checks of dir, until it passes (true) or
+// the user skips the folder (false).
+func (j *job) askUnsafe(g *vfs.Guard, dir string, check func() error) (bool, error) {
 	for {
-		// Check returns nil or an *UnsafeError, which Accept takes.
-		err := g.Check(dir)
+		// It returns nil or an *UnsafeError, which Accept takes.
+		err := check()
 		if err == nil {
 			return true, nil
 		}
