@@ -251,6 +251,11 @@ Workspace::Workspace(CoreClient *core, const Locations &start, QWidget *parent)
     m_syncWaitTimer->setInterval(1500);
     connect(m_syncWaitTimer, &QTimer::timeout, this, &Workspace::updateSyncStatus);
     for (FilePanel *panel : {m_left, m_right}) {
+        connect(panel->model(), &DirectoryModel::countingFailed, this,
+                [this](const QString &message) {
+                    statusBar()->showMessage(tr("Counting folder sizes stopped: %1").arg(message),
+                                             10000);
+                });
         connect(panel->model(), &DirectoryModel::folderOpened, this, [this, panel] {
             if (panel == m_serverPanel)
                 m_serverPanel = nullptr;
@@ -829,6 +834,30 @@ void Workspace::startProperties()
         this);
     connect(dialog, &PropertiesDialog::changeRequested, this, &Workspace::startJob);
     dialog->open();
+}
+
+bool Workspace::canCountFolders()
+{
+    // After a failed attempt to open another folder, this one is still there.
+    const DirectoryModel::State state = m_lastPanel->model()->state();
+    if (state == DirectoryModel::State::Loaded || state == DirectoryModel::State::Failed)
+        return true;
+    statusBar()->showMessage(tr("Wait until the panel has read its folder."), 5000);
+    return false;
+}
+
+void Workspace::countFolderSizes()
+{
+    if (canCountFolders() && !m_lastPanel->model()->countFolderSizes())
+        statusBar()->showMessage(tr("There are no folders to count here."), 5000);
+}
+
+void Workspace::countCurrentFolder()
+{
+    if (canCountFolders() &&
+        !m_lastPanel->model()->countFolderSize(m_lastPanel->view()->currentIndex().row()))
+        statusBar()->showMessage(
+            tr("Move the cursor to a folder to count its size. Links are not counted."), 5000);
 }
 
 void Workspace::startDelete(bool permanent)

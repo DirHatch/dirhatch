@@ -258,6 +258,14 @@ void MainWindow::createMenus()
     fillThemeMenu(theme);
     view->addSeparator();
     m_panelActions +=
+        add(view, tr("Count Folder Sizes"), enterKeys(Qt::AltModifier | Qt::ShiftModifier),
+            [tab] { tab()->countFolderSizes(); });
+    // Ctrl+Space as in Midnight Commander; macOS uses it to change the
+    // input language.
+    m_panelActions += add(view, tr("Count Folder Under Cursor"),
+                          keys(enterKeys(Qt::AltModifier), {Qt::CTRL | Qt::Key_Space}),
+                          [tab] { tab()->countCurrentFolder(); });
+    m_panelActions +=
         add(view, tr("Reload"), {Qt::CTRL | Qt::Key_R}, [panel] { panel()->model()->reload(); });
 
     // Go

@@ -167,6 +167,10 @@ public:
     // Shows the size, owner, and permissions of the entries (on "..", of
     // the panel's folder), and changes them.
     void startProperties();
+    // Counts what is in the marked folders, or in all if none is marked.
+    void countFolderSizes();
+    // Counts what is in the folder under the cursor, marked or not.
+    void countCurrentFolder();
     // F8: local entries go to the Trash; permanent (Shift+F8) deletes them
     // for good. Servers have no trash.
     void startDelete(bool permanent);
@@ -240,6 +244,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    // Whether the active panel has its folder; if not, says so.
+    bool canCountFolders();
     void applyLayout();
     bool handleCommandLineKey(QKeyEvent *event);
     void runCommandLine();

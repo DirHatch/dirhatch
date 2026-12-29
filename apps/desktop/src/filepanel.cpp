@@ -92,7 +92,7 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     columns->setHighlightSections(false);
     columns->setSectionResizeMode(DirectoryModel::NameColumn, QHeaderView::Stretch);
     columns->resizeSection(DirectoryModel::SizeColumn,
-                           metrics.horizontalAdvance(QStringLiteral("0000.0 MiB")) + Margins);
+                           metrics.horizontalAdvance(QStringLiteral("≥ 000.00 MiB")) + Margins);
     columns->resizeSection(DirectoryModel::ModifiedColumn,
                            metrics.horizontalAdvance(QStringLiteral("00/00/0000 00:00 PM")) +
                                Margins);
@@ -113,6 +113,13 @@ FilePanel::FilePanel(CoreClient *core, ConnectionManager *connections, QWidget *
     m_view->installEventFilter(this);
     m_view->viewport()->installEventFilter(this);
     connect(m_model, &DirectoryModel::marksChanged, this, &FilePanel::updateStatus);
+    connect(m_model, &DirectoryModel::countingChanged, this, [this] {
+        updateStatus();
+        // The folders may have moved to their place by size.
+        if (!m_model->isCounting() && m_model->sortKey() == DirectoryModel::SortKey::Size &&
+            m_view->currentIndex().isValid())
+            m_view->scrollTo(m_view->currentIndex());
+    });
     connect(m_view, &QTableView::doubleClicked, this, &FilePanel::activateCurrent);
     connect(m_model, &DirectoryModel::stateChanged, this, &FilePanel::updateStatus);
     connect(m_model, &DirectoryModel::stateChanged, this, [this] {
@@ -219,6 +226,10 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             auto *key = static_cast<QKeyEvent *>(event);
             if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
                 activateCurrent();
+                return true;
+            }
+            if (key->key() == Qt::Key_Escape && m_model->isCounting()) {
+                m_model->stopCounting();
                 return true;
             }
             if (key->key() == Qt::Key_Backspace) {
@@ -577,7 +588,7 @@ void FilePanel::updateStatus()
 {
     const int count = m_model->entryCount();
     m_statusLabel->setToolTip({});
-    const bool failed = m_model->state() == DirectoryModel::State::Failed;
+    const bool failed = m_model->state() == DirectoryModel::State::Failed && !m_model->isCounting();
     QPalette colors = m_statusLabel->palette();
     colors.setColor(QPalette::WindowText,
                     ThemeManager::instance()->color(failed ? ThemeColor::ErrorText
@@ -585,6 +596,12 @@ void FilePanel::updateStatus()
                                                         ? ThemeColor::PanelMarkedText
                                                         : ThemeColor::PanelMutedText));
     m_statusLabel->setPalette(colors);
+    if (m_model->isCounting()) {
+        m_statusLabel->setText(tr("Counting folder sizes… %1 of %2 (Esc stops)")
+                                   .arg(m_model->countedFolders())
+                                   .arg(m_model->foldersToCount()));
+        return;
+    }
     switch (m_model->state()) {
     case DirectoryModel::State::Empty:
         m_statusLabel->clear();
