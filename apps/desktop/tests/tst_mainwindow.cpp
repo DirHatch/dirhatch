@@ -36,6 +36,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -260,6 +261,8 @@ private slots:
         QVERIFY(takes(Qt::Key_Return, Qt::ShiftModifier, QStringLiteral("\r")));
         // Alt+Enter is Properties, also then.
         QVERIFY(!takes(Qt::Key_Return, Qt::AltModifier, QStringLiteral("\r")));
+        // And Alt+Shift+Enter counts folder sizes.
+        QVERIFY(!takes(Qt::Key_Return, Qt::AltModifier | Qt::ShiftModifier, QStringLiteral("\r")));
         QVERIFY(takes(Qt::Key_Plus, Qt::ShiftModifier, QStringLiteral("+")));
         QVERIFY(takes(Qt::Key_Delete, {}));
         QVERIFY(takes(Qt::Key_A, dirhatch::PhysicalControl));
@@ -1511,6 +1514,93 @@ private slots:
             press(right->view(), Qt::Key_F6, Qt::ControlModifier);
         QCOMPARE(right->model()->sortKey(), DirectoryModel::SortKey::Size);
         QVERIFY(right->model()->isSortDescending());
+    }
+
+    void countsFolderSizes()
+    {
+        writeFile(m_dir + QStringLiteral("/alpha/x"), QByteArray(2000, 'x'));
+        CoreClient core(QStringLiteral(DIRHATCH_CORE_PROGRAM));
+        MainWindow window(&core);
+        Workspace *tab = window.currentWorkspace();
+        openWindow(window, core);
+        QTableView *view = tab->leftPanel()->view();
+        DirectoryModel *model = tab->leftPanel()->model();
+        const auto statusShows = [&](const QString &text) {
+            for (const QLabel *label : tab->leftPanel()->findChildren<QLabel *>()) {
+                if (label->text().contains(text))
+                    return true;
+            }
+            return false;
+        };
+        const auto size = [model] {
+            return model->index(1, DirectoryModel::SizeColumn).data().toString(); // alpha
+        };
+
+        // Also with text in the command line, which stays.
+        press(view, Qt::Key_Home);
+        press(view, Qt::Key_Down);
+        QTest::keyClicks(view, QStringLiteral("ls"));
+        press(view, Qt::Key_Return, Qt::AltModifier | Qt::ShiftModifier);
+        QVERIFY(model->isCounting());
+        QVERIFY(statusShows(QStringLiteral("0 of 5")));
+        QTRY_VERIFY_WITH_TIMEOUT(!model->isCounting(), 15s);
+        QCOMPARE(size(), QLocale().formattedDataSize(2000));
+        QVERIFY(!statusShows(QStringLiteral("Counting")));
+        QCOMPARE(tab->commandLine()->text(), QStringLiteral("ls"));
+        QCOMPARE(canonical(model->path()), m_dir);
+
+        // Esc clears the command line first, then stops counting.
+        press(view, Qt::Key_Return, Qt::AltModifier | Qt::ShiftModifier);
+        QVERIFY(model->isCounting());
+        QTest::keyClick(view, Qt::Key_Escape);
+        QVERIFY(tab->commandLine()->text().isEmpty());
+        if (model->isCounting()) {
+            QTest::keyClick(view, Qt::Key_Escape);
+            QVERIFY(!model->isCounting());
+        }
+
+        // Ctrl+Space (Option+Enter on macOS): the folder under the cursor, which
+        // stays there, also if others are marked.
+        const auto countCurrent = [view] {
+            if (dirhatch::IsMac)
+                press(view, Qt::Key_Return, Qt::AltModifier);
+            else
+                press(view, Qt::Key_Space, Qt::ControlModifier);
+        };
+        model->reload();
+        QTRY_COMPARE_WITH_TIMEOUT(model->state(), DirectoryModel::State::Loaded, 15s);
+        press(view, Qt::Key_Home);
+        countCurrent(); // ".."
+        QVERIFY(!model->isCounting());
+        QVERIFY(tab->statusBar()->currentMessage().contains(QStringLiteral("cursor")));
+        press(view, Qt::Key_Down);
+        model->markNames({QStringLiteral("gamma")});
+        QTest::keyClicks(view, QStringLiteral("ls"));
+        countCurrent();
+        QCOMPARE(model->foldersToCount(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!model->isCounting(), 15s);
+        QCOMPARE(size(), QLocale().formattedDataSize(2000));
+        QCOMPARE(currentName(tab->leftPanel()), QStringLiteral("alpha"));
+        QCOMPARE(model->markedNames(), QStringList{QStringLiteral("gamma")});
+        QCOMPARE(tab->commandLine()->text(), QStringLiteral("ls"));
+        QCOMPARE(canonical(model->path()), m_dir);
+        press(view, Qt::Key_Escape);
+        model->clearMarks();
+
+        // With marked folders, only those.
+        model->markNames({QStringLiteral("alpha"), QStringLiteral("notes.txt")});
+        press(view, Qt::Key_Return, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(model->foldersToCount(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!model->isCounting(), 15s);
+        QVERIFY(statusShows(QLocale().formattedDataSize(2000)));
+
+        // Nothing to count.
+        model->open(m_dir + QStringLiteral("/gamma"));
+        QTRY_COMPARE_WITH_TIMEOUT(canonical(model->path()), m_dir + QStringLiteral("/gamma"), 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(model->state(), DirectoryModel::State::Loaded, 15s);
+        press(view, Qt::Key_Return, Qt::AltModifier | Qt::ShiftModifier);
+        QVERIFY(!model->isCounting());
+        QVERIFY(tab->statusBar()->currentMessage().contains(QStringLiteral("no folders")));
     }
 
     void editorCommands()

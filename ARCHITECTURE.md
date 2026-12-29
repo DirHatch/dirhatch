@@ -133,6 +133,22 @@ All windows share one core.
   matches the physical key on macOS and Windows, so they work with other
   keyboard layouts.
 
+- View → Count Folder Sizes (Alt+Shift+Enter, ⌥⇧↩ on macOS) shows what is in
+  the marked folders, or in all folders if none is marked, in the Size
+  column. The model sends one `measure` request (see
+  [Properties](#properties-cmdi-altenter)) for each folder, four at a time,
+  so each folder has its own size and errors. Count Folder Under Cursor
+  (Ctrl+Space as in Midnight Commander, ⌥↩ on macOS, where the system uses
+  Ctrl+Space) does it for one folder, marked or not; several presses on
+  different folders add up.
+  - `…` is still being counted, `≥` means that something in the folder could
+    not be read, and `?` that nothing could. Links to folders are not counted.
+  - Esc, or opening another folder, stops counting. Reading the folder again
+    (also after a copy or delete) forgets the sizes, so they are never out of
+    date.
+  - Sorted by size, counted folders go by their size, still before the files.
+    They move only when all are done.
+
 `apps/desktop/tests/bench_listing` measures a panel with a 100,000-entry
 folder: time to first rows, the longest UI freeze, and how fast it switches
 away while loading. Run it from a release build.

@@ -20,6 +20,10 @@ namespace dirhatch {
 
 namespace {
 
+// Folders counted at the same time. On a server most of the time goes to
+// waiting for answers, so several at once are faster.
+constexpr int MaxCountCalls = 4;
+
 // The part after the last dot; none for ".profile".
 QStringView extension(const QString &name)
 {
@@ -85,6 +89,7 @@ DirectoryModel::DirectoryModel(CoreClient *core, QObject *parent)
 
 DirectoryModel::~DirectoryModel()
 {
+    cancelCounting();
     cancelCall();
     releasePending();
     if (m_connection && m_connections && !m_connectionIsLend)
@@ -99,6 +104,7 @@ void DirectoryModel::open(const QString &path, const QString &child, const QStri
 void DirectoryModel::openAt(const QString &destination, const QString &path, const QString &child,
                             const QString &selectName)
 {
+    stopCounting();
     cancelCall();
     releasePending();
     const quint64 serial = ++m_openSerial;
@@ -249,8 +255,13 @@ void DirectoryModel::onEvent(const ipc::Event &event)
         const bool isDirectory =
             e.type() == ipc::DirEntry::Type::TYPE_DIRECTORY ||
             (isSymlink && e.targetType() == ipc::DirEntry::Type::TYPE_DIRECTORY);
-        page.push_back(
-            Entry{e.name(), quint64(e.size()), qint64(e.modifiedUnixMs()), isDirectory, isSymlink});
+        Entry entry;
+        entry.name = e.name();
+        entry.size = quint64(e.size());
+        entry.modifiedMs = qint64(e.modifiedUnixMs());
+        entry.isDirectory = isDirectory;
+        entry.isSymlink = isSymlink;
+        page.push_back(std::move(entry));
     }
     addPage(std::move(page));
 }
@@ -293,8 +304,10 @@ bool DirectoryModel::lessThan(const Entry &a, const Entry &b) const
         c = compareValues(a.modifiedMs, b.modifiedMs);
         break;
     case SortKey::Size:
-        if (!a.isDirectory)
-            c = compareValues(a.size, b.size);
+        // Folders that were not counted are smaller than empty ones.
+        c = a.isDirectory ? compareValues(a.folderSize ? qint64(*a.folderSize) : -1,
+                                          b.folderSize ? qint64(*b.folderSize) : -1)
+                          : compareValues(a.size, b.size);
         break;
     }
     if (c == 0)
@@ -314,6 +327,7 @@ void DirectoryModel::reorder(const std::vector<int> &order)
         sorted.push_back(std::move(m_entries[size_t(order[i])]));
     }
     m_entries = std::move(sorted);
+    m_countNext = 0;
 
     const QModelIndexList from = persistentIndexList();
     QModelIndexList to;
@@ -334,6 +348,11 @@ void DirectoryModel::setSort(SortKey key, bool descending)
         return;
     m_sortKey = key;
     m_sortDescending = descending;
+    sortEntries();
+}
+
+void DirectoryModel::sortEntries()
+{
     std::vector<int> order(m_entries.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(),
@@ -421,8 +440,8 @@ quint64 DirectoryModel::markedSize() const
 {
     quint64 size = 0;
     for (const Entry &e : m_entries) {
-        if (e.marked && !e.isDirectory)
-            size += e.size;
+        if (e.marked)
+            size += e.isDirectory ? e.folderSize.value_or(0) : e.size;
     }
     return size;
 }
@@ -487,6 +506,144 @@ int DirectoryModel::setMarks(const std::function<std::optional<bool>(const Entry
     return changed;
 }
 
+bool DirectoryModel::countFolderSizes()
+{
+    const bool onlyMarked = std::any_of(m_entries.cbegin(), m_entries.cend(),
+                                        [](const Entry &e) { return e.isCountable() && e.marked; });
+    const bool wasCounting = isCounting();
+    for (Entry &e : m_entries) {
+        if (!e.isCountable() || (onlyMarked && !e.marked))
+            continue;
+        // Asked again meanwhile: only what has no size yet.
+        if (!wasCounting || (e.count == Count::None && !e.folderSize))
+            queueCount(e);
+    }
+    return startCounting();
+}
+
+bool DirectoryModel::countFolderSize(int row)
+{
+    if (row < firstEntryRow() || row >= rowCount() || !entryAt(row).isCountable())
+        return false;
+    Entry &e = m_entries[size_t(row - firstEntryRow())];
+    if (e.count == Count::None)
+        queueCount(e);
+    return startCounting();
+}
+
+void DirectoryModel::queueCount(Entry &e)
+{
+    e.folderSize.reset();
+    e.folderSizeIsPartial = false;
+    e.count = Count::Waiting;
+    ++m_countTotal;
+}
+
+bool DirectoryModel::startCounting()
+{
+    if (!isCounting())
+        return false;
+    m_countNext = 0;
+    countNext();
+    emit dataChanged(index(0, SizeColumn), index(rowCount() - 1, SizeColumn));
+    emit countingChanged();
+    return true;
+}
+
+void DirectoryModel::countNext()
+{
+    for (; m_countNext < m_entries.size() && m_countCalls.size() < MaxCountCalls; ++m_countNext) {
+        Entry &e = m_entries[m_countNext];
+        if (e.count != Count::Waiting)
+            continue;
+        e.count = Count::Running;
+        ipc::MeasureRequest measure;
+        measure.setConnectionId(m_connection);
+        measure.setDir(m_path);
+        measure.setNames({e.name});
+        ipc::Request request;
+        request.setMeasure(measure);
+        CoreCall *call = m_core->call(request);
+        m_countCalls.append(call);
+        // Sorting moves the entry; the index goes with it.
+        const QPersistentModelIndex at(index(int(m_countNext) + firstEntryRow(), SizeColumn));
+        connect(call, &CoreCall::finished, this,
+                [this, call, at](const ipc::Response &response) { onCounted(call, at, response); });
+    }
+}
+
+void DirectoryModel::onCounted(CoreCall *call, const QPersistentModelIndex &index,
+                               const ipc::Response &response)
+{
+    m_countCalls.removeOne(call);
+    if (response.hasError()) {
+        const QString code = response.error().code();
+        const bool connectionLost =
+            code == QLatin1String("connection_lost") || code == QLatin1String("not_connected");
+        if (connectionLost || code == CoreClient::CodeCoreLost ||
+            code == CoreClient::CodeNotReady) {
+            // The other folders would fail too.
+            const QString message = errorText(response.error());
+            stopCounting();
+            if (connectionLost && m_connections)
+                m_connections->markLost(m_connection);
+            emit countingFailed(message);
+            return;
+        }
+    }
+    if (index.isValid()) {
+        Entry &e = m_entries[size_t(index.row() - firstEntryRow())];
+        e.count = Count::None;
+        if (!response.hasMeasure()) {
+            e.folderSize = 0;
+            e.folderSizeIsPartial = true;
+        } else if (response.measure().folders() > 0) { // else it is gone
+            e.folderSize = quint64(response.measure().bytes());
+            e.folderSizeIsPartial = response.measure().unreadable() > 0;
+        }
+        emit dataChanged(index, index);
+    }
+    ++m_countDone;
+    countNext();
+    if (m_countCalls.isEmpty())
+        stopCounting(); // all done
+    else
+        emit countingChanged();
+}
+
+void DirectoryModel::cancelCounting()
+{
+    for (CoreCall *call : std::exchange(m_countCalls, {}))
+        call->cancel();
+    for (Entry &e : m_entries)
+        e.count = Count::None;
+    m_countDone = m_countTotal = 0;
+}
+
+void DirectoryModel::stopCounting()
+{
+    if (!isCounting())
+        return;
+    cancelCounting();
+    emit dataChanged(index(0, SizeColumn), index(rowCount() - 1, SizeColumn));
+    // Only now: rows that move while the user reads them are a nuisance.
+    if (m_sortKey == SortKey::Size)
+        sortEntries();
+    emit countingChanged();
+}
+
+QString DirectoryModel::folderSizeText(const Entry &e)
+{
+    if (e.count != Count::None)
+        return QStringLiteral("…");
+    if (!e.folderSize)
+        return {};
+    if (e.folderSizeIsPartial && *e.folderSize == 0)
+        return QStringLiteral("?");
+    const QString size = QLocale().formattedDataSize(qint64(*e.folderSize));
+    return e.folderSizeIsPartial ? QStringLiteral("≥ ") + size : size;
+}
+
 QVariant DirectoryModel::data(const QModelIndex &index, int role) const
 {
     if (!checkIndex(index, CheckIndexOption::IndexIsValid))
@@ -517,7 +674,7 @@ QVariant DirectoryModel::data(const QModelIndex &index, int role) const
         case NameColumn:
             return e.name;
         case SizeColumn:
-            return e.isDirectory ? QVariant() : QLocale().formattedDataSize(qint64(e.size));
+            return e.isDirectory ? folderSizeText(e) : QLocale().formattedDataSize(qint64(e.size));
         case ModifiedColumn:
             return QLocale().toString(QDateTime::fromMSecsSinceEpoch(e.modifiedMs),
                                       QLocale::ShortFormat);
@@ -526,6 +683,10 @@ QVariant DirectoryModel::data(const QModelIndex &index, int role) const
     case Qt::DecorationRole:
         if (index.column() == NameColumn)
             return icon(e.isDirectory);
+        return {};
+    case Qt::ToolTipRole:
+        if (index.column() == SizeColumn && e.folderSizeIsPartial)
+            return tr("Not everything in this folder could be read.");
         return {};
     case Qt::FontRole:
         if (e.isSymlink || e.marked) {

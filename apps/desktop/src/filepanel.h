@@ -25,8 +25,9 @@ class PathEdit;
 //
 // Keys here: Enter opens the current folder, Backspace goes to the parent
 // folder (in terminal mode; see Workspace), Home and End go to the first and
-// last entry, and Tab moves to the other panel. The window's menus have the
-// other commands and their keys (see MainWindow).
+// last entry, Tab moves to the other panel, and Esc stops counting folder
+// sizes. The window's menus have the other commands and their keys (see
+// MainWindow).
 //
 // Marking several entries: Insert or Space marks the entry under the
 // cursor (or unmarks it) and moves down; Shift+Down and Shift+Up do the

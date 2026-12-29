@@ -4,6 +4,8 @@
 
 #include <QAbstractTableModel>
 #include <QIcon>
+#include <QList>
+#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QSet>
 #include <QString>
@@ -32,6 +34,8 @@ class CoreClient;
 // through the ConnectionManager). Navigation only takes effect once the core
 // has opened the new folder: if that fails, the model keeps showing the
 // previous folder.
+//
+// Folders have no size until countFolderSizes() counts what is in them.
 class DirectoryModel : public QAbstractTableModel
 {
     Q_OBJECT
@@ -44,12 +48,13 @@ public:
         IsParentRole,                       // bool: the ".." row
         NameRole,                           // QString: entry name
         MarkedRole,                         // bool: marked for an operation
-        SizeRole,                           // quint64: size in bytes (0 for folders)
+        SizeRole,                           // quint64: size in bytes (0 for any folder)
         ModifiedRole,                       // qint64: modified time, ms since 1970
     };
 
     // Folders always come first, by name, except by date. Name and
     // extension sort A to Z first; date and size newest and biggest first.
+    // By size, folders with a counted size go by that.
     enum class SortKey { Name, Extension, Modified, Size };
     Q_ENUM(SortKey)
 
@@ -100,7 +105,8 @@ public:
     void setMarked(int row, bool marked);
     QStringList markedNames() const;
     int markedCount() const { return m_markedCount; }
-    // Total size of the marked files (folders count as 0).
+    // Total size of the marked files and of the marked folders that were
+    // counted (the others count as 0).
     quint64 markedSize() const;
     void clearMarks();
     void markAll();
@@ -114,6 +120,22 @@ public:
     // Marks the unmarked entries and unmarks the marked ones: files, and
     // folders only with folders.
     void invertMarks(bool folders = false);
+
+    // Counts what is in the marked folders, or in all folders if none is
+    // marked, and shows it as their size. Links are not followed: a link to a
+    // folder gets no size. While it already counts, adds the folders that
+    // have no size yet. Returns false if there is no folder to count.
+    // Opening a folder (also reloading) stops counting and forgets the sizes.
+    bool countFolderSizes();
+    // The same for the folder in one row, marked or not.
+    bool countFolderSize(int row);
+    // Keeps the sizes of the folders that are done.
+    void stopCounting();
+    bool isCounting() const { return m_countTotal > 0; }
+    // How many folders are done, of how many, while counting.
+    int countedFolders() const { return m_countDone; }
+    int foldersToCount() const { return m_countTotal; }
+
     QString errorString() const { return m_errorString; }
 
     SortKey sortKey() const { return m_sortKey; }
@@ -137,8 +159,14 @@ signals:
     // The listing finished and row holds the entry that should become current.
     void currentNameLoaded(int row);
     void marksChanged();
+    // Counting folder sizes started, went on, or ended.
+    void countingChanged();
+    // Counting stopped early, because the server or the core is gone.
+    void countingFailed(const QString &message);
 
 private:
+    enum class Count : quint8 { None, Waiting, Running };
+
     struct Entry
     {
         QString name;
@@ -147,6 +175,13 @@ private:
         bool isDirectory = false; // a folder or a link to one
         bool isSymlink = false;
         bool marked = false;
+        Count count = Count::None;
+        // Not everything in the folder could be read: it is bigger.
+        bool folderSizeIsPartial = false;
+        std::optional<quint64> folderSize; // once counted
+
+        // The core does not follow links.
+        bool isCountable() const { return isDirectory && !isSymlink; }
     };
 
     void onEvent(const ipc::Event &event);
@@ -158,6 +193,16 @@ private:
     void reorder(const std::vector<int> &order);
     // Sets the marks of the rows where mark(entry) has a value.
     int setMarks(const std::function<std::optional<bool>(const Entry &)> &mark);
+    void queueCount(Entry &e);
+    // Counts what is in the queue. Returns false if it is empty.
+    bool startCounting();
+    // Asks the core for the sizes of the next waiting folders.
+    void countNext();
+    void onCounted(CoreCall *call, const QPersistentModelIndex &index,
+                   const ipc::Response &response);
+    void cancelCounting();
+    void sortEntries();
+    static QString folderSizeText(const Entry &e);
     void setState(State state);
     void cancelCall();
     void startListing(const QString &destination, quint64 connection, const QString &path,
@@ -192,6 +237,10 @@ private:
     bool m_hasParent = false;
     std::vector<Entry> m_entries;
     int m_markedCount = 0;
+    QList<CoreCall *> m_countCalls;
+    int m_countDone = 0;
+    int m_countTotal = 0;   // 0 when not counting
+    size_t m_countNext = 0; // no entry before this one waits to be counted
     SortKey m_sortKey = SortKey::Name;
     bool m_sortDescending = false;
     bool m_showHidden = true;

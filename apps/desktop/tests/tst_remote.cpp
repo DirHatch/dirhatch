@@ -23,6 +23,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
@@ -677,6 +678,31 @@ private slots:
         QCOMPARE(prompts.asked.count(dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD), 1);
     }
 
+    void countsFolderSizesOnTheServer()
+    {
+        ScriptedPrompts prompts;
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
+        ConnectionManager connections(&m_core);
+        connections.setPromptHandler(&prompts);
+        const QString folder = m_root.filePath(QStringLiteral("sizes"));
+        for (int i = 0; i < 10; ++i) {
+            const QString sub = folder + QStringLiteral("/d%1/sub").arg(i);
+            QVERIFY(QDir().mkpath(sub));
+            writeFile(sub + QStringLiteral("/f"), QByteArray(100 * i, 'x'));
+        }
+        DirectoryModel model(&m_core, &connections);
+        // In the home folder: on Windows, server paths differ from local ones.
+        model.openAt(QStringLiteral("test"), {}, QStringLiteral("sizes"));
+        QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Loaded, 15s);
+        QVERIFY(model.countFolderSizes());
+        QCOMPARE(model.foldersToCount(), 10);
+        QTRY_VERIFY_WITH_TIMEOUT(!model.isCounting(), 15s);
+        for (int i = 0; i < 10; ++i)
+            QCOMPARE(model.index(i + 1, DirectoryModel::SizeColumn).data().toString(),
+                     QLocale().formattedDataSize(100 * i));
+    }
+
     void remembersTheForwardAgentAnswer()
     {
 #ifdef Q_OS_WIN
@@ -812,6 +838,19 @@ private slots:
                                   qPrintable(screenText(*widget.screen()).trimmed()), 15s);
 #endif
 
+        // Another connection, whose panel counts folder sizes when it is lost.
+        ScriptedPrompts countingPrompts;
+        countingPrompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_PASSWORD] = {"secret"};
+        ConnectionManager countingConnections(&m_core);
+        countingConnections.setPromptHandler(&countingPrompts);
+        DirectoryModel counting(&m_core, &countingConnections);
+        const QString folder = m_root.filePath(QStringLiteral("lost-counting"));
+        for (int i = 0; i < 10; ++i)
+            QVERIFY(QDir().mkpath(folder + QStringLiteral("/d%1").arg(i)));
+        counting.openAt(QStringLiteral("test"), {}, QStringLiteral("lost-counting"));
+        QTRY_COMPARE_WITH_TIMEOUT(counting.rowCount(), 11, 15s);
+        QTRY_COMPARE_WITH_TIMEOUT(counting.state(), DirectoryModel::State::Loaded, 15s);
+
         // The server goes away (this ends the test server).
         m_sshd.closeWriteChannel();
         QVERIFY(m_sshd.waitForFinished(5000));
@@ -824,6 +863,14 @@ private slots:
         QVERIFY2(screenText(*widget.screen()).contains("connection to the server was lost"),
                  qPrintable(screenText(*widget.screen())));
 #endif
+
+        // Counting folder sizes stops, and says so once.
+        QSignalSpy countingFailed(&counting, &DirectoryModel::countingFailed);
+        QVERIFY(counting.countFolderSizes());
+        QTRY_VERIFY_WITH_TIMEOUT(!counting.isCounting(), 15s);
+        QCOMPARE(countingFailed.count(), 1);
+        QVERIFY2(countingFailed.first().first().toString().contains(QStringLiteral("lost")),
+                 qPrintable(countingFailed.first().first().toString()));
 
         // Reloading again tries to reconnect.
         model.reload();
