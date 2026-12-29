@@ -685,14 +685,15 @@ private slots:
         prompts.answers[dirhatch::ipc::ConnectPrompt::Kind::KIND_HOST_KEY] = {"yes"};
         ConnectionManager connections(&m_core);
         connections.setPromptHandler(&prompts);
-        const QString folder = QDir(m_root.path()).canonicalPath() + QStringLiteral("/sizes");
+        const QString folder = m_root.filePath(QStringLiteral("sizes"));
         for (int i = 0; i < 10; ++i) {
             const QString sub = folder + QStringLiteral("/d%1/sub").arg(i);
             QVERIFY(QDir().mkpath(sub));
             writeFile(sub + QStringLiteral("/f"), QByteArray(100 * i, 'x'));
         }
         DirectoryModel model(&m_core, &connections);
-        model.openAt(QStringLiteral("test"), folder);
+        // In the home folder: on Windows, server paths differ from local ones.
+        model.openAt(QStringLiteral("test"), {}, QStringLiteral("sizes"));
         QTRY_COMPARE_WITH_TIMEOUT(model.state(), DirectoryModel::State::Loaded, 15s);
         QVERIFY(model.countFolderSizes());
         QCOMPARE(model.foldersToCount(), 10);
@@ -843,11 +844,10 @@ private slots:
         ConnectionManager countingConnections(&m_core);
         countingConnections.setPromptHandler(&countingPrompts);
         DirectoryModel counting(&m_core, &countingConnections);
-        const QString folder =
-            QDir(m_root.path()).canonicalPath() + QStringLiteral("/lost-counting");
+        const QString folder = m_root.filePath(QStringLiteral("lost-counting"));
         for (int i = 0; i < 10; ++i)
             QVERIFY(QDir().mkpath(folder + QStringLiteral("/d%1").arg(i)));
-        counting.openAt(QStringLiteral("test"), folder);
+        counting.openAt(QStringLiteral("test"), {}, QStringLiteral("lost-counting"));
         QTRY_COMPARE_WITH_TIMEOUT(counting.rowCount(), 11, 15s);
         QTRY_COMPARE_WITH_TIMEOUT(counting.state(), DirectoryModel::State::Loaded, 15s);
 
